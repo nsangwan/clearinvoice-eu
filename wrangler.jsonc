@@ -1,0 +1,55 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "clearinvoice-eu",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "routes": [
+    {
+      "pattern": "clearinvoice.preps.in",
+      "custom_domain": true
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "ai": {
+    "binding": "AI",
+    "remote": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BILLING_LEDGER",
+        "class_name": "BillingLedgerDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "BillingLedgerDO"
+      ]
+    }
+  ],
+  "vars": {
+    "APP_NAME": "ClearInvoice EU",
+    "FREE_TIER_QUOTA": "25",
+    "AI_MONTHLY_TOKEN_CAP": "150000",
+    "POLAR_CHECKOUT_URL": "https://polar.sh/checkout/clearinvoice-eu-pro",
+    "DODO_CHECKOUT_URL": "https://checkout.dodopayments.com/buy/clearinvoice-eu-pro",
+    "SUPPORT_EMAIL": "support@preps.in"
+  }
+}

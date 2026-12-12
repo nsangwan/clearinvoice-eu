@@ -1,0 +1,3 @@
+# Optional webhook signing secrets (use `npx wrangler secret put <NAME>` in production)
+POLAR_WEBHOOK_SECRET=
+DODO_WEBHOOK_SECRET=

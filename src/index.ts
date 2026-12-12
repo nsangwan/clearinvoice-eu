@@ -1,0 +1,730 @@
+import {
+  EN16931Invoice,
+  InvoiceProfile,
+  compileCiiXml,
+  compileFacturXPdf,
+  compileUblXml,
+  explainSchematronError,
+  normalizeCountryCode,
+  normalizeUnitCode,
+  recalculateInvoiceTotals,
+  validateInvoice,
+  validateXmlRoundTrip,
+} from "./engine";
+import {
+  SAMPLE_BROKEN_XRECHNUNG_XML,
+  SAMPLE_SHOPIFY_B2B_ORDER_JSON,
+  SAMPLE_STRIPE_INVOICE_JSON,
+  mapMessyInputToEn16931,
+  steerInvoice,
+} from "./ai";
+import {
+  BillingLedgerDO,
+  QuotaCheckResult,
+  deriveAnonymousWorkspaceId,
+  generateWorkspaceId,
+  parseApiKeyWorkspace,
+} from "./billing/ledger-do";
+import {
+  buildPaymentRequiredResponse,
+  parseWebhookEntitlement,
+  verifyWebhookHmac,
+} from "./billing/webhooks";
+import { handleMcpGetDiscovery, handleMcpPostJsonRpc } from "./mcp/server";
+import { renderWorkbenchPage } from "./ui/workbench";
+import {
+  renderDocsPage,
+  renderPrivacyPage,
+  renderSupportPage,
+  renderTermsPage,
+} from "./ui/pages";
+
+export { BillingLedgerDO };
+
+const CORS_HEADERS: Readonly<Record<string, string>> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, Mcp-Session-Id",
+  "Access-Control-Expose-Headers":
+    "X-Quota-Limit, X-Quota-Remaining, X-Workspace-Id, Content-Disposition",
+};
+
+function withCors(response: Response): Response {
+  const headers = new Headers(response.headers);
+  for (const [k, v] of Object.entries(CORS_HEADERS)) {
+    if (!headers.has(k)) headers.set(k, v);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function htmlResponse(html: string, status = 200): Response {
+  return new Response(html, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    },
+  });
+}
+
+function extractRawApiKey(request: Request): string | undefined {
+  const auth = request.headers.get("Authorization")?.trim();
+  if (auth && /^Bearer\s+/i.test(auth)) {
+    const token = auth.replace(/^Bearer\s+/i, "").trim();
+    if (token) return token;
+  }
+  const xKey = request.headers.get("X-API-Key")?.trim();
+  if (xKey) return xKey;
+  return undefined;
+}
+
+async function resolveTenantAndStub(request: Request, env: Env): Promise<{
+  workspaceId: string;
+  rawApiKey?: string;
+  keyFormatInvalid: boolean;
+  stub: DurableObjectStub<BillingLedgerDO>;
+}> {
+  const rawApiKey = extractRawApiKey(request);
+  if (rawApiKey) {
+    const parsed = parseApiKeyWorkspace(rawApiKey);
+    if (!parsed) {
+      const fallbackWs = "ws_invalid_key";
+      return {
+        workspaceId: fallbackWs,
+        rawApiKey,
+        keyFormatInvalid: true,
+        stub: env.BILLING_LEDGER.getByName(fallbackWs),
+      };
+    }
+    return {
+      workspaceId: parsed.workspaceId,
+      rawApiKey,
+      keyFormatInvalid: false,
+      stub: env.BILLING_LEDGER.getByName(parsed.workspaceId),
+    };
+  }
+
+  const clientIp =
+    request.headers.get("CF-Connecting-IP") ??
+    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
+    "anonymous-sandbox";
+  const workspaceId = await deriveAnonymousWorkspaceId(clientIp);
+  return {
+    workspaceId,
+    keyFormatInvalid: false,
+    stub: env.BILLING_LEDGER.getByName(workspaceId),
+  };
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const startMs = Date.now();
+    const url = new URL(request.url);
+    const { pathname } = url;
+    const method = request.method.toUpperCase();
+
+    if (method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    try {
+      // 1. Public Web Workbench & Compliance/SEO Pages
+      if (method === "GET" && pathname === "/") {
+        return htmlResponse(renderWorkbenchPage(url.origin));
+      }
+      if (method === "GET" && pathname === "/docs") {
+        return htmlResponse(renderDocsPage(url.origin));
+      }
+      if (method === "GET" && pathname === "/privacy") {
+        return htmlResponse(renderPrivacyPage());
+      }
+      if (method === "GET" && pathname === "/terms") {
+        return htmlResponse(renderTermsPage());
+      }
+      if (method === "GET" && pathname === "/support") {
+        return htmlResponse(renderSupportPage(env.SUPPORT_EMAIL || "support@preps.in"));
+      }
+
+      // 2. Health & Built-in Samples
+      if (method === "GET" && pathname === "/api/health") {
+        return withCors(
+          Response.json({
+            status: "ok",
+            service: env.APP_NAME || "ClearInvoice EU",
+            standards: ["EN 16931-1:2017", "Factur-X 1.0.07", "KoSIT XRechnung 3.0", "Peppol BIS Billing 3.0"],
+            mcpEndpoint: `${url.origin}/mcp`,
+            timestamp: new Date().toISOString(),
+          })
+        );
+      }
+
+      if (method === "GET" && pathname === "/api/v1/samples") {
+        return withCors(
+          Response.json({
+            stripe: SAMPLE_STRIPE_INVOICE_JSON,
+            shopify: SAMPLE_SHOPIFY_B2B_ORDER_JSON,
+            brokenXrechnungXml: SAMPLE_BROKEN_XRECHNUNG_XML,
+          })
+        );
+      }
+
+      // 3. Self-Serve Sandbox API Key Provisioning
+      if (method === "POST" && pathname === "/api/v1/keys") {
+        const body = (await request.json().catch(() => ({}))) as {
+          label?: string;
+          workspaceId?: string;
+        };
+        const requestedWs =
+          body.workspaceId && /^ws_[a-z0-9]{8,24}$/.test(body.workspaceId)
+            ? body.workspaceId
+            : generateWorkspaceId();
+        const stub = env.BILLING_LEDGER.getByName(requestedWs);
+        const created = await stub.provisionApiKey(
+          requestedWs,
+          body.label?.trim() || "Sandbox API Key"
+        );
+
+        console.log(
+          JSON.stringify({
+            message: "api_key_provisioned",
+            workspaceId: created.workspaceId,
+            keyId: created.keyId,
+            latencyMs: Date.now() - startMs,
+          })
+        );
+
+        return withCors(Response.json(created, { status: 201 }));
+      }
+
+      // 4. Workspace Quota Snapshot
+      if (method === "GET" && pathname === "/api/v1/quota") {
+        const tenant = await resolveTenantAndStub(request, env);
+        if (tenant.keyFormatInvalid) {
+          return withCors(
+            Response.json(
+              { error: "UNAUTHORIZED", message: "Invalid API key format." },
+              { status: 401 }
+            )
+          );
+        }
+        if (tenant.rawApiKey) {
+          const check = await tenant.stub.verifyAndConsume({
+            workspaceId: tenant.workspaceId,
+            rawApiKey: tenant.rawApiKey,
+            operation: "api:quota_inspect",
+            units: 0,
+          });
+          if (!check.authenticated) {
+            return withCors(
+              Response.json(
+                { error: "UNAUTHORIZED", message: "Invalid or revoked API key." },
+                { status: 401 }
+              )
+            );
+          }
+          return withCors(Response.json({ quota: check.snapshot }));
+        }
+        const snapshot = await tenant.stub.getQuotaSnapshot(tenant.workspaceId);
+        return withCors(Response.json({ quota: snapshot }));
+      }
+
+      // 5. Rule Explainer Endpoint
+      if (method === "POST" && pathname === "/api/v1/explain") {
+        const body = (await request.json().catch(() => ({}))) as { ruleOrError?: string };
+        if (!body.ruleOrError?.trim()) {
+          return withCors(
+            Response.json(
+              { error: "BAD_REQUEST", message: "Provide 'ruleOrError' string." },
+              { status: 400 }
+            )
+          );
+        }
+        return withCors(Response.json(explainSchematronError(body.ruleOrError)));
+      }
+
+      // 6. Polar.sh & Dodo Payments Webhooks (Web Crypto HMAC-SHA256 verified)
+      if (method === "POST" && (pathname === "/api/webhooks/polar" || pathname === "/api/webhooks/dodo")) {
+        const provider = pathname.endsWith("/polar") ? "polar" : "dodo";
+        const secret =
+          provider === "polar" ? env.POLAR_WEBHOOK_SECRET : env.DODO_WEBHOOK_SECRET;
+
+        if (!secret || !secret.trim()) {
+          return Response.json(
+            {
+              error: "WEBHOOK_SECRET_NOT_CONFIGURED",
+              message: `${provider.toUpperCase()}_WEBHOOK_SECRET is not configured on this Worker.`,
+            },
+            { status: 503 }
+          );
+        }
+
+        const rawBody = await request.text();
+        const sigValid = await verifyWebhookHmac({
+          rawBody,
+          secret,
+          headers: request.headers,
+          directHeaderName:
+            provider === "polar" ? "x-polar-signature" : "x-dodo-signature",
+        });
+
+        if (!sigValid) {
+          console.error(
+            JSON.stringify({
+              message: "webhook_signature_rejected",
+              provider,
+              path: pathname,
+            })
+          );
+          return Response.json(
+            { error: "INVALID_SIGNATURE", message: "Webhook HMAC signature verification failed." },
+            { status: 401 }
+          );
+        }
+
+        let parsedBody: Record<string, any>;
+        try {
+          parsedBody = JSON.parse(rawBody);
+        } catch {
+          return Response.json(
+            { error: "BAD_REQUEST", message: "Invalid JSON webhook body." },
+            { status: 400 }
+          );
+        }
+
+        const fallbackId = request.headers.get("webhook-id") || crypto.randomUUID();
+        let entitlement;
+        try {
+          entitlement = parseWebhookEntitlement(provider, parsedBody, fallbackId);
+        } catch (err) {
+          return Response.json(
+            {
+              error: "UNPROCESSABLE_WEBHOOK",
+              message: err instanceof Error ? err.message : String(err),
+            },
+            { status: 422 }
+          );
+        }
+
+        const stub = env.BILLING_LEDGER.getByName(entitlement.workspaceId);
+        const activated = await stub.activateEntitlement({
+          ...entitlement,
+          provider,
+        });
+
+        console.log(
+          JSON.stringify({
+            message: "webhook_entitlement_processed",
+            provider,
+            workspaceId: entitlement.workspaceId,
+            plan: entitlement.plan,
+            alreadyProcessed: activated.alreadyProcessed,
+          })
+        );
+
+        return Response.json({
+          received: true,
+          provider,
+          alreadyProcessed: activated.alreadyProcessed,
+          quota: activated.snapshot,
+        });
+      }
+
+      // 7. Streamable HTTP / JSON-RPC MCP Server (`/mcp`)
+      if (pathname === "/mcp") {
+        if (method === "GET") {
+          return withCors(handleMcpGetDiscovery(url.origin));
+        }
+        if (method === "POST") {
+          const tenant = await resolveTenantAndStub(request, env);
+          const mcpResp = await handleMcpPostJsonRpc(request, {
+            env,
+            meterOperation: async (operation: string, units: number): Promise<QuotaCheckResult> => {
+              if (tenant.keyFormatInvalid) {
+                const snap = await tenant.stub.getQuotaSnapshot(tenant.workspaceId);
+                return {
+                  authenticated: false,
+                  allowed: false,
+                  allowAi: false,
+                  reason: "INVALID_API_KEY",
+                  snapshot: snap,
+                };
+              }
+              return tenant.stub.verifyAndConsume({
+                workspaceId: tenant.workspaceId,
+                rawApiKey: tenant.rawApiKey,
+                operation,
+                units,
+              });
+            },
+            recordAiTokens: async (tokens: number) => {
+              if (tokens > 0) {
+                ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, tokens));
+              }
+            },
+          });
+          return withCors(mcpResp);
+        }
+      }
+
+      // Helper for metered v1 endpoints (`/api/v1/validate`, `/api/v1/map`, `/api/v1/steer`, `/api/v1/compile`)
+      if (
+        method === "POST" &&
+        (pathname === "/api/v1/validate" ||
+          pathname === "/api/v1/map" ||
+          pathname === "/api/v1/steer" ||
+          pathname === "/api/v1/compile")
+      ) {
+        const tenant = await resolveTenantAndStub(request, env);
+        if (tenant.keyFormatInvalid) {
+          return withCors(
+            Response.json(
+              { error: "UNAUTHORIZED", message: "Invalid Bearer API key format." },
+              { status: 401 }
+            )
+          );
+        }
+
+        const check = await tenant.stub.verifyAndConsume({
+          workspaceId: tenant.workspaceId,
+          rawApiKey: tenant.rawApiKey,
+          operation: `rest:${pathname}`,
+          units: 1,
+        });
+
+        if (!check.authenticated) {
+          return withCors(
+            Response.json(
+              { error: "UNAUTHORIZED", message: "Invalid or revoked Bearer API key." },
+              { status: 401 }
+            )
+          );
+        }
+
+        if (!check.allowed) {
+          return withCors(buildPaymentRequiredResponse(check.snapshot, env));
+        }
+
+        const quotaHeaders = {
+          "X-Workspace-Id": tenant.workspaceId,
+          "X-Quota-Limit": String(check.snapshot.quotaLimit),
+          "X-Quota-Remaining": String(check.snapshot.quotaRemaining),
+        };
+
+        // 8A. POST /api/v1/validate
+        if (pathname === "/api/v1/validate") {
+          const body = (await request.json().catch(() => null)) as {
+            invoice?: EN16931Invoice | string;
+            xml?: string;
+            profile?: InvoiceProfile;
+            recalculateTotals?: boolean;
+          } | null;
+
+          const rawTarget = body?.xml ?? body?.invoice;
+          if (!rawTarget) {
+            return withCors(
+              Response.json(
+                { error: "BAD_REQUEST", message: "Provide 'invoice' (JSON or XML) or 'xml'." },
+                { status: 400, headers: quotaHeaders }
+              )
+            );
+          }
+
+          if (typeof rawTarget === "string" && rawTarget.trim().startsWith("<")) {
+            const rt = validateXmlRoundTrip(rawTarget, body?.profile);
+            const finalInv = body?.recalculateTotals
+              ? recalculateInvoiceTotals(rt.invoice)
+              : rt.invoice;
+            const finalRep = body?.recalculateTotals
+              ? validateInvoice(finalInv, { profile: body?.profile ?? finalInv.profile })
+              : rt.report;
+            return withCors(
+              Response.json(
+                {
+                  format: rt.format,
+                  invoice: finalInv,
+                  validation: finalRep,
+                  quota: check.snapshot,
+                },
+                { headers: quotaHeaders }
+              )
+            );
+          }
+
+          let inv: EN16931Invoice =
+            typeof rawTarget === "string"
+              ? (JSON.parse(rawTarget) as EN16931Invoice)
+              : structuredClone(rawTarget);
+
+          if (body?.profile) inv.profile = body.profile;
+          if (body?.recalculateTotals) {
+            if (inv.seller?.address?.countryCode) {
+              inv.seller.address.countryCode = normalizeCountryCode(inv.seller.address.countryCode);
+            }
+            if (inv.buyer?.address?.countryCode) {
+              inv.buyer.address.countryCode = normalizeCountryCode(inv.buyer.address.countryCode);
+            }
+            inv.lines = (inv.lines || []).map((ln) => ({
+              ...ln,
+              unitCode: normalizeUnitCode(ln.unitCode),
+            }));
+            inv = recalculateInvoiceTotals(inv);
+          }
+
+          const validation = validateInvoice(inv, { profile: body?.profile ?? inv.profile });
+          return withCors(
+            Response.json(
+              { invoice: inv, validation, quota: check.snapshot },
+              { headers: quotaHeaders }
+            )
+          );
+        }
+
+        // 8B. POST /api/v1/map
+        if (pathname === "/api/v1/map") {
+          const body = (await request.json().catch(() => null)) as {
+            input?: unknown;
+            profile?: InvoiceProfile;
+            autoRepairXmlMath?: boolean;
+          } | null;
+
+          if (!body || body.input === undefined || body.input === null || body.input === "") {
+            return withCors(
+              Response.json(
+                {
+                  error: "BAD_REQUEST",
+                  message: "Provide 'input' containing messy JSON, CSV, XML, or plain-English invoice text.",
+                },
+                { status: 400, headers: quotaHeaders }
+              )
+            );
+          }
+
+          const mapped = await mapMessyInputToEn16931(body.input, {
+            profile: body.profile ?? "FACTUR-X",
+            ai: env.AI,
+            allowAi: check.allowAi,
+            autoRepairXmlMath: body.autoRepairXmlMath,
+          });
+
+          if (mapped.aiTokensUsed > 0) {
+            ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, mapped.aiTokensUsed));
+          }
+
+          console.log(
+            JSON.stringify({
+              message: "invoice_mapped",
+              workspaceId: tenant.workspaceId,
+              sourceKind: mapped.sourceKind,
+              turnsExecuted: mapped.turnsExecuted,
+              valid: mapped.validation.valid,
+              errorCount: mapped.validation.errors.length,
+              usedWorkersAi: mapped.usedWorkersAi,
+              latencyMs: Date.now() - startMs,
+            })
+          );
+
+          return withCors(
+            Response.json(
+              { ...mapped, quota: check.snapshot },
+              { headers: quotaHeaders }
+            )
+          );
+        }
+
+        // 8C. POST /api/v1/steer
+        if (pathname === "/api/v1/steer") {
+          const body = (await request.json().catch(() => null)) as {
+            invoice?: EN16931Invoice;
+            instruction?: string;
+            profile?: InvoiceProfile;
+          } | null;
+
+          if (!body?.invoice || !body?.instruction?.trim()) {
+            return withCors(
+              Response.json(
+                {
+                  error: "BAD_REQUEST",
+                  message: "Provide both 'invoice' (canonical EN16931Invoice) and plain-English 'instruction'.",
+                },
+                { status: 400, headers: quotaHeaders }
+              )
+            );
+          }
+
+          const steered = await steerInvoice(body.invoice, body.instruction, {
+            ai: env.AI,
+            allowAi: check.allowAi,
+            profile: body.profile,
+          });
+
+          if (steered.aiTokensUsed > 0) {
+            ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, steered.aiTokensUsed));
+          }
+
+          return withCors(
+            Response.json(
+              { ...steered, quota: check.snapshot },
+              { headers: quotaHeaders }
+            )
+          );
+        }
+
+        // 8D. POST /api/v1/compile
+        if (pathname === "/api/v1/compile") {
+          const body = (await request.json().catch(() => null)) as {
+            invoice?: EN16931Invoice;
+            profile?: InvoiceProfile;
+            format?: "facturx-pdf" | "ubl" | "cii" | "all";
+            allowInvalidDraft?: boolean;
+          } | null;
+
+          if (!body?.invoice) {
+            return withCors(
+              Response.json(
+                { error: "BAD_REQUEST", message: "Provide 'invoice' to compile." },
+                { status: 400, headers: quotaHeaders }
+              )
+            );
+          }
+
+          const format = body.format ?? "facturx-pdf";
+          const targetProfile: InvoiceProfile =
+            body.profile ??
+            body.invoice.profile ??
+            (format === "ubl" ? "PEPPOL-BIS-3" : "FACTUR-X");
+          const inv: EN16931Invoice = { ...body.invoice, profile: targetProfile };
+
+          const validation = validateInvoice(inv, { profile: targetProfile });
+          if (!validation.valid && !body.allowInvalidDraft) {
+            return withCors(
+              Response.json(
+                {
+                  error: "EN16931_VALIDATION_FAILED",
+                  message: `Refusing to compile invalid ${targetProfile} invoice (${validation.errors.length} rule violation(s)). Fix the reported errors or set allowInvalidDraft: true for inspection.`,
+                  validation,
+                  quota: check.snapshot,
+                },
+                { status: 422, headers: quotaHeaders }
+              )
+            );
+          }
+
+          const safeId = (inv.invoiceNumber || "invoice").replace(/[^A-Za-z0-9_-]+/g, "_");
+
+          if (format === "ubl") {
+            const ublXml = compileUblXml(inv);
+            return withCors(
+              new Response(ublXml, {
+                status: 200,
+                headers: {
+                  ...quotaHeaders,
+                  "Content-Type": "application/xml; charset=utf-8",
+                  "Content-Disposition": `attachment; filename="peppol-ubl-${safeId}.xml"`,
+                },
+              })
+            );
+          }
+
+          if (format === "cii") {
+            const ciiXml = compileCiiXml(inv);
+            return withCors(
+              new Response(ciiXml, {
+                status: 200,
+                headers: {
+                  ...quotaHeaders,
+                  "Content-Type": "application/xml; charset=utf-8",
+                  "Content-Disposition": `attachment; filename="facturx-cii-${safeId}.xml"`,
+                },
+              })
+            );
+          }
+
+          if (format === "facturx-pdf") {
+            const pdfOut = await compileFacturXPdf(inv);
+            return withCors(
+              new Response(pdfOut.pdfBytes, {
+                status: 200,
+                headers: {
+                  ...quotaHeaders,
+                  "Content-Type": "application/pdf",
+                  "Content-Disposition": `attachment; filename="${pdfOut.fileName}"`,
+                },
+              })
+            );
+          }
+
+          if (format === "all") {
+            const ublXml = compileUblXml(inv);
+            const pdfOut = await compileFacturXPdf(inv);
+            return withCors(
+              Response.json(
+                {
+                  validation,
+                  ublXml,
+                  ciiXml: pdfOut.ciiXml,
+                  facturXPdfFileName: pdfOut.fileName,
+                  facturXPdfBase64: uint8ToBase64(pdfOut.pdfBytes),
+                  quota: check.snapshot,
+                },
+                { headers: quotaHeaders }
+              )
+            );
+          }
+
+          return withCors(
+            Response.json(
+              {
+                error: "BAD_REQUEST",
+                message: "Unsupported 'format'. Expected 'facturx-pdf', 'ubl', 'cii', or 'all'.",
+              },
+              { status: 400, headers: quotaHeaders }
+            )
+          );
+        }
+      }
+
+      return withCors(
+        Response.json(
+          {
+            error: "NOT_FOUND",
+            message: `No route matched ${method} ${pathname}. Visit /docs for the REST & MCP API reference.`,
+          },
+          { status: 404 }
+        )
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(
+        JSON.stringify({
+          message: "unhandled_worker_error",
+          method,
+          path: pathname,
+          error: msg,
+        })
+      );
+      return withCors(
+        Response.json(
+          {
+            error: "INTERNAL_SERVER_ERROR",
+            message: msg || "Unexpected server error while processing request.",
+          },
+          { status: 500 }
+        )
+      );
+    }
+  },
+} satisfies ExportedHandler<Env>;

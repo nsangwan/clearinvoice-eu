@@ -1,0 +1,388 @@
+/**
+ * Canonical EN 16931 Semantic Data Model (CEN/TC 434)
+ * Covers Factur-X 1.0.07 (EN 16931 profile), XRechnung 3.0, and Peppol BIS Billing 3.0.
+ */
+
+export type InvoiceProfile = "EN16931" | "FACTUR-X" | "XRECHNUNG" | "PEPPOL-BIS-3";
+
+/** BT-3: UNTDID 1001 Invoice type codes */
+export type InvoiceTypeCode = "380" | "381" | "384" | "389";
+
+/** BT-151 / BT-118: UNCL 5305 Duty or tax or fee category code */
+export type TaxCategoryCode =
+  | "S"  // Standard rate
+  | "Z"  // Zero rated goods
+  | "E"  // Exempt from tax
+  | "AE" // VAT Reverse Charge
+  | "K"  // VAT exempt for EEA intra-community supply
+  | "G"  // Free export item, tax not charged
+  | "O"; // Services outside scope of tax
+
+export interface PostalAddress {
+  /** BT-35 / BT-50: Address line 1 */
+  line1?: string;
+  /** BT-36 / BT-51: Address line 2 */
+  line2?: string;
+  /** BT-37 / BT-52: City */
+  city?: string;
+  /** BT-38 / BT-53: Post code */
+  postalCode?: string;
+  /** BT-39 / BT-54: Country subdivision */
+  subdivision?: string;
+  /** BT-40 / BT-55: Country code (ISO 3166-1 alpha-2) */
+  countryCode: string;
+}
+
+export interface PartyContact {
+  /** BT-41 / BT-56: Contact point name */
+  name?: string;
+  /** BT-42 / BT-57: Contact telephone number */
+  phone?: string;
+  /** BT-43 / BT-58: Contact email address */
+  email?: string;
+}
+
+export interface SellerParty {
+  /** BT-27: Seller name */
+  name: string;
+  /** BT-28: Seller trading name */
+  tradingName?: string;
+  /** BT-30: Seller legal registration identifier (e.g. SIRET, HRB) */
+  legalRegistrationId?: string;
+  /** BT-30-1: Scheme identifier (e.g. "0002" for French SIREN/SIRET) */
+  legalRegistrationScheme?: string;
+  /** BT-31: Seller VAT identifier (ISO-2 prefix + VAT number) */
+  vatId?: string;
+  /** BT-32: Seller tax registration identifier (local tax number / Steuernummer) */
+  taxRegistrationId?: string;
+  /** BT-34: Seller electronic address (Peppol endpoint) */
+  endpointId?: string;
+  /** BT-34-1: Electronic address scheme (EAS, e.g. "EM", "0009", "9930") */
+  endpointScheme?: string;
+  /** BG-5: Seller postal address */
+  address: PostalAddress;
+  /** BG-6: Seller contact (mandatory for XRechnung BR-DE-2) */
+  contact?: PartyContact;
+}
+
+export interface BuyerParty {
+  /** BT-44: Buyer name */
+  name: string;
+  /** BT-45: Buyer trading name */
+  tradingName?: string;
+  /** BT-47: Buyer legal registration identifier (e.g. Chorus Pro SIRET) */
+  legalRegistrationId?: string;
+  /** BT-47-1: Scheme identifier (e.g. "0002") */
+  legalRegistrationScheme?: string;
+  /** BT-48: Buyer VAT identifier */
+  vatId?: string;
+  /** BT-49: Buyer electronic address (Peppol endpoint) */
+  endpointId?: string;
+  /** BT-49-1: Electronic address scheme (EAS) */
+  endpointScheme?: string;
+  /** BG-8: Buyer postal address */
+  address: PostalAddress;
+  /** BG-9: Buyer contact */
+  contact?: PartyContact;
+}
+
+export interface PaymentInstructions {
+  /** BT-81: Payment means type code (UNTDID 4461, e.g. "30" Credit transfer, "58" SEPA credit transfer) */
+  meansCode: string;
+  /** BT-20: Payment terms text */
+  paymentTerms?: string;
+  /** BT-83: Remittance information / structured payment reference */
+  remittanceInformation?: string;
+  /** BT-84: Payment account identifier (IBAN) */
+  iban?: string;
+  /** BT-85: Payment account name */
+  accountName?: string;
+  /** BT-86: Payment service provider identifier (BIC / SWIFT) */
+  bic?: string;
+}
+
+export interface DocumentAllowanceCharge {
+  /** false = BG-20 Allowance (discount), true = BG-21 Charge (surcharge) */
+  isCharge: boolean;
+  /** BT-92 / BT-99: Amount (net, 2 decimals) */
+  amount: number;
+  /** BT-97 / BT-104: Reason text */
+  reason: string;
+  /** BT-95 / BT-102: Tax category code */
+  taxCategory: TaxCategoryCode;
+  /** BT-96 / BT-103: Tax rate percentage */
+  taxPercent: number;
+}
+
+export interface InvoiceLine {
+  /** BT-126: Invoice line identifier */
+  id: string;
+  /** BT-153: Item name */
+  name: string;
+  /** BT-154: Item description */
+  description?: string;
+  /** BT-155: Seller's item identifier */
+  sellerItemId?: string;
+  /** BT-129: Invoiced quantity */
+  quantity: number;
+  /** BT-130: Invoiced quantity unit of measure code (UN/ECE Rec 20 / Rec 21) */
+  unitCode: string;
+  /** BT-146: Item net price (must be >= 0 per BR-27) */
+  unitPrice: number;
+  /** BT-136: Line allowance amount (optional discount) */
+  allowanceAmount?: number;
+  /** BT-141: Line charge amount (optional surcharge) */
+  chargeAmount?: number;
+  /** BT-131: Invoice line net amount (2 decimals) */
+  lineNetAmount: number;
+  /** BT-151: Invoiced item VAT category code */
+  taxCategory: TaxCategoryCode;
+  /** BT-152: Invoiced item VAT rate percentage */
+  taxPercent: number;
+}
+
+export interface VatBreakdown {
+  /** BT-118: VAT category code */
+  taxCategory: TaxCategoryCode;
+  /** BT-119: VAT category rate percentage */
+  taxPercent: number;
+  /** BT-116: VAT category taxable amount (2 decimals) */
+  taxableAmount: number;
+  /** BT-117: VAT category tax amount (2 decimals) */
+  taxAmount: number;
+  /** BT-120: VAT exemption reason text */
+  exemptionReason?: string;
+  /** BT-121: VAT exemption reason code */
+  exemptionReasonCode?: string;
+}
+
+export interface DocumentTotals {
+  /** BT-106: Sum of Invoice line net amount */
+  sumOfLineNetAmounts: number;
+  /** BT-107: Sum of allowances on document level */
+  allowancesTotal?: number;
+  /** BT-108: Sum of charges on document level */
+  chargesTotal?: number;
+  /** BT-109: Invoice total amount without VAT */
+  taxExclusiveAmount: number;
+  /** BT-110: Invoice total VAT amount */
+  taxTotalAmount: number;
+  /** BT-112: Invoice total amount with VAT */
+  taxInclusiveAmount: number;
+  /** BT-113: Paid amount (prepaid) */
+  prepaidAmount?: number;
+  /** BT-114: Rounding amount */
+  roundingAmount?: number;
+  /** BT-115: Amount due for payment */
+  payableAmount: number;
+}
+
+export interface EN16931Invoice {
+  /** Target validation & compilation profile */
+  profile?: InvoiceProfile;
+  /** BT-1: Invoice number */
+  invoiceNumber: string;
+  /** BT-2: Invoice issue date (YYYY-MM-DD) */
+  issueDate: string;
+  /** BT-9: Payment due date (YYYY-MM-DD) */
+  dueDate?: string;
+  /** BT-3: Invoice type code ("380" Commercial invoice, "381" Credit note) */
+  typeCode: InvoiceTypeCode;
+  /** BT-5: Invoice currency code (ISO 4217) */
+  currencyCode: string;
+  /** BT-10: Buyer reference / German Leitweg-ID / Chorus Pro service code */
+  buyerReference?: string;
+  /** BT-13: Purchase order reference */
+  orderReference?: string;
+  /** BT-22: Document level notes */
+  notes?: string[];
+  /** BG-4: Seller */
+  seller: SellerParty;
+  /** BG-7: Buyer */
+  buyer: BuyerParty;
+  /** BG-16: Payment instructions */
+  payment: PaymentInstructions;
+  /** BG-25: Invoice lines */
+  lines: InvoiceLine[];
+  /** BG-20 / BG-21: Document level allowances & charges */
+  allowancesCharges?: DocumentAllowanceCharge[];
+  /** BG-23: VAT breakdown */
+  taxBreakdown: VatBreakdown[];
+  /** BG-22: Document totals */
+  totals: DocumentTotals;
+}
+
+export type ValidationSeverity = "ERROR" | "WARNING";
+
+export interface ValidationIssue {
+  /** Exact EN 16931 / XRechnung / Peppol rule identifier, e.g. "BR-CO-15", "BR-DE-15" */
+  ruleId: string;
+  /** Business Term or Business Group identifier, e.g. "BT-112", "BT-84" */
+  btCode: string;
+  /** JSON path to offending field */
+  fieldPath: string;
+  /** Severity level */
+  severity: ValidationSeverity;
+  /** Plain-English explanation of what failed and why */
+  message: string;
+  /** Deterministic, copy-ready fix suggestion */
+  fixSuggestion: string;
+  /** Expected value when deterministic arithmetic or normalization knows the exact target */
+  expectedValue?: string | number;
+  /** Actual observed value */
+  actualValue?: string | number;
+}
+
+export interface ValidationReport {
+  valid: boolean;
+  profile: InvoiceProfile;
+  rulesChecked: number;
+  passedRules: string[];
+  errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+  checkedAt: string;
+}
+
+/**
+ * Commercial half-up rounding to 2 decimal places (EN 16931 §6.1 penny arithmetic).
+ * Uses integer-scaled epsilon compensation to eliminate IEEE-754 float drift (e.g. 1.005 -> 1.01).
+ */
+export function round2(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const sign = value < 0 ? -1 : 1;
+  const abs = Math.abs(value);
+  return (sign * Math.round((abs + 1e-12) * 100)) / 100;
+}
+
+/** Format a number deterministically with 2 decimal places for XML output */
+export function fmt2(value: number): string {
+  return round2(value).toFixed(2);
+}
+
+/** Format quantity/price up to 4 decimal places trimming trailing zeros after 2 decimals */
+export function fmtQty(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  const fixed4 = value.toFixed(4);
+  return fixed4.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0000$/, "");
+}
+
+/**
+ * Deterministically recomputes line net amounts, VAT breakdown (BG-23), and document totals (BG-22)
+ * from line quantities, unit prices, allowances/charges, and prepaid amounts.
+ */
+export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoice {
+  const clone: EN16931Invoice = structuredClone(invoice);
+
+  const lines = clone.lines.map((line, idx) => {
+    const qty = Number(line.quantity) || 0;
+    const price = Number(line.unitPrice) || 0;
+    const allowance = round2(Number(line.allowanceAmount) || 0);
+    const charge = round2(Number(line.chargeAmount) || 0);
+    const lineNetAmount = round2(qty * price - allowance + charge);
+    return {
+      ...line,
+      id: line.id?.trim() || String(idx + 1),
+      quantity: qty,
+      unitPrice: price,
+      ...(allowance ? { allowanceAmount: allowance } : {}),
+      ...(charge ? { chargeAmount: charge } : {}),
+      lineNetAmount,
+    };
+  });
+  clone.lines = lines;
+
+  const sumOfLineNetAmounts = round2(
+    lines.reduce((acc, line) => acc + line.lineNetAmount, 0)
+  );
+
+  const docItems = clone.allowancesCharges ?? [];
+  const allowancesTotal = round2(
+    docItems.filter((item) => !item.isCharge).reduce((acc, item) => acc + round2(item.amount), 0)
+  );
+  const chargesTotal = round2(
+    docItems.filter((item) => item.isCharge).reduce((acc, item) => acc + round2(item.amount), 0)
+  );
+
+  const taxMap = new Map<string, { category: TaxCategoryCode; percent: number; taxable: number; exemptionReason?: string; exemptionReasonCode?: string }>();
+
+  for (const line of lines) {
+    const pct = line.taxCategory === "Z" || line.taxCategory === "E" || line.taxCategory === "AE" || line.taxCategory === "K" || line.taxCategory === "G" || line.taxCategory === "O"
+      ? 0
+      : Number(line.taxPercent) || 0;
+    line.taxPercent = pct;
+    const key = `${line.taxCategory}:${pct.toFixed(2)}`;
+    const existing = taxMap.get(key) ?? { category: line.taxCategory, percent: pct, taxable: 0 };
+    existing.taxable = round2(existing.taxable + line.lineNetAmount);
+    taxMap.set(key, existing);
+  }
+
+  for (const ac of docItems) {
+    const pct = ac.taxCategory === "S" ? Number(ac.taxPercent) || 0 : 0;
+    ac.taxPercent = pct;
+    const key = `${ac.taxCategory}:${pct.toFixed(2)}`;
+    const existing = taxMap.get(key) ?? { category: ac.taxCategory, percent: pct, taxable: 0 };
+    const delta = ac.isCharge ? round2(ac.amount) : -round2(ac.amount);
+    existing.taxable = round2(existing.taxable + delta);
+    taxMap.set(key, existing);
+  }
+
+  // Preserve any existing exemptionReason on matching categories
+  const oldReasons = new Map<string, { reason?: string; code?: string }>();
+  for (const tb of clone.taxBreakdown ?? []) {
+    oldReasons.set(`${tb.taxCategory}:${(Number(tb.taxPercent) || 0).toFixed(2)}`, {
+      reason: tb.exemptionReason,
+      code: tb.exemptionReasonCode,
+    });
+  }
+
+  const taxBreakdown: VatBreakdown[] = Array.from(taxMap.entries()).map(([key, bucket]) => {
+    const taxAmount = round2((bucket.taxable * bucket.percent) / 100);
+    const prev = oldReasons.get(key);
+    const defaultExemptionReason =
+      bucket.category === "AE"
+        ? "Reverse charge — Article 196 Council Directive 2006/112/EC"
+        : bucket.category === "K"
+        ? "Intra-community supply — Article 138 Council Directive 2006/112/EC"
+        : bucket.category === "E"
+        ? "Exempt from VAT — Council Directive 2006/112/EC"
+        : bucket.category === "G"
+        ? "Export outside the EU — Article 146 Council Directive 2006/112/EC"
+        : bucket.category === "O"
+        ? "Outside scope of VAT"
+        : undefined;
+    return {
+      taxCategory: bucket.category,
+      taxPercent: bucket.percent,
+      taxableAmount: bucket.taxable,
+      taxAmount,
+      ...(prev?.reason || defaultExemptionReason
+        ? { exemptionReason: prev?.reason ?? defaultExemptionReason }
+        : {}),
+      ...(prev?.code ? { exemptionReasonCode: prev.code } : {}),
+    };
+  });
+  clone.taxBreakdown = taxBreakdown;
+
+  const taxExclusiveAmount = round2(sumOfLineNetAmounts - allowancesTotal + chargesTotal);
+  const taxTotalAmount = round2(
+    taxBreakdown.reduce((acc, tb) => acc + tb.taxAmount, 0)
+  );
+  const taxInclusiveAmount = round2(taxExclusiveAmount + taxTotalAmount);
+  const prepaidAmount = round2(Number(clone.totals?.prepaidAmount) || 0);
+  const roundingAmount = round2(Number(clone.totals?.roundingAmount) || 0);
+  const payableAmount = round2(taxInclusiveAmount - prepaidAmount + roundingAmount);
+
+  clone.totals = {
+    sumOfLineNetAmounts,
+    ...(allowancesTotal ? { allowancesTotal } : {}),
+    ...(chargesTotal ? { chargesTotal } : {}),
+    taxExclusiveAmount,
+    taxTotalAmount,
+    taxInclusiveAmount,
+    ...(prepaidAmount ? { prepaidAmount } : {}),
+    ...(roundingAmount ? { roundingAmount } : {}),
+    payableAmount,
+  };
+
+  return clone;
+}

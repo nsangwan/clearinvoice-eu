@@ -1,0 +1,403 @@
+import { describe, expect, it } from "vitest";
+import { env, exports } from "cloudflare:workers";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import worker from "../src/index";
+import { extractFacturXFromPdf } from "../src/engine";
+import { SAMPLE_SHOPIFY_B2B_ORDER_JSON, SAMPLE_STRIPE_INVOICE_JSON } from "../src/ai";
+
+async function signStandardWebhook(secret: string, id: string, timestamp: string, rawBody: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${id}.${timestamp}.${rawBody}`)
+  );
+  const bytes = new Uint8Array(mac);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return `v1,${btoa(bin)}`;
+}
+
+describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks & MCP Server", () => {
+  it("30. serves /, /docs, /privacy, /terms, and /support with high-trust B2B HTML", async () => {
+    for (const path of ["/", "/docs", "/privacy", "/terms", "/support"]) {
+      const res = await exports.default.fetch(`https://clearinvoice.example${path}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toContain("text/html");
+      const html = await res.text();
+      expect(html).toContain("ClearInvoice EU");
+    }
+  });
+
+  it("31. serves GET /api/health with standards metadata", async () => {
+    const res = await exports.default.fetch("https://clearinvoice.example/api/health");
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as any;
+    expect(data.status).toBe("ok");
+    expect(data.standards).toContain("Factur-X 1.0.07");
+  });
+
+  it("32. provisions a live Sandbox API key in SQLite BillingLedgerDO and persists across DO eviction", async () => {
+    const createRes = await exports.default.fetch("https://clearinvoice.example/api/v1/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId: "ws_persist001", label: "Vitest Persistence Key" }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as any;
+    expect(created.apiKey).toMatch(/^ci_live_ws_persist001_[0-9a-f]{40}$/);
+    expect(created.snapshot.quotaLimit).toBe(25);
+
+    const stub = env.BILLING_LEDGER.getByName("ws_persist001");
+    // Inspect underlying SQLite storage directly per Durable Objects testing best practices
+    const keyRows = await runInDurableObject(stub, (_instance, state) => {
+      return state.storage.sql
+        .exec<{ key_id: string; key_hash: string }>("SELECT key_id, key_hash FROM api_keys")
+        .toArray();
+    });
+    expect(keyRows).toHaveLength(1);
+    expect(keyRows[0].key_hash).not.toBe(created.apiKey); // stored only as SHA-256 hash
+
+    // Evict DO instance from memory and confirm SQLite state recovers cleanly
+    await evictDurableObject(stub);
+
+    const quotaRes = await exports.default.fetch("https://clearinvoice.example/api/v1/quota", {
+      headers: { Authorization: `Bearer ${created.apiKey}` },
+    });
+    expect(quotaRes.status).toBe(200);
+    const quotaJson = (await quotaRes.json()) as any;
+    expect(quotaJson.quota.workspaceId).toBe("ws_persist001");
+    expect(quotaJson.quota.quotaRemaining).toBe(25);
+  });
+
+  it("33. rejects malformed or wrong Bearer API keys with 401 Unauthorized", async () => {
+    const badFormat = await exports.default.fetch("https://clearinvoice.example/api/v1/quota", {
+      headers: { Authorization: "Bearer bad_token_123" },
+    });
+    expect(badFormat.status).toBe(401);
+
+    const wrongSecret = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer ci_live_ws_unknown999_0000000000000000000000000000000000000000",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ input: SAMPLE_STRIPE_INVOICE_JSON }),
+    });
+    expect(wrongSecret.status).toBe(401);
+  });
+
+  it("34. maps Stripe JSON via POST /api/v1/map and compiles binary Factur-X PDF/A-3 via POST /api/v1/compile", async () => {
+    const mapRes = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.10" },
+      body: JSON.stringify({ profile: "FACTUR-X", input: SAMPLE_STRIPE_INVOICE_JSON }),
+    });
+    expect(mapRes.status).toBe(200);
+    const mapped = (await mapRes.json()) as any;
+    expect(mapped.validation.valid).toBe(true);
+
+    const pdfRes = await exports.default.fetch("https://clearinvoice.example/api/v1/compile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.10" },
+      body: JSON.stringify({ format: "facturx-pdf", invoice: mapped.invoice }),
+    });
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get("Content-Type")).toBe("application/pdf");
+    const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
+    const extracted = await extractFacturXFromPdf(pdfBytes);
+    expect(extracted.fileName).toBe("factur-x.xml");
+    expect(extracted.conformanceLevel).toBe("EN 16931");
+  });
+
+  it("35. refuses compilation with HTTP 422 when invoice violates EN 16931 rules and allowInvalidDraft is omitted", async () => {
+    const mapRes = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.11" },
+      body: JSON.stringify({ profile: "FACTUR-X", input: SAMPLE_STRIPE_INVOICE_JSON }),
+    });
+    const mapped = (await mapRes.json()) as any;
+    mapped.invoice.totals.taxInclusiveAmount += 0.05; // break BR-CO-15
+
+    const compileRes = await exports.default.fetch("https://clearinvoice.example/api/v1/compile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.11" },
+      body: JSON.stringify({ format: "ubl", invoice: mapped.invoice }),
+    });
+    expect(compileRes.status).toBe(422);
+    const err = (await compileRes.json()) as any;
+    expect(err.error).toBe("EN16931_VALIDATION_FAILED");
+  });
+
+  it("36. enforces 25-request free quota with HTTP 402 x402 payload, then unlocks via HMAC-verified Polar.sh webhook", async () => {
+    const keyRes = await exports.default.fetch("https://clearinvoice.example/api/v1/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId: "ws_quota402aa", label: "Quota Test" }),
+    });
+    const { apiKey } = (await keyRes.json()) as any;
+
+    // Fast-forward quota_used to 25 inside SQLite DO
+    const stub = env.BILLING_LEDGER.getByName("ws_quota402aa");
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE workspace_state SET quota_used = 25 WHERE workspace_id = 'ws_quota402aa'"
+      );
+    });
+
+    // 26th call must return HTTP 402 Payment Required with x402 upgrade URLs
+    const gated = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ input: SAMPLE_SHOPIFY_B2B_ORDER_JSON }),
+    });
+    expect(gated.status).toBe(402);
+    const gatedJson = (await gated.json()) as any;
+    expect(gatedJson.code).toBe("FREE_QUOTA_EXHAUSTED");
+    expect(gatedJson.x402.x402Version).toBe(1);
+    expect(gatedJson.x402.plans[0].checkoutUrls.polar).toContain("ws_quota402aa");
+
+    // Test webhook signature rejection first
+    const testEnv: Env = {
+      ...env,
+      POLAR_WEBHOOK_SECRET: "test_polar_secret_key_998877",
+      DODO_WEBHOOK_SECRET: "test_dodo_secret_key_112233",
+    };
+    const ctx = {
+      waitUntil: () => {},
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+
+    const webhookPayload = JSON.stringify({
+      id: "evt_polar_001",
+      type: "subscription.active",
+      data: {
+        id: "sub_polar_99",
+        metadata: { workspace_id: "ws_quota402aa", plan: "pro" },
+      },
+    });
+
+    const badWebhook = await worker.fetch(
+      new Request("https://clearinvoice.example/api/webhooks/polar", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "webhook-id": "msg_001",
+          "webhook-timestamp": String(Math.floor(Date.now() / 1000)),
+          "webhook-signature": "v1,aW52YWxpZHNpZ25hdHVyZQ==",
+        },
+        body: webhookPayload,
+      }),
+      testEnv,
+      ctx
+    );
+    expect(badWebhook.status).toBe(401);
+
+    // Valid HMAC-SHA256 Polar webhook upgrades workspace to Pro (10,000 quota)
+    const ts = String(Math.floor(Date.now() / 1000));
+    const validSig = await signStandardWebhook(
+      "test_polar_secret_key_998877",
+      "msg_001",
+      ts,
+      webhookPayload
+    );
+
+    const okWebhook = await worker.fetch(
+      new Request("https://clearinvoice.example/api/webhooks/polar", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "webhook-id": "msg_001",
+          "webhook-timestamp": ts,
+          "webhook-signature": validSig,
+        },
+        body: webhookPayload,
+      }),
+      testEnv,
+      ctx
+    );
+    expect(okWebhook.status).toBe(200);
+    const okJson = (await okWebhook.json()) as any;
+    expect(okJson.quota.plan).toBe("pro");
+    expect(okJson.quota.quotaLimit).toBe(10000);
+
+    // Duplicate delivery is idempotent
+    const dupWebhook = await worker.fetch(
+      new Request("https://clearinvoice.example/api/webhooks/polar", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "webhook-id": "msg_001",
+          "webhook-timestamp": ts,
+          "webhook-signature": validSig,
+        },
+        body: webhookPayload,
+      }),
+      testEnv,
+      ctx
+    );
+    expect(((await dupWebhook.json()) as any).alreadyProcessed).toBe(true);
+
+    // Previously 402-blocked API key now succeeds with 200!
+    const unlocked = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ input: SAMPLE_SHOPIFY_B2B_ORDER_JSON }),
+    });
+    expect(unlocked.status).toBe(200);
+  });
+
+  it("37. verifies Dodo Payments direct HMAC-SHA256 webhook activation (/api/webhooks/dodo)", async () => {
+    const testEnv: Env = {
+      ...env,
+      DODO_WEBHOOK_SECRET: "dodo_wh_secret_test_456",
+    };
+    const ctx = {
+      waitUntil: () => {},
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+
+    const rawBody = JSON.stringify({
+      event_id: "evt_dodo_777",
+      type: "subscription.active",
+      data: {
+        subscription_id: "sub_dodo_888",
+        metadata: { workspace_id: "ws_dodopay001", plan: "enterprise" },
+      },
+    });
+
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode("dodo_wh_secret_test_456"),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const mac = new Uint8Array(
+      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody))
+    );
+    const hexSig = Array.from(mac)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+
+    const res = await worker.fetch(
+      new Request("https://clearinvoice.example/api/webhooks/dodo", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-dodo-signature": hexSig,
+        },
+        body: rawBody,
+      }),
+      testEnv,
+      ctx
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.quota.plan).toBe("enterprise");
+    expect(body.quota.quotaLimit).toBe(100000);
+  });
+
+  it("38. exposes Streamable HTTP MCP discovery (GET /mcp) and JSON-RPC initialize + tools/list (POST /mcp)", async () => {
+    const disc = await exports.default.fetch("https://clearinvoice.example/mcp");
+    expect(disc.status).toBe(200);
+    const discJson = (await disc.json()) as any;
+    expect(discJson.tools).toHaveLength(3);
+
+    const initRes = await exports.default.fetch("https://clearinvoice.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    });
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as any;
+    expect(initJson.result.serverInfo.name).toBe("clearinvoice-eu-mcp");
+
+    const listRes = await exports.default.fetch("https://clearinvoice.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    });
+    const listJson = (await listRes.json()) as any;
+    expect(listJson.result.tools.map((t: any) => t.name)).toEqual([
+      "validate_en16931_invoice",
+      "map_and_compile_einvoice",
+      "explain_schematron_error",
+    ]);
+  });
+
+  it("39. executes MCP tools/call for map_and_compile_einvoice, validate_en16931_invoice, and explain_schematron_error", async () => {
+    // 1) map_and_compile_einvoice
+    const compileCall = await exports.default.fetch("https://clearinvoice.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.77" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "call-1",
+        method: "tools/call",
+        params: {
+          name: "map_and_compile_einvoice",
+          arguments: {
+            input: SAMPLE_STRIPE_INVOICE_JSON,
+            profile: "FACTUR-X",
+            outputFormat: "ubl",
+          },
+        },
+      }),
+    });
+    expect(compileCall.status).toBe(200);
+    const compileRpc = (await compileCall.json()) as any;
+    expect(compileRpc.result.isError).toBe(false);
+    const ublXml = compileRpc.result.structuredContent.artifacts.ublXml;
+    expect(ublXml).toContain("<Invoice ");
+
+    // 2) validate_en16931_invoice on compiled XML
+    const valCall = await exports.default.fetch("https://clearinvoice.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.77" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "call-2",
+        method: "tools/call",
+        params: {
+          name: "validate_en16931_invoice",
+          arguments: {
+            invoice: ublXml,
+            profile: "EN16931",
+          },
+        },
+      }),
+    });
+    const valRpc = (await valCall.json()) as any;
+    expect(valRpc.result.structuredContent.report.valid).toBe(true);
+
+    // 3) explain_schematron_error
+    const expCall = await exports.default.fetch("https://clearinvoice.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.77" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "call-3",
+        method: "tools/call",
+        params: {
+          name: "explain_schematron_error",
+          arguments: { ruleOrError: "BR-DE-17" },
+        },
+      }),
+    });
+    const expRpc = (await expCall.json()) as any;
+    expect(expRpc.result.structuredContent.btCode).toBe("BT-10");
+  });
+});

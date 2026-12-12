@@ -1,0 +1,392 @@
+import {
+  EN16931Invoice,
+  InvoiceProfile,
+  compileCiiXml,
+  compileFacturXPdf,
+  compileUblXml,
+  explainSchematronError,
+  validateInvoice,
+  validateXmlRoundTrip,
+} from "../engine";
+import { mapMessyInputToEn16931 } from "../ai";
+import { QuotaCheckResult } from "../billing/ledger-do";
+
+export const MCP_PROTOCOL_VERSION = "2025-03-26";
+
+export const MCP_TOOLS_CATALOG = [
+  {
+    name: "validate_en16931_invoice",
+    description:
+      "Deterministically verifies an EN 16931 JSON object, OASIS UBL 2.1 XML, or UN/CEFACT CII XML against EN 16931, Factur-X 1.0.07, KoSIT XRechnung 3.0 (BR-DE-* + Leitweg-ID Mod-97), or Peppol BIS Billing 3.0. Checks penny-exact BR-CO-10..17 math, BR-S-01..09 VAT buckets, and ISO 13616 IBAN Mod-97 checksums.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        invoice: {
+          description:
+            "Canonical EN16931Invoice JSON object OR raw UBL 2.1 / UN/CEFACT CII XML string.",
+          oneOf: [{ type: "object" }, { type: "string" }],
+        },
+        profile: {
+          type: "string",
+          enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
+          description: "Target European e-invoicing compliance profile.",
+        },
+      },
+      required: ["invoice"],
+    },
+  },
+  {
+    name: "map_and_compile_einvoice",
+    description:
+      "Auto-maps messy ERP/Stripe/Shopify JSON, CSV rows, or plain-English invoice text into a verified EN 16931 semantic invoice using a 3-turn deterministic verifier loop, and compiles Factur-X CII XML, Peppol/XRechnung UBL 2.1 XML, or base64 Factur-X PDF/A-3 with embedded factur-x.xml.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        input: {
+          description: "Raw Stripe JSON, Shopify JSON, custom ERP JSON, CSV string, or plain-English text.",
+          oneOf: [{ type: "object" }, { type: "string" }],
+        },
+        profile: {
+          type: "string",
+          enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
+          default: "FACTUR-X",
+        },
+        outputFormat: {
+          type: "string",
+          enum: ["ubl", "cii", "facturx-pdf", "all"],
+          default: "all",
+        },
+      },
+      required: ["input"],
+    },
+  },
+  {
+    name: "explain_schematron_error",
+    description:
+      "Explains any EN 16931 (BR-*, BR-CO-*, BR-S-*), German XRechnung (BR-DE-*), or Peppol BIS 3.0 Schematron rule code or raw error log in plain English with exact BT-code mapping and deterministic remediation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ruleOrError: {
+          type: "string",
+          description: "Rule code (e.g. 'BR-CO-15', 'BR-DE-17', 'BR-IBAN-MOD97') or raw Schematron error line.",
+        },
+      },
+      required: ["ruleOrError"],
+    },
+  },
+];
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export function handleMcpGetDiscovery(origin: string): Response {
+  return Response.json({
+    name: "clearinvoice-eu-mcp",
+    version: "1.0.0",
+    protocolVersion: MCP_PROTOCOL_VERSION,
+    transport: "streamable-http",
+    endpoint: `${origin}/mcp`,
+    authentication: {
+      header: "Authorization: Bearer ci_live_<workspace>_<secret>",
+      sandboxKeyEndpoint: `${origin}/api/v1/keys`,
+      freeQuotaMonthly: 25,
+    },
+    tools: MCP_TOOLS_CATALOG,
+  });
+}
+
+export interface McpDeps {
+  env: Env;
+  meterOperation: (operation: string, units: number) => Promise<QuotaCheckResult>;
+  recordAiTokens: (tokens: number) => Promise<void>;
+}
+
+export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Promise<Response> {
+  let body: any;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: "Parse error: invalid JSON body." },
+      },
+      { status: 400 }
+    );
+  }
+
+  const rpcId = body?.id ?? null;
+  const method = String(body?.method ?? "");
+
+  if (body?.jsonrpc !== "2.0" || !method) {
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id: rpcId,
+        error: { code: -32600, message: "Invalid Request: expected JSON-RPC 2.0 envelope." },
+      },
+      { status: 400 }
+    );
+  }
+
+  if (method === "initialize") {
+    return Response.json({
+      jsonrpc: "2.0",
+      id: rpcId,
+      result: {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {
+          tools: { listChanged: false },
+        },
+        serverInfo: {
+          name: "clearinvoice-eu-mcp",
+          version: "1.0.0",
+        },
+        instructions:
+          "Use validate_en16931_invoice to verify EN 16931 / Factur-X / XRechnung / Peppol invoices, map_and_compile_einvoice to convert Stripe/Shopify/ERP payloads into compliant XML & Factur-X PDF/A-3, and explain_schematron_error to diagnose BR-* rule failures.",
+      },
+    });
+  }
+
+  if (method === "notifications/initialized") {
+    return new Response(null, { status: 202 });
+  }
+
+  if (method === "ping") {
+    return Response.json({ jsonrpc: "2.0", id: rpcId, result: {} });
+  }
+
+  if (method === "tools/list") {
+    return Response.json({
+      jsonrpc: "2.0",
+      id: rpcId,
+      result: {
+        tools: MCP_TOOLS_CATALOG,
+      },
+    });
+  }
+
+  if (method === "tools/call") {
+    const toolName = String(body?.params?.name ?? "");
+    const args = (body?.params?.arguments ?? {}) as Record<string, any>;
+
+    if (toolName === "explain_schematron_error") {
+      // 0 quota units for rule lookups — verify key validity if supplied
+      const check = await deps.meterOperation("mcp:explain_schematron_error", 0);
+      if (!check.authenticated) {
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: { code: -32001, message: "Invalid or revoked API key." },
+          },
+          { status: 401 }
+        );
+      }
+      const ruleOrError = String(args.ruleOrError ?? "");
+      if (!ruleOrError.trim()) {
+        return Response.json({
+          jsonrpc: "2.0",
+          id: rpcId,
+          error: { code: -32602, message: "Missing required parameter 'ruleOrError'." },
+        });
+      }
+      const explanation = explainSchematronError(ruleOrError);
+      return Response.json({
+        jsonrpc: "2.0",
+        id: rpcId,
+        result: {
+          content: [{ type: "text", text: JSON.stringify(explanation, null, 2) }],
+          structuredContent: explanation,
+          isError: false,
+        },
+      });
+    }
+
+    if (toolName === "validate_en16931_invoice") {
+      const check = await deps.meterOperation("mcp:validate_en16931_invoice", 1);
+      if (!check.authenticated) {
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: { code: -32001, message: "Invalid or revoked API key." },
+          },
+          { status: 401 }
+        );
+      }
+      if (!check.allowed) {
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: {
+              code: -32002,
+              message: `Payment Required: Monthly free quota (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}.`,
+              data: {
+                httpStatus: 402,
+                quota: check.snapshot,
+                polarCheckoutUrl: deps.env.POLAR_CHECKOUT_URL,
+                dodoCheckoutUrl: deps.env.DODO_CHECKOUT_URL,
+              },
+            },
+          },
+          { status: 402 }
+        );
+      }
+
+      const raw = args.invoice;
+      const profile = (args.profile as InvoiceProfile | undefined) ?? undefined;
+      if (!raw) {
+        return Response.json({
+          jsonrpc: "2.0",
+          id: rpcId,
+          error: { code: -32602, message: "Missing required parameter 'invoice'." },
+        });
+      }
+
+      try {
+        let report;
+        let detectedFormat = "EN16931-JSON";
+        if (typeof raw === "string" && raw.trim().startsWith("<")) {
+          const rt = validateXmlRoundTrip(raw, profile);
+          detectedFormat = `${rt.format}-XML`;
+          report = rt.report;
+        } else {
+          const obj: EN16931Invoice =
+            typeof raw === "string" ? (JSON.parse(raw) as EN16931Invoice) : raw;
+          report = validateInvoice(obj, { profile: profile ?? obj.profile });
+        }
+
+        const out = { format: detectedFormat, report, quota: check.snapshot };
+        return Response.json({
+          jsonrpc: "2.0",
+          id: rpcId,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
+            structuredContent: out,
+            isError: false,
+          },
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return Response.json({
+          jsonrpc: "2.0",
+          id: rpcId,
+          result: {
+            content: [{ type: "text", text: `Validation parse error: ${msg}` }],
+            isError: true,
+          },
+        });
+      }
+    }
+
+    if (toolName === "map_and_compile_einvoice") {
+      const check = await deps.meterOperation("mcp:map_and_compile_einvoice", 1);
+      if (!check.authenticated) {
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: { code: -32001, message: "Invalid or revoked API key." },
+          },
+          { status: 401 }
+        );
+      }
+      if (!check.allowed) {
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: {
+              code: -32002,
+              message: `Payment Required: Monthly free quota (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}.`,
+              data: {
+                httpStatus: 402,
+                quota: check.snapshot,
+                polarCheckoutUrl: deps.env.POLAR_CHECKOUT_URL,
+                dodoCheckoutUrl: deps.env.DODO_CHECKOUT_URL,
+              },
+            },
+          },
+          { status: 402 }
+        );
+      }
+
+      if (args.input === undefined || args.input === null) {
+        return Response.json({
+          jsonrpc: "2.0",
+          id: rpcId,
+          error: { code: -32602, message: "Missing required parameter 'input'." },
+        });
+      }
+
+      const profile: InvoiceProfile = (args.profile as InvoiceProfile) ?? "FACTUR-X";
+      const outputFormat: string = args.outputFormat ?? "all";
+
+      const mapped = await mapMessyInputToEn16931(args.input, {
+        profile,
+        ai: deps.env.AI,
+        allowAi: check.allowAi,
+      });
+
+      if (mapped.aiTokensUsed > 0) {
+        await deps.recordAiTokens(mapped.aiTokensUsed);
+      }
+
+      const artifacts: Record<string, string> = {};
+      if (outputFormat === "ubl" || outputFormat === "all") {
+        artifacts.ublXml = compileUblXml(mapped.invoice);
+      }
+      if (outputFormat === "cii" || outputFormat === "all") {
+        artifacts.ciiXml = compileCiiXml(mapped.invoice);
+      }
+      if (outputFormat === "facturx-pdf" || outputFormat === "all") {
+        const pdf = await compileFacturXPdf(mapped.invoice);
+        artifacts.facturXPdfBase64 = uint8ToBase64(pdf.pdfBytes);
+        artifacts.facturXPdfFileName = pdf.fileName;
+      }
+
+      const out = {
+        sourceKind: mapped.sourceKind,
+        turnsExecuted: mapped.turnsExecuted,
+        verificationTurns: mapped.verificationTurns,
+        validation: mapped.validation,
+        humanInputGaps: mapped.humanInputGaps,
+        invoice: mapped.invoice,
+        artifacts,
+        quota: check.snapshot,
+      };
+
+      return Response.json({
+        jsonrpc: "2.0",
+        id: rpcId,
+        result: {
+          content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
+          structuredContent: out,
+          isError: false,
+        },
+      });
+    }
+
+    return Response.json({
+      jsonrpc: "2.0",
+      id: rpcId,
+      error: { code: -32601, message: `Unknown MCP tool '${toolName}'.` },
+    });
+  }
+
+  return Response.json({
+    jsonrpc: "2.0",
+    id: rpcId,
+    error: { code: -32601, message: `Method '${method}' not found.` },
+  });
+}

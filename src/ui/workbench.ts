@@ -1,0 +1,1645 @@
+import {
+  SAMPLE_BROKEN_XRECHNUNG_XML,
+  SAMPLE_SHOPIFY_B2B_ORDER_JSON,
+  SAMPLE_STRIPE_INVOICE_JSON,
+} from "../ai/samples";
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function renderWorkbenchPage(origin: string): string {
+  const initialSamplesJson = JSON.stringify({
+    stripe: SAMPLE_STRIPE_INVOICE_JSON,
+    shopify: SAMPLE_SHOPIFY_B2B_ORDER_JSON,
+    brokenXrechnungXml: SAMPLE_BROKEN_XRECHNUNG_XML,
+  }).replace(/</g, "\\u003c");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClearInvoice EU — AI Mapper &amp; Deterministic EN 16931 / Factur-X / XRechnung / Peppol Compiler</title>
+  <meta name="description" content="Convert messy Stripe, Shopify, CSV, or ERP invoices into 100% deterministic EN 16931 Factur-X PDF/A-3, KoSIT XRechnung 3.0, and Peppol BIS Billing 3.0 XML with penny-exact BR-CO verification and native MCP tools.">
+  <style>
+    :root {
+      --bg: #f4f6fa;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --ink: #0b192c;
+      --ink-secondary: #344054;
+      --muted: #475467;
+      --border: #cfd7e3;
+      --border-strong: #98a2b3;
+      --accent: #1456c2;
+      --accent-hover: #0e4299;
+      --accent-soft: #eef4ff;
+      --ok: #067647;
+      --ok-bg: #ecfdf3;
+      --ok-border: #abefc6;
+      --err: #b42318;
+      --err-bg: #fef3f2;
+      --err-border: #fecdca;
+      --warn: #b54708;
+      --warn-bg: #fffaeb;
+      --warn-border: #fedf89;
+      --code-bg: #0f172a;
+      --code-ink: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      inline-size: 1px !important;
+      block-size: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+    /* Top Institutional Header */
+    .topbar {
+      background: var(--surface);
+      border-block-end: 1px solid var(--border);
+      padding: 0.75rem 1.25rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      text-decoration: none;
+      color: var(--ink);
+    }
+    .brand-mark {
+      inline-size: 2.35rem;
+      block-size: 2.35rem;
+      border-radius: 0.5rem;
+      background: var(--ink);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 0.92rem;
+      letter-spacing: 0.04em;
+    }
+    .brand-title { font-weight: 700; font-size: 1.05rem; display: block; line-height: 1.2; }
+    .brand-sub { font-size: 0.78rem; color: var(--muted); display: block; }
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .quota-pill {
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.38rem 0.75rem;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .nav-btn {
+      text-decoration: none;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      padding: 0.5rem 0.75rem;
+      border-radius: 0.5rem;
+      min-block-size: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .nav-btn:hover { background: var(--accent-soft); color: var(--accent); }
+    /* Actionable descriptive buttons */
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 0.55rem;
+      padding: 0.6rem 0.9rem;
+      font: inherit;
+      cursor: pointer;
+      text-align: start;
+      min-block-size: 48px;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+      display: inline-flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 0.12rem;
+    }
+    .btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .btn:active:not(:disabled) { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .btn-title { font-weight: 700; font-size: 0.86rem; line-height: 1.25; }
+    .btn-desc { font-size: 0.74rem; color: var(--muted); font-weight: 400; line-height: 1.3; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .btn-primary .btn-desc { color: #dbe8ff; }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .btn-dark {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #ffffff;
+    }
+    .btn-dark .btn-desc { color: #cbd5e1; }
+    .btn-dark:hover:not(:disabled) {
+      background: #172a45;
+      border-color: #172a45;
+    }
+
+    /* Value Banner */
+    .mandate-strip {
+      background: #0b192c;
+      color: #e2e8f0;
+      padding: 0.6rem 1.25rem;
+      font-size: 0.8rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem;
+      border-block-end: 1px solid #1e293b;
+    }
+    .mandate-strip strong { color: #ffffff; }
+
+    /* Split-Pane Workbench Grid */
+    .workbench {
+      max-inline-size: 96rem;
+      margin: 0 auto;
+      padding: 1.1rem 1.25rem 2.5rem;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+      gap: 1.25rem;
+      align-items: start;
+    }
+    @media (width < 1060px) {
+      .workbench { grid-template-columns: 1fr; }
+    }
+    .pane {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.8rem;
+      padding: 1.25rem;
+      box-shadow: 0 1px 3px rgba(11, 25, 44, 0.05);
+    }
+    .pane-header {
+      margin-block-end: 1rem;
+      padding-block-end: 0.75rem;
+      border-block-end: 1px solid var(--border);
+    }
+    .pane-header h1, .pane-header h2 {
+      margin: 0 0 0.25rem;
+      font-size: 1.12rem;
+      line-height: 1.3;
+    }
+    .pane-header p {
+      margin: 0;
+      font-size: 0.83rem;
+      color: var(--muted);
+    }
+
+    /* Sample Loader Grid */
+    .sample-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.6rem;
+      margin-block-end: 1rem;
+    }
+    @media (width < 680px) {
+      .sample-grid { grid-template-columns: 1fr; }
+    }
+
+    /* Profile Radio Group (2-5 options -> visible radio buttons per Modern Web Guidance) */
+    fieldset.profile-group {
+      border: 1px solid var(--border);
+      border-radius: 0.6rem;
+      padding: 0.75rem 0.9rem;
+      margin: 0 0 1rem;
+      background: var(--surface-alt);
+    }
+    fieldset.profile-group legend {
+      font-weight: 700;
+      font-size: 0.83rem;
+      padding: 0 0.35rem;
+      color: var(--ink);
+    }
+    .profile-options {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.5rem;
+      margin-block-start: 0.35rem;
+    }
+    @media (width < 560px) {
+      .profile-options { grid-template-columns: 1fr; }
+    }
+    .radio-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      padding: 0.5rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 0.45rem;
+      background: var(--surface);
+      min-block-size: 48px;
+    }
+    .radio-card input[type="radio"] {
+      accent-color: var(--accent);
+      margin-block-start: 0.22rem;
+      inline-size: 1.05rem;
+      block-size: 1.05rem;
+      flex: none;
+    }
+    .radio-card label {
+      cursor: pointer;
+      font-size: 0.8rem;
+      line-height: 1.3;
+    }
+    .radio-card label strong { display: block; color: var(--ink); }
+    .radio-card label span { color: var(--muted); font-size: 0.73rem; }
+
+    /* Form Controls */
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      margin-block-end: 0.9rem;
+    }
+    .field label {
+      font-weight: 700;
+      font-size: 0.82rem;
+      color: var(--ink);
+    }
+    .hint {
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+    input[type="text"], input[type="email"], input[type="date"], input[type="number"], textarea, select {
+      font: inherit;
+      font-size: max(1rem, 0.92rem);
+      padding: 0.62rem 0.75rem;
+      border: 1px solid #767676;
+      border-radius: 0.45rem;
+      background: var(--surface);
+      color: var(--ink);
+      min-block-size: 48px;
+      inline-size: 100%;
+    }
+    textarea.code-input {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+      line-height: 1.45;
+      min-block-size: 15.5rem;
+      resize: vertical;
+    }
+    :is(:user-invalid, .user-invalid-fallback) {
+      border-color: var(--err);
+      background-color: var(--err-bg);
+    }
+    .dropzone-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-block-end: 0.35rem;
+    }
+    .dropzone-active {
+      outline: 3px dashed var(--accent);
+      background: var(--accent-soft);
+    }
+
+    /* Steering Bar */
+    .steering-box {
+      margin-block-start: 1.15rem;
+      padding: 1rem;
+      border-radius: 0.65rem;
+      background: var(--accent-soft);
+      border: 1px solid #bfd4fe;
+    }
+    .preset-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      margin-block: 0.5rem 0.75rem;
+    }
+    .chip-btn {
+      appearance: none;
+      background: var(--surface);
+      border: 1px solid #93b4f8;
+      color: #103f91;
+      border-radius: 0.45rem;
+      padding: 0.45rem 0.65rem;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      min-block-size: 44px;
+      text-align: start;
+    }
+    .chip-btn:hover { background: #dbe8ff; }
+
+    /* Live Verification Badge */
+    .verification-banner {
+      border-radius: 0.65rem;
+      padding: 0.95rem 1.1rem;
+      margin-block-end: 1rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .verification-banner.is-valid {
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok);
+    }
+    .verification-banner.is-invalid {
+      background: var(--err-bg);
+      border: 1px solid var(--err-border);
+      color: var(--err);
+    }
+    .badge-headline {
+      font-weight: 800;
+      font-size: 1rem;
+      display: block;
+    }
+    .badge-sub {
+      font-size: 0.8rem;
+      color: var(--ink-secondary);
+      display: block;
+    }
+
+    /* Rule Error & Gap Cards */
+    .rule-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      margin-block-end: 1rem;
+    }
+    .rule-card {
+      border: 1px solid var(--err-border);
+      background: #fffafa;
+      border-inline-start: 4px solid var(--err);
+      border-radius: 0.5rem;
+      padding: 0.75rem 0.9rem;
+      font-size: 0.82rem;
+    }
+    .rule-card.is-warning {
+      border-color: var(--warn-border);
+      background: var(--warn-bg);
+      border-inline-start-color: var(--warn);
+    }
+    .rule-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      align-items: center;
+      margin-block-end: 0.25rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .rule-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 700;
+      font-size: 0.75rem;
+      padding: 0.1rem 0.4rem;
+      border-radius: 0.25rem;
+      background: var(--err-bg);
+      color: var(--err);
+    }
+    .rule-card.is-warning .rule-tag {
+      background: #fef0c7;
+      color: var(--warn);
+    }
+    .rule-fix {
+      margin-block-start: 0.3rem;
+      color: #1d2939;
+      font-weight: 600;
+    }
+
+    /* Accessible Tabs (Modern Web Guidance 'tabs') */
+    .tablist {
+      display: flex;
+      overflow-x: auto;
+      border-block-end: 1px solid var(--border);
+      margin-block-end: 1rem;
+      gap: 0.25rem;
+    }
+    [role="tab"] {
+      flex: none;
+      position: relative;
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0.65rem 0.9rem;
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      min-block-size: 48px;
+    }
+    [role="tab"]:hover { color: var(--ink); }
+    [role="tab"][aria-selected="true"] {
+      color: var(--accent);
+    }
+    [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+    .tabpanel-inner {
+      padding-block: 0.25rem;
+    }
+
+    /* Editor Grid */
+    .editor-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+    @media (width < 640px) {
+      .editor-grid { grid-template-columns: 1fr; }
+    }
+    .section-label {
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      margin: 0.9rem 0 0.5rem;
+      border-block-end: 1px solid var(--border);
+      padding-block-end: 0.25rem;
+    }
+
+    /* Responsive Data Table (Modern Web Guidance 'responsive-table' with @container) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(420px, 75vh);
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      margin-block-end: 0.9rem;
+    }
+    table.data-table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.82rem;
+      font-variant-numeric: tabular-nums;
+    }
+    table.data-table caption {
+      text-align: start;
+      padding: 0.6rem 0.85rem;
+      font-weight: 700;
+      background: var(--surface-alt);
+      border-block-end: 1px solid var(--border);
+    }
+    table.data-table thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 1;
+    }
+    table.data-table thead th {
+      background: #f1f5f9;
+      padding: 0.6rem 0.75rem;
+      text-align: start;
+      font-weight: 700;
+      border-block-end: 1px solid var(--border);
+    }
+    table.data-table tbody th,
+    table.data-table tbody td {
+      padding: 0.55rem 0.75rem;
+      border-block-end: 1px solid #eaecf0;
+      background: var(--surface);
+      vertical-align: middle;
+    }
+    table.data-table tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      font-weight: 700;
+    }
+    table.data-table input.cell-input {
+      min-block-size: 38px;
+      padding: 0.3rem 0.45rem;
+      font-size: 0.84rem;
+    }
+    @container (width < 580px) {
+      table.data-table, table.data-table thead, table.data-table tbody, table.data-table tr, table.data-table th, table.data-table td {
+        display: block;
+      }
+      table.data-table thead { display: none; }
+      table.data-table tr {
+        margin: 0.65rem;
+        border: 1px solid var(--border);
+        border-radius: 0.45rem;
+      }
+      table.data-table tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: #f1f5f9;
+      }
+      table.data-table {
+        --label-2: "Item Name (BT-153)";
+        --label-3: "Qty (BT-129)";
+        --label-4: "Unit (BT-130)";
+        --label-5: "Net Price (BT-146)";
+        --label-6: "VAT (BT-151/152)";
+        --label-7: "Line Net (BT-131)";
+      }
+      table.data-table td:nth-child(2)::before { content: var(--label-2) ": "; font-weight: 700; }
+      table.data-table td:nth-child(3)::before { content: var(--label-3) ": "; font-weight: 700; }
+      table.data-table td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 700; }
+      table.data-table td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 700; }
+      table.data-table td:nth-child(6)::before { content: var(--label-6) ": "; font-weight: 700; }
+      table.data-table td:nth-child(7)::before { content: var(--label-7) ": "; font-weight: 700; }
+    }
+
+    /* Totals Card & Compiler Download Grid */
+    .totals-box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 0.6rem;
+      padding: 0.85rem 1rem;
+      margin-block-end: 1rem;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.75rem;
+      font-variant-numeric: tabular-nums;
+    }
+    @media (width < 680px) {
+      .totals-box { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .tot-metric span { display: block; font-size: 0.73rem; color: var(--muted); }
+    .tot-metric strong { font-size: 1.02rem; color: var(--ink); }
+
+    .download-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.65rem;
+      margin-block-top: 1rem;
+    }
+    @media (width < 720px) {
+      .download-grid { grid-template-columns: 1fr; }
+    }
+
+    pre.xml-preview {
+      background: var(--code-bg);
+      color: var(--code-ink);
+      padding: 0.9rem 1rem;
+      border-radius: 0.5rem;
+      overflow-x: auto;
+      max-block-size: 22rem;
+      font-size: 0.78rem;
+      line-height: 1.45;
+      margin: 0.5rem 0 1rem;
+    }
+
+    /* Native Modal Dialog (Modern Web Guidance 'dialog' & 'light-dismiss-a-dialog') */
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 0.8rem;
+      padding: 0;
+      max-inline-size: min(42rem, 94vw);
+      inline-size: 100%;
+      color: var(--ink);
+      box-shadow: 0 20px 45px rgba(11, 25, 44, 0.25);
+    }
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+    dialog::backdrop {
+      background-color: rgba(11, 25, 44, 0.55);
+      backdrop-filter: blur(2px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    .dialog-body {
+      padding: 1.5rem;
+    }
+    .dialog-body h1 {
+      margin: 0 0 0.4rem;
+      font-size: 1.3rem;
+    }
+    .dialog-footer {
+      padding: 0.9rem 1.5rem;
+      background: var(--surface-alt);
+      border-block-start: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.6rem;
+    }
+    footer.site-footer {
+      text-align: center;
+      padding: 1.5rem 1rem;
+      background: var(--surface);
+      border-block-start: 1px solid var(--border);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    footer.site-footer a { color: var(--accent); text-decoration: none; font-weight: 600; margin: 0 0.45rem; }
+  </style>
+</head>
+<body>
+  <div id="live-announcer" aria-live="polite" class="visually-hidden"></div>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="ClearInvoice EU Live EN 16931 Compliance Workbench">
+      <span class="brand-mark" aria-hidden="true">CI</span>
+      <span>
+        <span class="brand-title">ClearInvoice EU</span>
+        <span class="brand-sub">AI Schema Mapper + 100% Deterministic EN 16931 · Factur-X · XRechnung · Peppol Compiler</span>
+      </span>
+    </a>
+    <div class="topbar-actions">
+      <span id="quota-indicator" class="quota-pill" role="status">Sandbox Ledger: 25 / 25 free compiles available</span>
+      <a class="nav-btn" href="/docs">Read REST &amp; MCP API Docs</a>
+      <button type="button" id="open-api-modal-btn" class="btn btn-dark">
+        <span class="btn-title">Provision Sandbox API Key &amp; MCP Config</span>
+        <span class="btn-desc">Creates a 25/mo bearer key for Claude, Cursor, or CI</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="mandate-strip">
+    <span><strong>2026–2027 EU Mandate Engine:</strong> France Factur-X 1.0.07 (PDF/A-3 + CII) · Germany KoSIT XRechnung 3.0 (BR-DE + Leitweg-ID) · Peppol BIS Billing 3.0 (UBL 2.1)</span>
+    <span><strong>Zero LLM Math Hallucinations:</strong> AI maps messy schemas; deterministic TypeScript verifies penny-exact <code>BR-CO-*</code> &amp; ISO 13616 IBAN Mod-97.</span>
+  </div>
+
+  <main class="workbench">
+    <!-- LEFT PANE: Messy Input Loader, Dropzone & Conversational Steering -->
+    <section class="pane" aria-labelledby="input-pane-heading">
+      <div class="pane-header">
+        <h1 id="input-pane-heading">1. Ingest Messy ERP, Billing, or XML Payload</h1>
+        <p>Load a sample real-world invoice or drop raw Stripe/Shopify JSON, CSV rows, or broken XML below to map and verify it against EN 16931.</p>
+      </div>
+
+      <div class="sample-grid" role="group" aria-label="One-click real-world invoice sample loaders">
+        <button type="button" class="btn" id="sample-stripe-btn">
+          <span class="btn-title">Load Messy Stripe Invoice JSON</span>
+          <span class="btn-desc">Converts cent integers &amp; "hours" units into Factur-X EN 16931</span>
+        </button>
+        <button type="button" class="btn" id="sample-shopify-btn">
+          <span class="btn-title">Load Shopify B2B Order JSON</span>
+          <span class="btn-desc">Maps DE→NL order, country names &amp; freight charges into Peppol</span>
+        </button>
+        <button type="button" class="btn" id="sample-broken-xml-btn">
+          <span class="btn-title">Load Broken XRechnung XML</span>
+          <span class="btn-desc">Exposes a 0.04 EUR VAT drift, bad IBAN Mod-97 &amp; missing phone</span>
+        </button>
+      </div>
+
+      <form id="mapper-form" action="/api/v1/map" method="POST" aria-labelledby="input-pane-heading">
+        <fieldset class="profile-group">
+          <legend>Target European Compliance Mandate Profile (BT-24)</legend>
+          <div class="profile-options">
+            <div class="radio-card">
+              <input type="radio" id="prof-facturx" name="profile" value="FACTUR-X" checked>
+              <label for="prof-facturx">
+                <strong>France Factur-X 1.0.07</strong>
+                <span>Checks EN 16931 + SIREN/SIRET for PDF/A-3 &amp; Chorus Pro</span>
+              </label>
+            </div>
+            <div class="radio-card">
+              <input type="radio" id="prof-xrechnung" name="profile" value="XRECHNUNG">
+              <label for="prof-xrechnung">
+                <strong>Germany XRechnung 3.0</strong>
+                <span>Enforces BR-DE Seller contact &amp; Mod-97 Leitweg-ID</span>
+              </label>
+            </div>
+            <div class="radio-card">
+              <input type="radio" id="prof-peppol" name="profile" value="PEPPOL-BIS-3">
+              <label for="prof-peppol">
+                <strong>Peppol BIS Billing 3.0</strong>
+                <span>Enforces Buyer/Order ref &amp; SMP electronic endpoints</span>
+              </label>
+            </div>
+            <div class="radio-card">
+              <input type="radio" id="prof-en16931" name="profile" value="EN16931">
+              <label for="prof-en16931">
+                <strong>Core CEN EN 16931-1</strong>
+                <span>Verifies core EU B2B mandatory terms &amp; BR-CO math</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+
+        <div class="field">
+          <div class="dropzone-bar">
+            <label for="raw-payload-input">Raw Source Payload (Stripe/Shopify/ERP JSON, CSV Rows, UBL/CII XML, or Plain English)</label>
+            <label for="file-upload-input" class="chip-btn" style="margin:0;display:inline-flex;align-items:center;">
+              Upload Local .json / .xml / .csv File into Editor
+            </label>
+            <input type="file" id="file-upload-input" name="payload_file" accept=".json,.xml,.csv,.txt" class="visually-hidden">
+          </div>
+          <span id="raw-payload-hint" class="hint">Drag and drop a file onto the editor or paste directly. Your payload is processed ephemerally in memory and never stored.</span>
+          <textarea
+            id="raw-payload-input"
+            name="raw_payload"
+            class="code-input"
+            required
+            spellcheck="false"
+            autocorrect="off"
+            autocapitalize="none"
+            aria-describedby="raw-payload-hint"
+          ></textarea>
+        </div>
+
+        <button type="submit" id="run-map-btn" class="btn btn-primary" style="inline-size:100%;">
+          <span class="btn-title">Map &amp; Verify Payload Against EN 16931 (Up to 3 Self-Correction Turns)</span>
+          <span class="btn-desc">Normalizes UN/ECE units &amp; ISO codes, reconciles penny totals, and updates the verification badge on the right</span>
+        </button>
+      </form>
+
+      <!-- Conversational AI Steering Bar -->
+      <div class="steering-box">
+        <form id="steer-form" action="/api/v1/steer" method="POST" aria-labelledby="steer-heading">
+          <div class="field" style="margin-block-end:0.5rem;">
+            <label id="steer-heading" for="steer-input">2. Steer Structured Invoice in Plain English</label>
+            <span id="steer-hint" class="hint">Describe tax, routing, SIRET, Leitweg-ID, IBAN, or line unit edits; ClearInvoice mutates the EN 16931 model and re-verifies every rule immediately.</span>
+            <div class="preset-chips" role="group" aria-label="One-click steering instruction presets">
+              <button type="button" class="chip-btn" data-steer="Apply 20% French TVA, add Buyer Chorus Pro SIRET 73282932000074, and convert line 2 units to hours">
+                Apply 20% French TVA + Buyer SIRET 73282932000074 + Line 2 Hours
+              </button>
+              <button type="button" class="chip-btn" data-steer="Switch to XRechnung, set Leitweg-ID 04011000-1234512345-06, phone +49 30 44019200, and IBAN DE89370400440532013000">
+                Fix German XRechnung Contact Phone, Leitweg-ID &amp; Valid Mod-97 IBAN
+              </button>
+              <button type="button" class="chip-btn" data-steer="Apply VAT reverse charge 0% autoliquidation">
+                Switch All Items to 0% Cross-Border VAT Reverse Charge (AE)
+              </button>
+            </div>
+            <input
+              type="text"
+              id="steer-input"
+              name="instruction"
+              required
+              enterkeyhint="send"
+              aria-describedby="steer-hint"
+              value="Apply 20% French TVA, add Buyer Chorus Pro SIRET 73282932000074, and convert line 2 units to hours"
+            >
+          </div>
+          <button type="submit" id="run-steer-btn" class="btn btn-dark" style="inline-size:100%;">
+            <span class="btn-title">Apply Steering Instruction &amp; Re-Verify EN 16931 Math</span>
+            <span class="btn-desc">Mutates the live structured invoice on the right and runs deterministic rule checks</span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- RIGHT PANE: Deterministic Verification Badge, Rule Cards, Interactive Field Editor & 1-Click Compilers -->
+    <section class="pane" aria-labelledby="output-pane-heading">
+      <div class="pane-header">
+        <h2 id="output-pane-heading">3. Deterministic EN 16931 Verification Proof &amp; Compliant Artifacts</h2>
+        <p>Inspect penny-exact rule verification, edit canonical BT fields directly, and compile Factur-X PDF/A-3, Peppol UBL 2.1, or XRechnung CII XML.</p>
+      </div>
+
+      <!-- Live Verification Banner -->
+      <div id="verification-banner" class="verification-banner is-valid" role="region" aria-label="Deterministic EN 16931 compliance verification status">
+        <div>
+          <span id="badge-headline" class="badge-headline">Initializing deterministic EN 16931 engine…</span>
+          <span id="badge-sub" class="badge-sub">Loading initial Stripe B2B sample invoice for live verification.</span>
+        </div>
+        <button type="button" id="quick-repair-btn" class="btn" hidden>
+          <span class="btn-title">Repair Penny Arithmetic &amp; Normalize Codes</span>
+          <span class="btn-desc">Recomputes BG-23 VAT buckets &amp; BG-22 totals to exact cent</span>
+        </button>
+      </div>
+
+      <!-- Rule Error / Warning Cards -->
+      <div id="rule-cards-container" class="rule-list" aria-live="polite"></div>
+
+      <!-- Totals Summary Strip -->
+      <div class="totals-box" aria-label="Canonical BG-22 Monetary Summation">
+        <div class="tot-metric">
+          <span>Line Net Sum (BT-106)</span>
+          <strong id="tot-line-net">0.00 EUR</strong>
+        </div>
+        <div class="tot-metric">
+          <span>Tax Exclusive (BT-109)</span>
+          <strong id="tot-tax-excl">0.00 EUR</strong>
+        </div>
+        <div class="tot-metric">
+          <span>Total VAT (BT-110)</span>
+          <strong id="tot-vat">0.00 EUR</strong>
+        </div>
+        <div class="tot-metric">
+          <span>Amount Due (BT-115)</span>
+          <strong id="tot-payable">0.00 EUR</strong>
+        </div>
+      </div>
+
+      <!-- Accessible Tablist -->
+      <div class="tablist" role="tablist" aria-label="Canonical EN 16931 invoice inspector views">
+        <button type="button" role="tab" id="tab-editor" aria-selected="true">Interactive BT Field &amp; Line Editor</button>
+        <button type="button" role="tab" id="tab-turns" aria-selected="false">Verifier Turns &amp; Human-Input Gaps</button>
+        <button type="button" role="tab" id="tab-xml" aria-selected="false">Live Compiled UBL &amp; CII XML Preview</button>
+      </div>
+
+      <!-- Panel 1: Interactive BT Field Editor -->
+      <div role="tabpanel" id="panel-editor" aria-labelledby="tab-editor">
+        <div class="tabpanel-inner">
+          <form id="field-editor-form" action="/api/v1/validate" method="POST" aria-label="Canonical EN 16931 Business Term Field Editor">
+            <div class="section-label">Document Header &amp; Routing (BG-1 / BT-1..BT-10)</div>
+            <div class="editor-grid">
+              <div class="field">
+                <label for="ed-invoice-number">Invoice Number (BT-1) *</label>
+                <span class="hint">Unique sequential seller identifier required by BR-02</span>
+                <input type="text" id="ed-invoice-number" name="invoiceNumber" required autocorrect="off" autocapitalize="none" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="ed-issue-date">Issue Date YYYY-MM-DD (BT-2) *</label>
+                <span class="hint">ISO 8601 tax point date required by BR-03</span>
+                <input type="text" id="ed-issue-date" name="issueDate" required pattern="\\d{4}-\\d{2}-\\d{2}" autocorrect="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="ed-currency">Currency ISO 4217 (BT-5) *</label>
+                <span class="hint">3-letter settlement currency (e.g. EUR, SEK, PLN)</span>
+                <input type="text" id="ed-currency" name="currencyCode" required maxlength="3" autocorrect="off" autocapitalize="characters" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="ed-buyer-ref">Buyer Reference / German Leitweg-ID (BT-10)</label>
+                <span class="hint">Routes invoice to buyer department; Mod-97 checked in XRechnung</span>
+                <input type="text" id="ed-buyer-ref" name="buyerReference" autocorrect="off" autocapitalize="none" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="section-label">Seller Party &amp; XRechnung Contact (BG-4 / BG-6)</div>
+            <div class="editor-grid">
+              <div class="field">
+                <label for="ed-seller-name">Seller Legal Name (BT-27) *</label>
+                <span class="hint">Official supplier name registered for VAT</span>
+                <input type="text" id="ed-seller-name" name="sellerName" required>
+              </div>
+              <div class="field">
+                <label for="ed-seller-vat">Seller EU VAT ID (BT-31)</label>
+                <span class="hint">ISO-2 country prefix + VAT number (e.g. FR40303265045)</span>
+                <input type="text" id="ed-seller-vat" name="sellerVat" autocorrect="off" autocapitalize="characters" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="ed-seller-phone">Seller Contact Telephone (BT-42)</label>
+                <span class="hint">Mandatory for German KoSIT XRechnung rule BR-DE-6</span>
+                <input type="text" id="ed-seller-phone" name="sellerPhone" autocomplete="tel">
+              </div>
+              <div class="field">
+                <label for="ed-seller-email">Seller Contact Email (BT-43)</label>
+                <span class="hint">Mandatory for German KoSIT XRechnung rule BR-DE-7</span>
+                <input type="email" id="ed-seller-email" name="sellerEmail" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="section-label">Buyer Party &amp; SEPA Settlement (BG-7 / BG-16)</div>
+            <div class="editor-grid">
+              <div class="field">
+                <label for="ed-buyer-name">Buyer Legal Name (BT-44) *</label>
+                <span class="hint">Customer legal entity billed on the invoice</span>
+                <input type="text" id="ed-buyer-name" name="buyerName" required>
+              </div>
+              <div class="field">
+                <label for="ed-buyer-vat">Buyer EU VAT ID (BT-48)</label>
+                <span class="hint">Buyer VAT registration for B2B Reverse Charge / Intra-EU</span>
+                <input type="text" id="ed-buyer-vat" name="buyerVat" autocorrect="off" autocapitalize="characters" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="ed-buyer-siret">Buyer Legal Reg / Chorus Pro SIRET (BT-47)</label>
+                <span class="hint">14-digit French SIRET or company register ID</span>
+                <input type="text" id="ed-buyer-siret" name="buyerSiret" autocorrect="off" autocapitalize="none" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="ed-iban">Beneficiary SEPA IBAN (BT-84)</label>
+                <span class="hint">Verified live against ISO 13616 country length &amp; Mod-97</span>
+                <input type="text" id="ed-iban" name="iban" autocorrect="off" autocapitalize="characters" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="section-label">Invoice Line Items (BG-25)</div>
+            <div tabindex="0" role="region" aria-labelledby="lines-table-caption" class="table-wrapper">
+              <table class="data-table">
+                <caption id="lines-table-caption">Editable EN 16931 Invoice Lines (UN/ECE Rec 20 Units &amp; Net Amounts)</caption>
+                <thead>
+                  <tr>
+                    <th>Line #</th>
+                    <th>Item Name (BT-153)</th>
+                    <th>Qty (BT-129)</th>
+                    <th>Unit (BT-130)</th>
+                    <th>Net Price</th>
+                    <th>VAT %</th>
+                    <th>Line Net (BT-131)</th>
+                  </tr>
+                </thead>
+                <tbody id="lines-tbody"></tbody>
+              </table>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:0.65rem;">
+              <button type="submit" class="btn btn-primary" style="flex:1 1 15rem;">
+                <span class="btn-title">Recalculate Penny Totals &amp; Verify Edits</span>
+                <span class="btn-desc">Updates BG-23 VAT buckets &amp; BG-22 totals from your edited fields and re-checks all rules</span>
+              </button>
+              <button type="button" id="validate-raw-edits-btn" class="btn" style="flex:1 1 13rem;">
+                <span class="btn-title">Verify Without Recalculating Totals</span>
+                <span class="btn-desc">Tests current totals strictly as-is to inspect BR-CO errors</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Panel 2: Verifier Turns & Human Input Gaps -->
+      <div role="tabpanel" id="panel-turns" aria-labelledby="tab-turns" hidden="until-found">
+        <div class="tabpanel-inner">
+          <div id="turns-trace-container"></div>
+          <div id="gaps-container"></div>
+        </div>
+      </div>
+
+      <!-- Panel 3: Live XML Preview -->
+      <div role="tabpanel" id="panel-xml" aria-labelledby="tab-xml" hidden="until-found">
+        <div class="tabpanel-inner">
+          <div style="display:flex;gap:0.5rem;margin-block-end:0.5rem;flex-wrap:wrap;">
+            <button type="button" id="preview-ubl-btn" class="btn">
+              <span class="btn-title">Preview Peppol / XRechnung UBL 2.1 XML</span>
+              <span class="btn-desc">Renders live OASIS UBL 2.1 XML below</span>
+            </button>
+            <button type="button" id="preview-cii-btn" class="btn">
+              <span class="btn-title">Preview Factur-X UN/CEFACT CII XML</span>
+              <span class="btn-desc">Renders live D16B CrossIndustryInvoice XML below</span>
+            </button>
+          </div>
+          <pre id="xml-preview-box" class="xml-preview"><code>Select UBL 2.1 or UN/CEFACT CII above to inspect the deterministic XML output.</code></pre>
+        </div>
+      </div>
+
+      <!-- 1-Click Deterministic Download Bar -->
+      <div class="section-label" style="margin-block-start:1.25rem;">4. Compile &amp; Download Verified Mandate Artifacts</div>
+      <div class="download-grid" role="group" aria-label="Deterministic e-invoice artifact compilers">
+        <button type="button" id="dl-facturx-btn" class="btn btn-primary">
+          <span class="btn-title">Download Factur-X PDF+XML</span>
+          <span class="btn-desc">PDF/A-3 invoice with embedded factur-x.xml &amp; XMP EN 16931 metadata</span>
+        </button>
+        <button type="button" id="dl-ubl-btn" class="btn btn-dark">
+          <span class="btn-title">Download Peppol UBL 2.1 XML</span>
+          <span class="btn-desc">Zero-empty-tag OASIS UBL 2.1 XML for Peppol BIS 3.0 &amp; XRechnung</span>
+        </button>
+        <button type="button" id="dl-cii-btn" class="btn btn-dark">
+          <span class="btn-title">Download XRechnung CII XML</span>
+          <span class="btn-desc">UN/CEFACT D16B CrossIndustryInvoice XML for Factur-X &amp; ZRE</span>
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>ClearInvoice EU — Deterministic EN 16931 Compliance Infrastructure on Cloudflare Workers</span>
+    <nav aria-label="Footer legal and developer links" style="margin-block-start:0.4rem;">
+      <a href="/docs">REST &amp; MCP API Reference</a> ·
+      <a href="/privacy">GDPR Privacy Policy</a> ·
+      <a href="/terms">B2B Terms of Service</a> ·
+      <a href="/support">Compliance &amp; Billing Support</a>
+    </nav>
+  </footer>
+
+  <!-- Native Modal Dialog for Sandbox API Key & MCP Configuration -->
+  <dialog id="api-key-dialog" closedby="any" aria-labelledby="api-key-dialog-title">
+    <div class="dialog-body">
+      <h1 id="api-key-dialog-title">Instant Sandbox API Key &amp; Streamable HTTP MCP Setup</h1>
+      <p style="font-size:0.86rem;color:var(--muted);margin-block-start:0;">Provision a dedicated SQLite Durable Object workspace ledger with <strong>25 free EN 16931 validations/compilations per month</strong>. Connect Claude Desktop, Cursor, or your ERP backend in 30 seconds.</p>
+
+      <form id="create-key-form" action="/api/v1/keys" method="POST">
+        <div class="field">
+          <label for="key-label-input">Workspace / Pipeline Key Label</label>
+          <span id="key-label-hint" class="hint">Identifies this key in your workspace audit trail (for example "Stripe EU Billing Worker")</span>
+          <input type="text" id="key-label-input" name="label" value="Sandbox MCP &amp; ERP Key" required maxlength="80" aria-describedby="key-label-hint" autofocus>
+        </div>
+        <button type="submit" id="generate-key-submit-btn" class="btn btn-primary" style="inline-size:100%;">
+          <span class="btn-title">Generate Live Bearer API Key Now</span>
+          <span class="btn-desc">Creates a SHA-256 hashed key in your isolated BillingLedgerDO and reveals the secret once</span>
+        </button>
+      </form>
+
+      <div id="provisioned-key-output" hidden style="margin-block-start:1rem;">
+        <div class="field">
+          <label for="revealed-api-key">Your Live Bearer API Key (Copy now — stored only as SHA-256 hash)</label>
+          <input type="text" id="revealed-api-key" readonly autocorrect="off" spellcheck="false" style="font-family:ui-monospace,monospace;font-size:0.84rem;background:#ecfdf3;border-color:#067647;">
+        </div>
+        <button type="button" id="copy-mcp-btn" class="btn" style="inline-size:100%;margin-block-end:0.65rem;">
+          <span class="btn-title">Copy Ready-to-Paste Claude / Cursor MCP JSON Snippet</span>
+          <span class="btn-desc">Copies the mcpServers configuration block with your live Bearer token</span>
+        </button>
+        <pre id="mcp-snippet-box" class="xml-preview" style="max-block-size:13rem;"></pre>
+      </div>
+    </div>
+    <form method="dialog" class="dialog-footer">
+      <button type="submit" class="btn">
+        <span class="btn-title">Close API Key &amp; MCP Dialog</span>
+        <span class="btn-desc">Returns focus to the EN 16931 Workbench (or press Esc)</span>
+      </button>
+    </form>
+  </dialog>
+
+  <script type="module">
+    const ORIGIN = ${JSON.stringify(origin)};
+    const SAMPLES = ${initialSamplesJson};
+
+    let currentInvoice = null;
+    let currentValidation = null;
+    let currentApiKey = localStorage.getItem("clearinvoice_api_key") || "";
+
+    const announcer = document.getElementById("live-announcer");
+    const announce = (msg) => {
+      if (!announcer) return;
+      announcer.textContent = "";
+      setTimeout(() => { announcer.textContent = msg; }, 80);
+    };
+
+    const authHeaders = (extra = {}) => {
+      const h = { "Content-Type": "application/json", ...extra };
+      if (currentApiKey) h["Authorization"] = "Bearer " + currentApiKey;
+      return h;
+    };
+
+    // Mandatory Safari light-dismiss fallback for <dialog closedby="any"> (Modern Web Guidance)
+    const apiDialog = document.getElementById("api-key-dialog");
+    if (apiDialog && !("closedBy" in HTMLDialogElement.prototype)) {
+      apiDialog.addEventListener("click", (event) => {
+        if (event.target !== apiDialog) return;
+        const rect = apiDialog.getBoundingClientRect();
+        const inside =
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width;
+        if (!inside) apiDialog.close();
+      });
+    }
+
+    document.getElementById("open-api-modal-btn").addEventListener("click", () => {
+      if (currentApiKey) {
+        renderMcpSnippet(currentApiKey);
+      }
+      apiDialog.showModal();
+    });
+
+    function updateQuotaBadge(quota) {
+      if (!quota) return;
+      const el = document.getElementById("quota-indicator");
+      el.textContent = \`Ledger (\${quota.plan.toUpperCase()}): \${quota.quotaRemaining} / \${quota.quotaLimit} compiles left\`;
+    }
+
+    function getSelectedProfile() {
+      const checked = document.querySelector('input[name="profile"]:checked');
+      return checked ? checked.value : "FACTUR-X";
+    }
+
+    function setSelectedProfile(profile) {
+      const radio = document.querySelector(\`input[name="profile"][value="\${profile}"]\`);
+      if (radio) radio.checked = true;
+    }
+
+    // Accessible Tabs Controller
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    const panels = [
+      document.getElementById("panel-editor"),
+      document.getElementById("panel-turns"),
+      document.getElementById("panel-xml"),
+    ];
+    function selectTab(selectedTab) {
+      tabs.forEach((tab, idx) => {
+        const isSelected = tab === selectedTab;
+        tab.setAttribute("aria-selected", isSelected ? "true" : "false");
+        if (isSelected) {
+          panels[idx].removeAttribute("hidden");
+        } else {
+          panels[idx].setAttribute("hidden", "until-found");
+        }
+      });
+      selectedTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => selectTab(tab));
+      tab.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          const dir = e.key === "ArrowRight" ? 1 : -1;
+          const next = tabs[(idx + dir + tabs.length) % tabs.length];
+          next.focus();
+          selectTab(next);
+        }
+      });
+      panels[idx].addEventListener("beforematch", () => selectTab(tab));
+    });
+
+    function fmtMoney(val, ccy = "EUR") {
+      const n = Number(val);
+      return (Number.isFinite(n) ? n.toFixed(2) : "0.00") + " " + (ccy || "EUR");
+    }
+
+    function renderState(data) {
+      if (data.invoice) currentInvoice = data.invoice;
+      if (data.validation) currentValidation = data.validation;
+      if (data.quota) updateQuotaBadge(data.quota);
+      if (!currentInvoice || !currentValidation) return;
+
+      const inv = currentInvoice;
+      const rep = currentValidation;
+      const ccy = inv.currencyCode || "EUR";
+
+      // Banner
+      const banner = document.getElementById("verification-banner");
+      const headline = document.getElementById("badge-headline");
+      const sub = document.getElementById("badge-sub");
+      const repairBtn = document.getElementById("quick-repair-btn");
+
+      if (rep.valid) {
+        banner.className = "verification-banner is-valid";
+        headline.textContent = \`✓ 0 Errors · \${rep.rulesChecked} Deterministic \${rep.profile} Rules Verified\`;
+        sub.textContent = \`Penny-exact BG-22/BG-23 totals and code lists verified at \${rep.checkedAt.slice(11, 19)} UTC. Ready for 1-click XML & Factur-X PDF/A-3 download.\`;
+        repairBtn.hidden = true;
+      } else {
+        banner.className = "verification-banner is-invalid";
+        headline.textContent = \`✕ \${rep.errors.length} Rule Violation\${rep.errors.length === 1 ? "" : "s"} Detected (\${rep.profile} · \${rep.rulesChecked} Rules Checked)\`;
+        sub.textContent = "Inspect exact failing Business Terms below, repair arithmetic in 1 click, or steer in plain English.";
+        repairBtn.hidden = false;
+      }
+
+      // Rule Cards
+      const cardsEl = document.getElementById("rule-cards-container");
+      cardsEl.innerHTML = "";
+      for (const err of rep.errors) {
+        const card = document.createElement("div");
+        card.className = "rule-card";
+        card.innerHTML = \`
+          <div class="rule-meta">
+            <span class="rule-tag">\${escapeClient(err.ruleId)}</span>
+            <span class="rule-tag">\${escapeClient(err.btCode)}</span>
+            <span style="color:var(--muted);font-size:0.76rem;">Field: <code>\${escapeClient(err.fieldPath)}</code></span>
+          </div>
+          <div>\${escapeClient(err.message)}</div>
+          <div class="rule-fix">Deterministic Fix: \${escapeClient(err.fixSuggestion)}</div>
+        \`;
+        cardsEl.appendChild(card);
+      }
+      for (const warn of rep.warnings || []) {
+        const card = document.createElement("div");
+        card.className = "rule-card is-warning";
+        card.innerHTML = \`
+          <div class="rule-meta">
+            <span class="rule-tag">ADVISORY · \${escapeClient(warn.ruleId)}</span>
+            <span class="rule-tag">\${escapeClient(warn.btCode)}</span>
+          </div>
+          <div>\${escapeClient(warn.message)}</div>
+          <div class="rule-fix">Recommendation: \${escapeClient(warn.fixSuggestion)}</div>
+        \`;
+        cardsEl.appendChild(card);
+      }
+
+      // Totals Strip
+      document.getElementById("tot-line-net").textContent = fmtMoney(inv.totals?.sumOfLineNetAmounts, ccy);
+      document.getElementById("tot-tax-excl").textContent = fmtMoney(inv.totals?.taxExclusiveAmount, ccy);
+      document.getElementById("tot-vat").textContent = fmtMoney(inv.totals?.taxTotalAmount, ccy);
+      document.getElementById("tot-payable").textContent = fmtMoney(inv.totals?.payableAmount, ccy);
+
+      // Field Editor
+      document.getElementById("ed-invoice-number").value = inv.invoiceNumber || "";
+      document.getElementById("ed-issue-date").value = inv.issueDate || "";
+      document.getElementById("ed-currency").value = inv.currencyCode || "EUR";
+      document.getElementById("ed-buyer-ref").value = inv.buyerReference || "";
+      document.getElementById("ed-seller-name").value = inv.seller?.name || "";
+      document.getElementById("ed-seller-vat").value = inv.seller?.vatId || "";
+      document.getElementById("ed-seller-phone").value = inv.seller?.contact?.phone || "";
+      document.getElementById("ed-seller-email").value = inv.seller?.contact?.email || "";
+      document.getElementById("ed-buyer-name").value = inv.buyer?.name || "";
+      document.getElementById("ed-buyer-vat").value = inv.buyer?.vatId || "";
+      document.getElementById("ed-buyer-siret").value = inv.buyer?.legalRegistrationId || "";
+      document.getElementById("ed-iban").value = inv.payment?.iban || "";
+
+      // Lines Table
+      const tbody = document.getElementById("lines-tbody");
+      tbody.innerHTML = "";
+      (inv.lines || []).forEach((ln, idx) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = \`
+          <th scope="row">\${escapeClient(ln.id || String(idx + 1))}</th>
+          <td><input class="cell-input" type="text" data-line="\${idx}" data-key="name" aria-label="Line \${idx + 1} item name" value="\${escapeAttr(ln.name || "")}"></td>
+          <td><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="quantity" aria-label="Line \${idx + 1} quantity" value="\${escapeAttr(String(ln.quantity ?? 1))}" style="max-inline-size:5.2rem;"></td>
+          <td><input class="cell-input" type="text" data-line="\${idx}" data-key="unitCode" aria-label="Line \${idx + 1} UN/ECE unit code" value="\${escapeAttr(ln.unitCode || "C62")}" style="max-inline-size:4.8rem;"></td>
+          <td><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="unitPrice" aria-label="Line \${idx + 1} net unit price" value="\${escapeAttr(String(ln.unitPrice ?? 0))}" style="max-inline-size:6.2rem;"></td>
+          <td><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="taxPercent" aria-label="Line \${idx + 1} VAT percentage" value="\${escapeAttr(String(ln.taxPercent ?? 0))}" style="max-inline-size:4.5rem;"></td>
+          <td style="font-weight:700;">\${Number(ln.lineNetAmount || 0).toFixed(2)}</td>
+        \`;
+        tbody.appendChild(tr);
+      });
+
+      // Verifier Turns & Gaps
+      if (data.verificationTurns) {
+        const tc = document.getElementById("turns-trace-container");
+        tc.innerHTML = '<div class="section-label">3-Turn Verifier Self-Correction Trace</div>' +
+          data.verificationTurns.map((t) => \`
+            <div class="rule-card \${t.valid ? "is-warning" : ""}" style="border-inline-start-color:\${t.valid ? "var(--ok)" : "var(--accent)"};background:var(--surface-alt);border-color:var(--border);margin-block-end:0.5rem;">
+              <strong>Turn \${t.turn} (\${escapeClient(t.strategy)})</strong> — \${t.errorCount} error(s) remaining
+              <div style="font-size:0.8rem;color:var(--muted);">\${escapeClient(t.notes)}</div>
+            </div>
+          \`).join("");
+      }
+      if (data.humanInputGaps) {
+        const gc = document.getElementById("gaps-container");
+        gc.innerHTML = '<div class="section-label">Non-Hallucinated Human-Input Gaps</div>' +
+          (data.humanInputGaps.length === 0
+            ? '<p style="font-size:0.84rem;color:var(--ok);font-weight:600;">Zero missing party, IBAN, or routing fields detected.</p>'
+            : data.humanInputGaps.map((g) => \`
+                <div class="rule-card is-warning" style="margin-block-end:0.5rem;">
+                  <div class="rule-meta"><span class="rule-tag">\${escapeClient(g.ruleId)}</span><span class="rule-tag">\${escapeClient(g.btCode)}</span></div>
+                  <div>\${escapeClient(g.reason)}</div>
+                  <div class="rule-fix">How to supply: \${escapeClient(g.howToProvide)}</div>
+                </div>
+              \`).join(""));
+      }
+    }
+
+    function escapeClient(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+    function escapeAttr(s) {
+      return escapeClient(s).replace(/"/g, "&quot;");
+    }
+
+    function syncFormEditsIntoInvoice() {
+      if (!currentInvoice) return null;
+      const next = structuredClone(currentInvoice);
+      next.profile = getSelectedProfile();
+      next.invoiceNumber = document.getElementById("ed-invoice-number").value.trim();
+      next.issueDate = document.getElementById("ed-issue-date").value.trim();
+      next.currencyCode = document.getElementById("ed-currency").value.trim().toUpperCase();
+      const bref = document.getElementById("ed-buyer-ref").value.trim();
+      if (bref) next.buyerReference = bref; else delete next.buyerReference;
+
+      next.seller.name = document.getElementById("ed-seller-name").value.trim();
+      const svat = document.getElementById("ed-seller-vat").value.trim();
+      if (svat) next.seller.vatId = svat; else delete next.seller.vatId;
+
+      const sphone = document.getElementById("ed-seller-phone").value.trim();
+      const semail = document.getElementById("ed-seller-email").value.trim();
+      if (sphone || semail || next.seller.contact) {
+        next.seller.contact = next.seller.contact || {};
+        if (!next.seller.contact.name) next.seller.contact.name = next.seller.name || "Billing Desk";
+        if (sphone) next.seller.contact.phone = sphone; else delete next.seller.contact.phone;
+        if (semail) next.seller.contact.email = semail; else delete next.seller.contact.email;
+      }
+
+      next.buyer.name = document.getElementById("ed-buyer-name").value.trim();
+      const bvat = document.getElementById("ed-buyer-vat").value.trim();
+      if (bvat) next.buyer.vatId = bvat; else delete next.buyer.vatId;
+      const bsiret = document.getElementById("ed-buyer-siret").value.trim();
+      if (bsiret) {
+        next.buyer.legalRegistrationId = bsiret;
+        next.buyer.legalRegistrationScheme = "0002";
+      } else {
+        delete next.buyer.legalRegistrationId;
+      }
+
+      const iban = document.getElementById("ed-iban").value.trim();
+      next.payment = next.payment || { meansCode: "58", paymentTerms: "Net 30 days" };
+      if (iban) {
+        next.payment.iban = iban;
+        next.payment.meansCode = "58";
+      } else {
+        delete next.payment.iban;
+      }
+
+      document.querySelectorAll("#lines-tbody input.cell-input").forEach((inp) => {
+        const idx = Number(inp.dataset.line);
+        const key = inp.dataset.key;
+        if (!next.lines[idx]) return;
+        if (key === "quantity" || key === "unitPrice" || key === "taxPercent") {
+          next.lines[idx][key] = Number(inp.value);
+          if (key === "taxPercent") {
+            next.lines[idx].taxCategory = Number(inp.value) > 0 ? "S" : (next.lines[idx].taxCategory === "S" ? "Z" : next.lines[idx].taxCategory);
+          }
+        } else {
+          next.lines[idx][key] = inp.value.trim();
+        }
+      });
+
+      return next;
+    }
+
+    async function runMapPayload(rawText, preserveXmlErrors = false) {
+      const btn = document.getElementById("run-map-btn");
+      btn.disabled = true;
+      try {
+        const profile = getSelectedProfile();
+        const res = await fetch("/api/v1/map", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            input: rawText,
+            profile,
+            autoRepairXmlMath: !preserveXmlErrors,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          announce(data.message || "Mapping failed");
+          alert(data.message || "Mapping request failed.");
+          return;
+        }
+        renderState(data);
+        announce(
+          data.validation.valid
+            ? \`Verified 0 errors across \${data.validation.rulesChecked} rules.\`
+            : \`Detected \${data.validation.errors.length} EN 16931 rule violations.\`
+        );
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // Sample Loaders
+    const payloadInput = document.getElementById("raw-payload-input");
+    document.getElementById("sample-stripe-btn").addEventListener("click", () => {
+      setSelectedProfile("FACTUR-X");
+      payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
+      runMapPayload(payloadInput.value, false);
+    });
+
+    document.getElementById("sample-shopify-btn").addEventListener("click", () => {
+      setSelectedProfile("PEPPOL-BIS-3");
+      payloadInput.value = JSON.stringify(SAMPLES.shopify, null, 2);
+      runMapPayload(payloadInput.value, false);
+    });
+
+    document.getElementById("sample-broken-xml-btn").addEventListener("click", () => {
+      setSelectedProfile("XRECHNUNG");
+      payloadInput.value = SAMPLES.brokenXrechnungXml;
+      runMapPayload(payloadInput.value, true);
+    });
+
+    // Drag & drop + File Upload
+    const fileInput = document.getElementById("file-upload-input");
+    fileInput.addEventListener("change", async () => {
+      const f = fileInput.files?.[0];
+      if (!f) return;
+      payloadInput.value = await f.text();
+      runMapPayload(payloadInput.value, f.name.endsWith(".xml"));
+    });
+    payloadInput.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      payloadInput.classList.add("dropzone-active");
+    });
+    payloadInput.addEventListener("dragleave", () => payloadInput.classList.remove("dropzone-active"));
+    payloadInput.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      payloadInput.classList.remove("dropzone-active");
+      const f = e.dataTransfer?.files?.[0];
+      if (f) {
+        payloadInput.value = await f.text();
+        runMapPayload(payloadInput.value, f.name.endsWith(".xml"));
+      }
+    });
+
+    // Form Submits
+    document.getElementById("mapper-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runMapPayload(payloadInput.value, false);
+    });
+
+    // Steering Form (with IME isComposing check per Modern Web Guidance)
+    const steerInput = document.getElementById("steer-input");
+    steerInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.isComposing) {
+        e.preventDefault();
+      }
+    });
+    document.querySelectorAll("[data-steer]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        steerInput.value = chip.getAttribute("data-steer");
+        document.getElementById("steer-form").requestSubmit();
+      });
+    });
+
+    document.getElementById("steer-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!currentInvoice) return;
+      const btn = document.getElementById("run-steer-btn");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/v1/steer", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            invoice: currentInvoice,
+            instruction: steerInput.value,
+            profile: getSelectedProfile(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.message || "Steering failed.");
+          return;
+        }
+        if (data.invoice?.profile) setSelectedProfile(data.invoice.profile);
+        renderState(data);
+        announce((data.appliedActions || []).join(". "));
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Field Editor Submit (Recalculate + Validate) & Raw Validate
+    async function submitValidation(recalculate) {
+      const edited = syncFormEditsIntoInvoice();
+      if (!edited) return;
+      const res = await fetch("/api/v1/validate", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          invoice: edited,
+          profile: getSelectedProfile(),
+          recalculateTotals: recalculate,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.message || "Validation failed.");
+        return;
+      }
+      renderState(data);
+      announce(
+        data.validation.valid
+          ? "All edited fields passed deterministic EN 16931 verification."
+          : \`\${data.validation.errors.length} rule errors found in edited fields.\`
+      );
+    }
+
+    document.getElementById("field-editor-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitValidation(true);
+    });
+    document.getElementById("validate-raw-edits-btn").addEventListener("click", () => {
+      submitValidation(false);
+    });
+    document.getElementById("quick-repair-btn").addEventListener("click", () => {
+      submitValidation(true);
+    });
+
+    // Profile Radio Change -> Re-verify immediately against chosen mandate
+    document.querySelectorAll('input[name="profile"]').forEach((r) => {
+      r.addEventListener("change", () => {
+        if (currentInvoice) submitValidation(false);
+      });
+    });
+
+    // XML Preview & 1-Click Downloads
+    async function compileArtifact(format, download = true) {
+      const edited = syncFormEditsIntoInvoice() || currentInvoice;
+      if (!edited) return;
+      const res = await fetch("/api/v1/compile", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          invoice: edited,
+          profile: getSelectedProfile(),
+          format,
+          allowInvalidDraft: true,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.message || "Compilation failed.");
+        return;
+      }
+      const remaining = res.headers.get("X-Quota-Remaining");
+      const limit = res.headers.get("X-Quota-Limit");
+      if (remaining !== null && limit !== null) {
+        document.getElementById("quota-indicator").textContent =
+          \`Ledger: \${remaining} / \${limit} compiles left\`;
+      }
+
+      if (!download) {
+        const xmlText = await res.text();
+        document.getElementById("xml-preview-box").textContent = xmlText;
+        return;
+      }
+
+      const blob = await res.blob();
+      const disp = res.headers.get("Content-Disposition") || "";
+      const fnMatch = /filename="?([^";]+)"?/.exec(disp);
+      const fileName = fnMatch ? fnMatch[1] : \`clearinvoice-\${format}.\${format === "facturx-pdf" ? "pdf" : "xml"}\`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      announce(\`Compiled and downloaded \${fileName}\`);
+    }
+
+    document.getElementById("preview-ubl-btn").addEventListener("click", () => compileArtifact("ubl", false));
+    document.getElementById("preview-cii-btn").addEventListener("click", () => compileArtifact("cii", false));
+    document.getElementById("dl-facturx-btn").addEventListener("click", () => compileArtifact("facturx-pdf", true));
+    document.getElementById("dl-ubl-btn").addEventListener("click", () => compileArtifact("ubl", true));
+    document.getElementById("dl-cii-btn").addEventListener("click", () => compileArtifact("cii", true));
+
+    // Sandbox API Key Provisioning
+    function renderMcpSnippet(apiKey) {
+      const box = document.getElementById("provisioned-key-output");
+      box.hidden = false;
+      document.getElementById("revealed-api-key").value = apiKey;
+      const snippet = JSON.stringify(
+        {
+          mcpServers: {
+            "clearinvoice-eu": {
+              type: "http",
+              url: ORIGIN + "/mcp",
+              headers: {
+                Authorization: "Bearer " + apiKey,
+              },
+            },
+          },
+        },
+        null,
+        2
+      );
+      document.getElementById("mcp-snippet-box").textContent = snippet;
+    }
+
+    document.getElementById("create-key-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("generate-key-submit-btn");
+      btn.disabled = true;
+      try {
+        const label = document.getElementById("key-label-input").value.trim();
+        const res = await fetch("/api/v1/keys", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.message || "Could not provision API key.");
+          return;
+        }
+        currentApiKey = data.apiKey;
+        localStorage.setItem("clearinvoice_api_key", currentApiKey);
+        updateQuotaBadge(data.snapshot);
+        renderMcpSnippet(currentApiKey);
+        announce("Provisioned new live Sandbox API key and updated MCP configuration.");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("copy-mcp-btn").addEventListener("click", async () => {
+      const txt = document.getElementById("mcp-snippet-box").textContent;
+      await navigator.clipboard.writeText(txt);
+      announce("Copied MCP server JSON configuration to clipboard.");
+    });
+
+    // Boot with initial Stripe sample
+    payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
+    runMapPayload(payloadInput.value, false);
+  </script>
+</body>
+</html>`;
+}
