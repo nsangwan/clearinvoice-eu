@@ -497,6 +497,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     </nav>
   </footer>
   ${opts.inlineScript ? `<script type="module">${opts.inlineScript}</script>` : ""}
+  <script defer src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"></script>
 </body>
 </html>`;
 }

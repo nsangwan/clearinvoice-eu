@@ -1226,6 +1226,7 @@ export function renderWorkbenchPage(origin: string): string {
             <span class="rule-tag">\${escapeClient(err.ruleId)}</span>
             <span class="rule-tag">\${escapeClient(err.btCode)}</span>
             <span style="color:var(--muted);font-size:0.76rem;">Field: <code>\${escapeClient(err.fieldPath)}</code></span>
+            <button type="button" class="chip-btn" style="margin-inline-start:auto;min-block-size:32px;padding:0.25rem 0.55rem;" data-ops-report data-ops-rule="\${escapeAttr(err.ruleId)}" data-ops-detail="\${escapeAttr(err.ruleId + ' (' + err.btCode + '): ' + err.message)}">Flag edge case for auto-fix — reports this rule rejection to PiStack engineering</button>
           </div>
           <div>\${escapeClient(err.message)}</div>
           <div class="rule-fix">Deterministic Fix: \${escapeClient(err.fixSuggestion)}</div>
@@ -1673,6 +1674,7 @@ export function renderWorkbenchPage(origin: string): string {
       runMapPayload(payloadInput.value, false);
     }
   </script>
+  <script defer src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"></script>
 </body>
 </html>`;
 }

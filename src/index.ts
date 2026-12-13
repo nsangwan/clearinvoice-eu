@@ -53,6 +53,7 @@ import {
   renderShopifyToZugferdPage,
   renderStripeToXrechnungPage,
 } from "./ui/seo-pages";
+import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
 
 export { BillingLedgerDO };
 
@@ -409,6 +410,16 @@ export default {
           provider,
         });
 
+        if (!activated.alreadyProcessed && entitlement.plan !== "free") {
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "funnel",
+            stage: "checkout_paid",
+            route: pathname,
+            context: `${provider}:${entitlement.plan}`,
+          });
+        }
+
         console.log(
           JSON.stringify({
             message: "webhook_entitlement_processed",
@@ -459,6 +470,7 @@ export default {
                 ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, tokens));
               }
             },
+            onOpsEvent: (ev) => emitOps(ctx, request, ev),
           });
           return withCors(mcpResp);
         }
@@ -510,6 +522,12 @@ export default {
 
         // 8A. POST /api/v1/validate
         if (pathname === "/api/v1/validate") {
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "funnel",
+            stage: "real_run",
+            route: pathname,
+          });
           const body = (await request.json().catch(() => null)) as {
             invoice?: EN16931Invoice | string;
             xml?: string;
@@ -528,13 +546,45 @@ export default {
           }
 
           if (typeof rawTarget === "string" && rawTarget.trim().startsWith("<")) {
-            const rt = validateXmlRoundTrip(rawTarget, body?.profile);
+            let rt;
+            try {
+              rt = validateXmlRoundTrip(rawTarget, body?.profile);
+            } catch (parseErr) {
+              const parseMsg = parseErr instanceof Error ? parseErr.message : String(parseErr);
+              emitOps(ctx, request, {
+                app: OPS_APP,
+                kind: "friction",
+                route: pathname,
+                category: "verifier_fail",
+                rule: "XML_PARSE_ERROR",
+                message: sanitizeOpsMessage(parseMsg),
+              });
+              return withCors(
+                Response.json(
+                  { error: "XML_PARSE_ERROR", message: parseMsg, quota: check.snapshot },
+                  { status: 422, headers: quotaHeaders }
+                )
+              );
+            }
             const finalInv = body?.recalculateTotals
               ? recalculateInvoiceTotals(rt.invoice)
               : rt.invoice;
             const finalRep = body?.recalculateTotals
               ? validateInvoice(finalInv, { profile: body?.profile ?? finalInv.profile })
               : rt.report;
+            if (!finalRep.valid && finalRep.errors.length > 0) {
+              const first = finalRep.errors[0];
+              emitOps(ctx, request, {
+                app: OPS_APP,
+                kind: "friction",
+                route: pathname,
+                category: "verifier_fail",
+                rule: first.ruleId || "EN16931_XML_INVALID",
+                message: sanitizeOpsMessage(
+                  `${finalRep.profile}: ${finalRep.errors.length} error(s) — ${first.ruleId} (${first.btCode}): ${first.message}`
+                ),
+              });
+            }
             return withCors(
               Response.json(
                 {
@@ -569,6 +619,19 @@ export default {
           }
 
           const validation = validateInvoice(inv, { profile: body?.profile ?? inv.profile });
+          if (!validation.valid && validation.errors.length > 0) {
+            const first = validation.errors[0];
+            emitOps(ctx, request, {
+              app: OPS_APP,
+              kind: "friction",
+              route: pathname,
+              category: "verifier_fail",
+              rule: first.ruleId || "EN16931_INVALID",
+              message: sanitizeOpsMessage(
+                `${validation.profile}: ${validation.errors.length} error(s) — ${first.ruleId} (${first.btCode}): ${first.message}`
+              ),
+            });
+          }
           return withCors(
             Response.json(
               { invoice: inv, validation, quota: check.snapshot },
@@ -579,6 +642,12 @@ export default {
 
         // 8B. POST /api/v1/map
         if (pathname === "/api/v1/map") {
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "funnel",
+            stage: "real_run",
+            route: pathname,
+          });
           const body = (await request.json().catch(() => null)) as {
             input?: unknown;
             profile?: InvoiceProfile;
@@ -608,6 +677,20 @@ export default {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, mapped.aiTokensUsed));
           }
 
+          if (!mapped.validation.valid && mapped.validation.errors.length > 0) {
+            const first = mapped.validation.errors[0];
+            emitOps(ctx, request, {
+              app: OPS_APP,
+              kind: "friction",
+              route: pathname,
+              category: "verifier_fail",
+              rule: first.ruleId || "EN16931_MAP_FAIL",
+              message: sanitizeOpsMessage(
+                `${mapped.validation.profile}: ${mapped.validation.errors.length} error(s) — ${first.ruleId} (${first.btCode}): ${first.message}`
+              ),
+            });
+          }
+
           console.log(
             JSON.stringify({
               message: "invoice_mapped",
@@ -631,6 +714,12 @@ export default {
 
         // 8C. POST /api/v1/steer
         if (pathname === "/api/v1/steer") {
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "funnel",
+            stage: "real_run",
+            route: pathname,
+          });
           const body = (await request.json().catch(() => null)) as {
             invoice?: EN16931Invoice;
             instruction?: string;
@@ -659,6 +748,20 @@ export default {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, steered.aiTokensUsed));
           }
 
+          if (!steered.validation.valid && steered.validation.errors.length > 0) {
+            const first = steered.validation.errors[0];
+            emitOps(ctx, request, {
+              app: OPS_APP,
+              kind: "friction",
+              route: pathname,
+              category: "verifier_fail",
+              rule: first.ruleId || "EN16931_STEER_FAIL",
+              message: sanitizeOpsMessage(
+                `${steered.validation.profile}: ${steered.validation.errors.length} error(s) — ${first.ruleId} (${first.btCode}): ${first.message}`
+              ),
+            });
+          }
+
           return withCors(
             Response.json(
               { ...steered, quota: check.snapshot },
@@ -669,6 +772,12 @@ export default {
 
         // 8D. POST /api/v1/compile
         if (pathname === "/api/v1/compile") {
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "funnel",
+            stage: "real_run",
+            route: pathname,
+          });
           const body = (await request.json().catch(() => null)) as {
             invoice?: EN16931Invoice;
             profile?: InvoiceProfile;
@@ -693,6 +802,19 @@ export default {
           const inv: EN16931Invoice = { ...body.invoice, profile: targetProfile };
 
           const validation = validateInvoice(inv, { profile: targetProfile });
+          if (!validation.valid && validation.errors.length > 0) {
+            const first = validation.errors[0];
+            emitOps(ctx, request, {
+              app: OPS_APP,
+              kind: "friction",
+              route: pathname,
+              category: "verifier_fail",
+              rule: first.ruleId || "EN16931_COMPILE_FAIL",
+              message: sanitizeOpsMessage(
+                `${targetProfile}: ${validation.errors.length} error(s) — ${first.ruleId} (${first.btCode}): ${first.message}`
+              ),
+            });
+          }
           if (!validation.valid && !body.allowInvalidDraft) {
             return withCors(
               Response.json(
@@ -792,6 +914,14 @@ export default {
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      emitOps(ctx, request, {
+        app: OPS_APP,
+        kind: "error",
+        route: pathname,
+        errorName: err instanceof Error ? err.name : "Error",
+        message: sanitizeOpsMessage(msg || "Unexpected server error"),
+        stack: err instanceof Error ? err.stack : undefined,
+      });
       console.error(
         JSON.stringify({
           message: "unhandled_worker_error",

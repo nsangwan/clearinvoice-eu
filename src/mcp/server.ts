@@ -10,6 +10,7 @@ import {
 } from "../engine";
 import { mapMessyInputToEn16931 } from "../ai";
 import { QuotaCheckResult } from "../billing/ledger-do";
+import { OPS_APP, OpsEventPayload, sanitizeOpsMessage } from "../opsTelemetry";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 
@@ -106,6 +107,7 @@ export interface McpDeps {
   env: Env;
   meterOperation: (operation: string, units: number) => Promise<QuotaCheckResult>;
   recordAiTokens: (tokens: number) => Promise<void>;
+  onOpsEvent?: (event: OpsEventPayload) => void;
 }
 
 export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Promise<Response> {
@@ -177,6 +179,14 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
   if (method === "tools/call") {
     const toolName = String(body?.params?.name ?? "");
     const args = (body?.params?.arguments ?? {}) as Record<string, any>;
+
+    deps.onOpsEvent?.({
+      app: OPS_APP,
+      kind: "funnel",
+      stage: "mcp_call",
+      route: "/mcp",
+      context: toolName || "unknown",
+    });
 
     if (toolName === "explain_schematron_error") {
       // 0 quota units for rule lookups — verify key validity if supplied
@@ -266,6 +276,20 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           report = validateInvoice(obj, { profile: profile ?? obj.profile });
         }
 
+        if (!report.valid && report.errors.length > 0) {
+          const first = report.errors[0];
+          deps.onOpsEvent?.({
+            app: OPS_APP,
+            kind: "friction",
+            route: "/mcp",
+            category: "verifier_fail",
+            rule: first.ruleId || "EN16931_MCP_VALIDATE_FAIL",
+            message: sanitizeOpsMessage(
+              `${report.profile}: ${report.errors.length} error(s) — ${first.ruleId} (${first.btCode}): ${first.message}`
+            ),
+          });
+        }
+
         const out = { format: detectedFormat, report, quota: check.snapshot };
         return Response.json({
           jsonrpc: "2.0",
@@ -278,6 +302,14 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        deps.onOpsEvent?.({
+          app: OPS_APP,
+          kind: "friction",
+          route: "/mcp",
+          category: "verifier_fail",
+          rule: "XML_OR_JSON_PARSE_ERROR",
+          message: sanitizeOpsMessage(msg),
+        });
         return Response.json({
           jsonrpc: "2.0",
           id: rpcId,
@@ -340,6 +372,20 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
 
       if (mapped.aiTokensUsed > 0) {
         await deps.recordAiTokens(mapped.aiTokensUsed);
+      }
+
+      if (!mapped.validation.valid && mapped.validation.errors.length > 0) {
+        const first = mapped.validation.errors[0];
+        deps.onOpsEvent?.({
+          app: OPS_APP,
+          kind: "friction",
+          route: "/mcp",
+          category: "verifier_fail",
+          rule: first.ruleId || "EN16931_MCP_MAP_FAIL",
+          message: sanitizeOpsMessage(
+            `${mapped.validation.profile}: ${mapped.validation.errors.length} error(s) — ${first.ruleId} (${first.btCode}): ${first.message}`
+          ),
+        });
       }
 
       const artifacts: Record<string, string> = {};

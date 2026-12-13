@@ -246,6 +246,7 @@ function renderShell(params: {
       <a href="/llms.txt">llms.txt</a>
     </div>
   </footer>
+  <script defer src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"></script>
 </body>
 </html>`;
 }

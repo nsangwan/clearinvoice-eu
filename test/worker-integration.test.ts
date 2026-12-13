@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import worker from "../src/index";
 import { extractFacturXFromPdf } from "../src/engine";
-import { SAMPLE_SHOPIFY_B2B_ORDER_JSON, SAMPLE_STRIPE_INVOICE_JSON } from "../src/ai";
+import {
+  SAMPLE_BROKEN_XRECHNUNG_XML,
+  SAMPLE_SHOPIFY_B2B_ORDER_JSON,
+  SAMPLE_STRIPE_INVOICE_JSON,
+} from "../src/ai";
 
 async function signStandardWebhook(secret: string, id: string, timestamp: string, rawBody: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -399,5 +403,110 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     });
     const expRpc = (await expCall.json()) as any;
     expect(expRpc.result.structuredContent.btCode).toBe("BT-10");
+  });
+
+  it("40. embeds ops.preps.in/beacon.js + 1-click data-ops-report hook and emits funnel/friction/error telemetry", async () => {
+    const htmlRes = await exports.default.fetch("https://clearinvoice.example/");
+    const html = await htmlRes.text();
+    expect(html).toContain('src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"');
+    expect(html).toContain("data-ops-report");
+
+    const captured: any[] = [];
+    const sentryEnvelopes: string[] = [];
+    const origFetch = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr === "https://ops.preps.in/v1/ingest") {
+        captured.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (urlStr.includes("o4511750465650688.ingest.de.sentry.io/api/4512593906630736/envelope/")) {
+        sentryEnvelopes.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify({ id: "00000000000000000000000000000000" }), { status: 200 });
+      }
+      return origFetch(input as any, init);
+    });
+
+    try {
+      const pending: Promise<unknown>[] = [];
+      const ctx = {
+        waitUntil: (p: Promise<unknown>) => {
+          pending.push(p);
+        },
+        passThroughOnException: () => {},
+      } as unknown as ExecutionContext;
+
+      // 1) MCP tools/call
+      await worker.fetch(
+        new Request("https://clearinvoice.preps.in/mcp", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-ops-telemetry-test": "1",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: "ops-1",
+            method: "tools/call",
+            params: { name: "explain_schematron_error", arguments: { ruleOrError: "BR-CO-15" } },
+          }),
+        }),
+        env,
+        ctx
+      );
+
+      // 2) Verifier failure on /api/v1/validate
+      await worker.fetch(
+        new Request("https://clearinvoice.preps.in/api/v1/validate", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.88",
+            "x-ops-telemetry-test": "1",
+          },
+          body: JSON.stringify({
+            profile: "XRECHNUNG",
+            xml: SAMPLE_BROKEN_XRECHNUNG_XML,
+          }),
+        }),
+        env,
+        ctx
+      );
+
+      await Promise.all(pending);
+
+      expect(captured).toContainEqual(
+        expect.objectContaining({
+          app: "clearinvoice-eu",
+          kind: "funnel",
+          stage: "mcp_call",
+          route: "/mcp",
+          context: "explain_schematron_error",
+        })
+      );
+      expect(captured).toContainEqual(
+        expect.objectContaining({
+          app: "clearinvoice-eu",
+          kind: "funnel",
+          stage: "real_run",
+          route: "/api/v1/validate",
+        })
+      );
+      expect(captured).toContainEqual(
+        expect.objectContaining({
+          app: "clearinvoice-eu",
+          kind: "friction",
+          route: "/api/v1/validate",
+          category: "verifier_fail",
+        })
+      );
+      expect(sentryEnvelopes.length).toBeGreaterThanOrEqual(1);
+      const sentryEventJson = JSON.parse(sentryEnvelopes[0].split("\n")[2]);
+      expect(sentryEventJson.level).toBe("warning");
+      expect(sentryEventJson.tags.app).toBe("clearinvoice-eu");
+      expect(sentryEventJson.tags.rule).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
