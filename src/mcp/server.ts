@@ -17,6 +17,7 @@ export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_TOOLS_CATALOG = [
   {
     name: "validate_en16931_invoice",
+    title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
     description:
       "Deterministically verifies an EN 16931 JSON object, OASIS UBL 2.1 XML, or UN/CEFACT CII XML against EN 16931, Factur-X 1.0.07, KoSIT XRechnung 3.0 (BR-DE-* + Leitweg-ID Mod-97), or Peppol BIS Billing 3.0. Checks penny-exact BR-CO-10..17 math, BR-S-01..09 VAT buckets, and ISO 13616 IBAN Mod-97 checksums.",
     inputSchema: {
@@ -30,39 +31,61 @@ export const MCP_TOOLS_CATALOG = [
         profile: {
           type: "string",
           enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
-          description: "Target European e-invoicing compliance profile.",
+          description:
+            "Compliance profile whose rule set is applied on top of core EN 16931: 'XRECHNUNG' adds German BR-DE-* rules and Leitweg-ID checks, 'FACTUR-X' the French Factur-X 1.0.07 rules, 'PEPPOL-BIS-3' Peppol BIS Billing 3.0. Omit to use the profile declared in the invoice (JSON 'profile' field or the XML specification identifier), falling back to core EN 16931.",
         },
       },
       required: ["invoice"],
     },
+    annotations: {
+      title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
   {
     name: "map_and_compile_einvoice",
+    title: "Map messy invoice data and compile UBL, CII or Factur-X PDF",
     description:
       "Auto-maps messy ERP/Stripe/Shopify JSON, CSV rows, or plain-English invoice text into a verified EN 16931 semantic invoice using a 3-turn deterministic verifier loop, and compiles Factur-X CII XML, Peppol/XRechnung UBL 2.1 XML, or base64 Factur-X PDF/A-3 with embedded factur-x.xml.",
     inputSchema: {
       type: "object",
       properties: {
         input: {
-          description: "Raw Stripe JSON, Shopify JSON, custom ERP JSON, CSV string, or plain-English text.",
+          description:
+            "Source invoice data to map: a Stripe invoice object, Shopify order object, custom ERP JSON object, a CSV string (header row plus line rows), or plain-English invoice text. Pass JSON as an object, not a stringified blob.",
           oneOf: [{ type: "object" }, { type: "string" }],
         },
         profile: {
           type: "string",
           enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
           default: "FACTUR-X",
+          description:
+            "Compliance profile the mapped invoice must pass before compiling. Use 'XRECHNUNG' for German public/B2B recipients (E-Rechnungspflicht), 'FACTUR-X' for French/hybrid PDF invoices, 'PEPPOL-BIS-3' for Peppol network delivery. Defaults to 'FACTUR-X'.",
         },
         outputFormat: {
           type: "string",
           enum: ["ubl", "cii", "facturx-pdf", "all"],
           default: "all",
+          description:
+            "Artifacts to return: 'ubl' = OASIS UBL 2.1 XML (Peppol/XRechnung), 'cii' = UN/CEFACT CII XML (Factur-X/ZUGFeRD/XRechnung), 'facturx-pdf' = base64 Factur-X PDF/A-3 with embedded factur-x.xml, 'all' = every format. Defaults to 'all'; pick one to keep the response small.",
         },
       },
       required: ["input"],
     },
+    annotations: {
+      title: "Map messy invoice data and compile UBL, CII or Factur-X PDF",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
   },
   {
     name: "explain_schematron_error",
+    title: "Explain an EN 16931 / XRechnung / Peppol Schematron error",
     description:
       "Explains any EN 16931 (BR-*, BR-CO-*, BR-S-*), German XRechnung (BR-DE-*), or Peppol BIS 3.0 Schematron rule code or raw error log in plain English with exact BT-code mapping and deterministic remediation.",
     inputSchema: {
@@ -70,10 +93,18 @@ export const MCP_TOOLS_CATALOG = [
       properties: {
         ruleOrError: {
           type: "string",
-          description: "Rule code (e.g. 'BR-CO-15', 'BR-DE-17', 'BR-IBAN-MOD97') or raw Schematron error line.",
+          description:
+            "A single business-rule code (e.g. 'BR-CO-15', 'BR-DE-17', 'BR-IBAN-MOD97') or one raw Schematron/validator error line copied verbatim; the rule code is extracted from the line automatically.",
         },
       },
       required: ["ruleOrError"],
+    },
+    annotations: {
+      title: "Explain an EN 16931 / XRechnung / Peppol Schematron error",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
 ];

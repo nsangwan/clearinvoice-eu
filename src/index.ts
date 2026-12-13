@@ -54,6 +54,7 @@ import {
   renderStripeToXrechnungPage,
 } from "./ui/seo-pages";
 import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
+import { CLEARINVOICE_ICON_PATH, CLEARINVOICE_ICON_SVG } from "./ui/icon";
 
 export { BillingLedgerDO };
 
@@ -188,6 +189,20 @@ export default {
       }
       if (method === "GET" && pathname === "/support") {
         return htmlResponse(renderSupportPage(env.SUPPORT_EMAIL || "support@preps.in"));
+      }
+
+      // 1A. Brand icon (MCP Registry `icons`, directories, favicon)
+      if (method === "GET" && (pathname === CLEARINVOICE_ICON_PATH || pathname === "/favicon.svg")) {
+        return withCors(
+          new Response(CLEARINVOICE_ICON_SVG, {
+            status: 200,
+            headers: {
+              "Content-Type": "image/svg+xml",
+              "Cache-Control": "public, max-age=86400",
+              "X-Content-Type-Options": "nosniff",
+            },
+          })
+        );
       }
 
       // 1B. MCP Registry Discovery, AI-Search (llms.txt), Crawlers & IndexNow
