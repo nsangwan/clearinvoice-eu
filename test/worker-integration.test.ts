@@ -340,6 +340,22 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       "map_and_compile_einvoice",
       "explain_schematron_error",
     ]);
+
+    // Every argument is documented and every tool carries MCP annotations (agents rank tools by these).
+    for (const tool of listJson.result.tools) {
+      expect(tool.annotations?.readOnlyHint).toBe(true);
+      expect(tool.annotations?.destructiveHint).toBe(false);
+      for (const [arg, schema] of Object.entries(tool.inputSchema.properties)) {
+        expect((schema as any).description, `${tool.name}.${arg}`).toBeTruthy();
+      }
+    }
+  });
+
+  it("38b. serves the brand icon referenced by server.json", async () => {
+    const res = await exports.default.fetch("https://clearinvoice.example/icon.svg");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("image/svg+xml");
+    expect(await res.text()).toContain("<svg");
   });
 
   it("39. executes MCP tools/call for map_and_compile_einvoice, validate_en16931_invoice, and explain_schematron_error", async () => {
