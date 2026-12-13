@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import { env, exports } from "cloudflare:workers";
+import {
+  CLEARINVOICE_CANONICAL_ORIGIN,
+  CLEARINVOICE_INDEXNOW_KEY,
+  CLEARINVOICE_SITEMAP_ENTRIES,
+} from "../src/distribution";
+
+function extractJsonLd(html: string): any {
+  const match = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html);
+  expect(match).not.toBeNull();
+  return JSON.parse(match![1]);
+}
+
+describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & IndexNow", () => {
+  it("40. renders /stripe-to-xrechnung, /shopify-to-zugferd, /factur-x-validator, and /pricing with canonicals, JSON-LD, 1-click samples & Polar CTA", async () => {
+    const routes = [
+      {
+        path: "/stripe-to-xrechnung",
+        expectedSampleHref: "/?sample=stripe&amp;profile=XRECHNUNG",
+        keyword: "XRechnung 3.0",
+      },
+      {
+        path: "/shopify-to-zugferd",
+        expectedSampleHref: "/?sample=shopify&amp;profile=FACTUR-X",
+        keyword: "factur-x.xml",
+      },
+      {
+        path: "/factur-x-validator",
+        expectedSampleHref: "/?sample=broken-xml&amp;profile=XRECHNUNG",
+        keyword: "41",
+      },
+      {
+        path: "/pricing",
+        expectedSampleHref: 'href="/"',
+        keyword: "$49",
+      },
+    ];
+
+    for (const r of routes) {
+      const res = await exports.default.fetch(`https://clearinvoice.preps.in${r.path}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toContain("text/html");
+      const html = await res.text();
+
+      expect(html).toContain('lang="en"');
+      expect(html).toContain(`<link rel="canonical" href="${CLEARINVOICE_CANONICAL_ORIGIN}${r.path}">`);
+      expect(html).toContain('property="og:title"');
+      expect(html).toContain(r.expectedSampleHref);
+      expect(html).toContain(r.keyword);
+      expect(html).toContain(env.POLAR_CHECKOUT_URL);
+
+      const ld = extractJsonLd(html);
+      const types = ld["@graph"].map((node: any) => node["@type"]);
+      expect(types).toContain("SoftwareApplication");
+      expect(types).toContain("FAQPage");
+    }
+  });
+
+  it("41. renders native German /de/e-rechnung-generator with lang=de, SoftwareApplication + FAQPage JSON-LD, and Jan 2027 mandate guidance", async () => {
+    const res = await exports.default.fetch("https://clearinvoice.preps.in/de/e-rechnung-generator");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+
+    expect(html).toContain('<html lang="de">');
+    expect(html).toContain('property="og:locale" content="de_DE"');
+    expect(html).toContain(
+      `<link rel="canonical" href="${CLEARINVOICE_CANONICAL_ORIGIN}/de/e-rechnung-generator">`
+    );
+    expect(html).toContain("E-Rechnung Generator &amp; Validator ab Januar 2027");
+    expect(html).toContain("800.000");
+    expect(html).toContain("/?sample=stripe&amp;profile=XRECHNUNG");
+    expect(html).toContain(env.POLAR_CHECKOUT_URL);
+
+    const ld = extractJsonLd(html);
+    const faqNode = ld["@graph"].find((n: any) => n["@type"] === "FAQPage");
+    expect(faqNode.mainEntity.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("42. includes canonical and OpenGraph metadata on /, /privacy, and /terms", async () => {
+    for (const path of ["/", "/privacy", "/terms"]) {
+      const res = await exports.default.fetch(`https://clearinvoice.preps.in${path}`);
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain(`<link rel="canonical" href="${CLEARINVOICE_CANONICAL_ORIGIN}${path}">`);
+      expect(html).toContain('property="og:url"');
+    }
+  });
+
+  it("43. serves GET /.well-known/mcp.json and GET /mcp.json with CORS *, PiStack publisher, and Streamable HTTP tools", async () => {
+    for (const path of ["/.well-known/mcp.json", "/mcp.json"]) {
+      const res = await exports.default.fetch(`https://clearinvoice.preps.in${path}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+      expect(res.headers.get("Content-Type")).toContain("application/json");
+      const manifest = (await res.json()) as any;
+      expect(manifest.name).toBe("clearinvoice-eu");
+      expect(manifest.publisher.name).toBe("PiStack");
+      expect(manifest.transport.type).toBe("streamable-http");
+      expect(manifest.transport.url).toBe("https://clearinvoice.preps.in/mcp");
+      expect(manifest.authentication.freeTier.monthlyQuota).toBe(25);
+      expect(manifest.authentication.proTier.priceMonthlyUsd).toBe(49);
+      expect(manifest.authentication.proTier.checkoutUrl).toBe(env.POLAR_CHECKOUT_URL);
+      expect(manifest.tools.map((t: any) => t.name)).toEqual([
+        "validate_en16931_invoice",
+        "map_and_compile_einvoice",
+        "explain_schematron_error",
+      ]);
+    }
+  });
+
+  it("44. serves GET /llms.txt and GET /llms-full.txt documenting REST endpoints, MCP tools, formats, and 41 deterministic rules", async () => {
+    const llmsRes = await exports.default.fetch("https://clearinvoice.preps.in/llms.txt");
+    expect(llmsRes.status).toBe(200);
+    expect(llmsRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(llmsRes.headers.get("Content-Type")).toContain("text/plain");
+    const llmsTxt = await llmsRes.text();
+    expect(llmsTxt).toContain("# ClearInvoice EU");
+    expect(llmsTxt).toContain("https://clearinvoice.preps.in/mcp");
+    expect(llmsTxt).toContain("validate_en16931_invoice");
+    expect(llmsTxt).toContain("map_and_compile_einvoice");
+    expect(llmsTxt).toContain("January 1, 2027");
+
+    const fullRes = await exports.default.fetch("https://clearinvoice.preps.in/llms-full.txt");
+    expect(fullRes.status).toBe(200);
+    const fullTxt = await fullRes.text();
+    expect(fullTxt).toContain("Complete 41-Rule Deterministic Verification Catalog");
+    expect(fullTxt).toContain("BR-IBAN-MOD97");
+    expect(fullTxt).toContain("BR-DE-17");
+    expect(fullTxt).toContain("factur-x.xml");
+    expect(fullTxt).toContain("PEPPOL-EN16931-R003");
+  });
+
+  it("45. serves /robots.txt, /sitemap.xml (with 100% reachable routes), and IndexNow key verification", async () => {
+    const robotsRes = await exports.default.fetch("https://clearinvoice.preps.in/robots.txt");
+    expect(robotsRes.status).toBe(200);
+    const robotsTxt = await robotsRes.text();
+    expect(robotsTxt).toContain("User-agent: OAI-SearchBot");
+    expect(robotsTxt).toContain("User-agent: PerplexityBot");
+    expect(robotsTxt).toContain(`Sitemap: ${CLEARINVOICE_CANONICAL_ORIGIN}/sitemap.xml`);
+
+    const sitemapRes = await exports.default.fetch("https://clearinvoice.preps.in/sitemap.xml");
+    expect(sitemapRes.status).toBe(200);
+    expect(sitemapRes.headers.get("Content-Type")).toContain("application/xml");
+    const sitemapXml = await sitemapRes.text();
+    expect(sitemapXml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+
+    for (const entry of CLEARINVOICE_SITEMAP_ENTRIES) {
+      expect(sitemapXml).toContain(`<loc>${CLEARINVOICE_CANONICAL_ORIGIN}${entry.path}</loc>`);
+      const pageCheck = await exports.default.fetch(`https://clearinvoice.preps.in${entry.path}`);
+      expect(pageCheck.status).toBe(200);
+    }
+
+    const indexNowRes = await exports.default.fetch(
+      `https://clearinvoice.preps.in/${CLEARINVOICE_INDEXNOW_KEY}.txt`
+    );
+    expect(indexNowRes.status).toBe(200);
+    expect(indexNowRes.headers.get("Content-Type")).toContain("text/plain");
+    expect(await indexNowRes.text()).toBe(CLEARINVOICE_INDEXNOW_KEY);
+    expect(CLEARINVOICE_INDEXNOW_KEY).toMatch(/^[0-9a-f]{32}$/);
+  });
+});

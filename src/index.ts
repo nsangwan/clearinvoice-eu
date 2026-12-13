@@ -31,6 +31,14 @@ import {
   verifyWebhookHmac,
 } from "./billing/webhooks";
 import { handleMcpGetDiscovery, handleMcpPostJsonRpc } from "./mcp/server";
+import {
+  CLEARINVOICE_INDEXNOW_KEY,
+  buildMcpRegistryManifest,
+  renderLlmsFullTxt,
+  renderLlmsTxt,
+  renderRobotsTxt,
+  renderSitemapXml,
+} from "./distribution";
 import { renderWorkbenchPage } from "./ui/workbench";
 import {
   renderDocsPage,
@@ -38,6 +46,13 @@ import {
   renderSupportPage,
   renderTermsPage,
 } from "./ui/pages";
+import {
+  renderDeERechnungGeneratorPage,
+  renderFacturXValidatorPage,
+  renderPricingPage,
+  renderShopifyToZugferdPage,
+  renderStripeToXrechnungPage,
+} from "./ui/seo-pages";
 
 export { BillingLedgerDO };
 
@@ -146,6 +161,21 @@ export default {
       if (method === "GET" && pathname === "/") {
         return htmlResponse(renderWorkbenchPage(url.origin));
       }
+      if (method === "GET" && pathname === "/stripe-to-xrechnung") {
+        return htmlResponse(renderStripeToXrechnungPage(env));
+      }
+      if (method === "GET" && pathname === "/shopify-to-zugferd") {
+        return htmlResponse(renderShopifyToZugferdPage(env));
+      }
+      if (method === "GET" && pathname === "/factur-x-validator") {
+        return htmlResponse(renderFacturXValidatorPage(env));
+      }
+      if (method === "GET" && pathname === "/de/e-rechnung-generator") {
+        return htmlResponse(renderDeERechnungGeneratorPage(env));
+      }
+      if (method === "GET" && pathname === "/pricing") {
+        return htmlResponse(renderPricingPage(env));
+      }
       if (method === "GET" && pathname === "/docs") {
         return htmlResponse(renderDocsPage(url.origin));
       }
@@ -157,6 +187,60 @@ export default {
       }
       if (method === "GET" && pathname === "/support") {
         return htmlResponse(renderSupportPage(env.SUPPORT_EMAIL || "support@preps.in"));
+      }
+
+      // 1B. MCP Registry Discovery, AI-Search (llms.txt), Crawlers & IndexNow
+      if (method === "GET" && (pathname === "/.well-known/mcp.json" || pathname === "/mcp.json")) {
+        return withCors(Response.json(buildMcpRegistryManifest(env)));
+      }
+      if (method === "GET" && pathname === "/llms.txt") {
+        return withCors(
+          new Response(renderLlmsTxt(env), {
+            status: 200,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "X-Content-Type-Options": "nosniff",
+            },
+          })
+        );
+      }
+      if (method === "GET" && pathname === "/llms-full.txt") {
+        return withCors(
+          new Response(renderLlmsFullTxt(env), {
+            status: 200,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "X-Content-Type-Options": "nosniff",
+            },
+          })
+        );
+      }
+      if (method === "GET" && pathname === "/robots.txt") {
+        return new Response(renderRobotsTxt(), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      if (method === "GET" && pathname === "/sitemap.xml") {
+        return new Response(renderSitemapXml(), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/xml; charset=utf-8",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      if (method === "GET" && pathname === `/${CLEARINVOICE_INDEXNOW_KEY}.txt`) {
+        return new Response(CLEARINVOICE_INDEXNOW_KEY, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
       }
 
       // 2. Health & Built-in Samples

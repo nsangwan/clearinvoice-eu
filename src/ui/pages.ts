@@ -3,6 +3,8 @@
  * (/docs, /privacy, /terms, /support)
  */
 
+import { CLEARINVOICE_CANONICAL_ORIGIN } from "../distribution";
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -17,6 +19,7 @@ function renderShell(params: {
   currentPath: string;
   bodyHtml: string;
 }): string {
+  const canonicalUrl = `${CLEARINVOICE_CANONICAL_ORIGIN}${params.currentPath}`;
   const navItems = [
     {
       href: "/",
@@ -24,24 +27,29 @@ function renderShell(params: {
       sub: "Map, verify & compile invoices",
     },
     {
+      href: "/stripe-to-xrechnung",
+      label: "Stripe → XRechnung 3.0",
+      sub: "Jan 2027 German B2B converter",
+    },
+    {
+      href: "/shopify-to-zugferd",
+      label: "Shopify → ZUGFeRD",
+      sub: "Hybrid PDF/A-3 + factur-x.xml",
+    },
+    {
+      href: "/factur-x-validator",
+      label: "41-Rule Validator",
+      sub: "Validate CII, UBL & JSON",
+    },
+    {
+      href: "/pricing",
+      label: "Pricing ($49/mo Pro)",
+      sub: "25 free/mo & 10,000 Pro quota",
+    },
+    {
       href: "/docs",
-      label: "Read REST & MCP API Reference",
+      label: "REST & MCP API",
       sub: "Integrate endpoints & schemas",
-    },
-    {
-      href: "/privacy",
-      label: "Review GDPR Privacy Policy",
-      sub: "Data residency & retention",
-    },
-    {
-      href: "/terms",
-      label: "Review B2B Terms of Service",
-      sub: "Quotas, SLAs & billing",
-    },
-    {
-      href: "/support",
-      label: "Contact Compliance Support",
-      sub: "Schematron & billing help",
     },
   ];
 
@@ -52,6 +60,12 @@ function renderShell(params: {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(params.title)} — ClearInvoice EU</title>
   <meta name="description" content="${escapeHtml(params.description)}">
+  <link rel="canonical" href="${escapeHtml(canonicalUrl)}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ClearInvoice EU">
+  <meta property="og:title" content="${escapeHtml(params.title)} — ClearInvoice EU">
+  <meta property="og:description" content="${escapeHtml(params.description)}">
+  <meta property="og:url" content="${escapeHtml(canonicalUrl)}">
   <style>
     :root {
       --bg: #f6f8fb;
@@ -219,7 +233,18 @@ function renderShell(params: {
     ${params.bodyHtml}
   </main>
   <footer>
-    ClearInvoice EU — Deterministic European E-Invoicing Engine (EN 16931-1 · Factur-X 1.0.07 · KoSIT XRechnung 3.0 · Peppol BIS Billing 3.0). Questions? Email <a href="mailto:support@preps.in">support@preps.in</a>.
+    <div>ClearInvoice EU by PiStack — Deterministic European E-Invoicing Engine (EN 16931-1 · Factur-X 1.0.07 · KoSIT XRechnung 3.0 · Peppol BIS Billing 3.0).</div>
+    <div style="margin-block-start:0.45rem;">
+      <a href="/stripe-to-xrechnung">Stripe to XRechnung</a> ·
+      <a href="/shopify-to-zugferd">Shopify to ZUGFeRD</a> ·
+      <a href="/factur-x-validator">Factur-X Validator</a> ·
+      <a href="/de/e-rechnung-generator">E-Rechnung Generator (DE)</a> ·
+      <a href="/pricing">Pricing</a> ·
+      <a href="/privacy">Privacy</a> ·
+      <a href="/terms">Terms</a> ·
+      <a href="/support">Support</a> ·
+      <a href="/llms.txt">llms.txt</a>
+    </div>
   </footer>
 </body>
 </html>`;
@@ -425,7 +450,9 @@ export function renderSupportPage(supportEmail: string): string {
         <li><strong>1-Cent Gross/VAT Mismatches (<code>BR-CO-15</code> / <code>BR-CO-17</code>):</strong> Ensure VAT is computed per <code>BG-23</code> rate bucket on the summed 2-decimal net line amounts rather than summing per-line rounded VAT. Paste your broken XML into the <a href="/">Live Workbench</a> and click <em>Repair Penny Arithmetic &amp; Normalize Units</em>.</li>
         <li><strong>XRechnung Rejections (<code>BR-DE-2</code> / <code>BR-DE-15</code> / <code>BR-DE-17</code>):</strong> German gateways require Seller contact name, phone, and email (<code>BG-6</code>) plus a Mod-97 valid <code>Leitweg-ID</code> in <code>BT-10</code>.</li>
         <li><strong>MCP Agent Troubleshooting:</strong> Run <code>curl ${escapeHtml(
-          "https://clearinvoice-eu.nitin-sngwn.workers.dev/mcp"
+          `${CLEARINVOICE_CANONICAL_ORIGIN}/mcp`
+        )}</code> or inspect <code>${escapeHtml(
+          `${CLEARINVOICE_CANONICAL_ORIGIN}/.well-known/mcp.json`
         )}</code> to confirm Streamable HTTP discovery and tool schemas.</li>
       </ul>
     </article>

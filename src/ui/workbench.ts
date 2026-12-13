@@ -3,6 +3,7 @@ import {
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
   SAMPLE_STRIPE_INVOICE_JSON,
 } from "../ai/samples";
+import { CLEARINVOICE_CANONICAL_ORIGIN } from "../distribution";
 
 function escapeHtml(text: string): string {
   return text
@@ -26,6 +27,14 @@ export function renderWorkbenchPage(origin: string): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ClearInvoice EU — AI Mapper &amp; Deterministic EN 16931 / Factur-X / XRechnung / Peppol Compiler</title>
   <meta name="description" content="Convert messy Stripe, Shopify, CSV, or ERP invoices into 100% deterministic EN 16931 Factur-X PDF/A-3, KoSIT XRechnung 3.0, and Peppol BIS Billing 3.0 XML with penny-exact BR-CO verification and native MCP tools.">
+  <link rel="canonical" href="${CLEARINVOICE_CANONICAL_ORIGIN}/">
+  <link rel="alternate" hreflang="en" href="${CLEARINVOICE_CANONICAL_ORIGIN}/">
+  <link rel="alternate" hreflang="de" href="${CLEARINVOICE_CANONICAL_ORIGIN}/de/e-rechnung-generator">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ClearInvoice EU">
+  <meta property="og:title" content="ClearInvoice EU — Deterministic EN 16931, XRechnung 3.0, Factur-X &amp; Peppol Compiler">
+  <meta property="og:description" content="Convert Stripe, Shopify, CSV, or ERP payloads into 41-rule verified EN 16931 XRechnung 3.0 XML, ZUGFeRD / Factur-X PDF/A-3, and Peppol UBL 2.1 for the Jan 1, 2027 mandate.">
+  <meta property="og:url" content="${CLEARINVOICE_CANONICAL_ORIGIN}/">
   <style>
     :root {
       --bg: #f4f6fa;
@@ -690,6 +699,8 @@ export function renderWorkbenchPage(origin: string): string {
     </a>
     <div class="topbar-actions">
       <span id="quota-indicator" class="quota-pill" role="status">Sandbox Ledger: 25 / 25 free compiles available</span>
+      <a class="nav-btn" href="/de/e-rechnung-generator">DE: E-Rechnung 2027</a>
+      <a class="nav-btn" href="/pricing">Pricing ($49/mo Pro)</a>
       <a class="nav-btn" href="/docs">Read REST &amp; MCP API Docs</a>
       <button type="button" id="open-api-modal-btn" class="btn btn-dark">
         <span class="btn-title">Provision Sandbox API Key &amp; MCP Config</span>
@@ -1026,9 +1037,15 @@ export function renderWorkbenchPage(origin: string): string {
   </main>
 
   <footer class="site-footer">
-    <span>ClearInvoice EU — Deterministic EN 16931 Compliance Infrastructure on Cloudflare Workers</span>
+    <span>ClearInvoice EU by PiStack — Deterministic EN 16931 Compliance Infrastructure on Cloudflare Workers</span>
     <nav aria-label="Footer legal and developer links" style="margin-block-start:0.4rem;">
+      <a href="/stripe-to-xrechnung">Stripe to XRechnung 3.0</a> ·
+      <a href="/shopify-to-zugferd">Shopify to ZUGFeRD PDF/A-3</a> ·
+      <a href="/factur-x-validator">41-Rule Factur-X Validator</a> ·
+      <a href="/de/e-rechnung-generator">E-Rechnung Generator (DE)</a> ·
+      <a href="/pricing">Pricing</a> ·
       <a href="/docs">REST &amp; MCP API Reference</a> ·
+      <a href="/llms.txt">llms.txt</a> ·
       <a href="/privacy">GDPR Privacy Policy</a> ·
       <a href="/terms">B2B Terms of Service</a> ·
       <a href="/support">Compliance &amp; Billing Support</a>
@@ -1636,9 +1653,25 @@ export function renderWorkbenchPage(origin: string): string {
       announce("Copied MCP server JSON configuration to clipboard.");
     });
 
-    // Boot with initial Stripe sample
-    payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
-    runMapPayload(payloadInput.value, false);
+    // Boot with URL query params (?sample=stripe|shopify|broken-xml&profile=XRECHNUNG|FACTUR-X|PEPPOL-BIS-3|EN16931) or default Stripe sample
+    const bootParams = new URLSearchParams(window.location.search);
+    const requestedProfile = (bootParams.get("profile") || "").toUpperCase();
+    if (["FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3", "EN16931"].includes(requestedProfile)) {
+      setSelectedProfile(requestedProfile);
+    }
+    const requestedSample = (bootParams.get("sample") || "stripe").toLowerCase();
+    if (requestedSample === "shopify") {
+      if (!requestedProfile) setSelectedProfile("FACTUR-X");
+      payloadInput.value = JSON.stringify(SAMPLES.shopify, null, 2);
+      runMapPayload(payloadInput.value, false);
+    } else if (requestedSample === "broken-xml" || requestedSample === "broken") {
+      if (!requestedProfile) setSelectedProfile("XRECHNUNG");
+      payloadInput.value = SAMPLES.brokenXrechnungXml;
+      runMapPayload(payloadInput.value, true);
+    } else {
+      payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
+      runMapPayload(payloadInput.value, false);
+    }
   </script>
 </body>
 </html>`;
