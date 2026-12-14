@@ -141,6 +141,27 @@ export interface McpDeps {
   onOpsEvent?: (event: OpsEventPayload) => void;
 }
 
+function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = true) {
+  const proUpgrade = check.snapshot.plan === "free" ? {
+    plan: "ClearInvoice EU Pro ($49/mo)",
+    ...(metered ? { remainingFreeQuota: check.snapshot.quotaRemaining } : {}),
+    deliverables: [
+      "10,000 validations/compilations per month",
+      "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
+      "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.preps.in/mcp)",
+    ],
+    checkoutUrl: env.POLAR_CHECKOUT_URL,
+  } : undefined;
+  const payload = proUpgrade
+    ? { ...out, proUpgrade: `${proUpgrade.plan} · 10,000 runs/month · ${proUpgrade.checkoutUrl}` }
+    : out;
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    structuredContent: proUpgrade ? { ...out, proUpgrade } : out,
+    isError: false,
+  };
+}
+
 export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Promise<Response> {
   let body: any;
   try {
@@ -244,11 +265,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
-        result: {
-          content: [{ type: "text", text: JSON.stringify(explanation, null, 2) }],
-          structuredContent: explanation,
-          isError: false,
-        },
+        result: toolResult(explanation, check, deps.env, false),
       });
     }
 
@@ -325,11 +342,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         return Response.json({
           jsonrpc: "2.0",
           id: rpcId,
-          result: {
-            content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
-            structuredContent: out,
-            isError: false,
-          },
+          result: toolResult(out, check, deps.env),
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -446,11 +459,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
-        result: {
-          content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
-          structuredContent: out,
-          isError: false,
-        },
+        result: toolResult(out, check, deps.env),
       });
     }
 

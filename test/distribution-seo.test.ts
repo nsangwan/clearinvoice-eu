@@ -160,3 +160,43 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(CLEARINVOICE_INDEXNOW_KEY).toMatch(/^[0-9a-f]{32}$/);
   });
 });
+
+describe("Interactive diagnostics and post-run checkout", () => {
+  it.each([
+    ["/xrechnung-leitweg-id-validator", "04011000-1234512345-06", "XRECHNUNG"],
+    ["/peppol-bis-3-validator", "cbc:EndpointID", "PEPPOL-BIS-3"],
+    ["/en16931-error-codes", "BR-CO-15", "BR-IBAN-MOD97"],
+  ])("publishes a preloaded diagnostic at %s", async (path, sample, marker) => {
+    const url = CLEARINVOICE_CANONICAL_ORIGIN + path;
+    const response = await exports.default.fetch(url);
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain(`<link rel="canonical" href="${url}">`);
+    expect(html).not.toContain("noindex");
+    expect(html).toContain('<form id="diagnostic">');
+    expect(html).toContain(sample);
+    expect(html).toContain(marker);
+    expect(html).toContain(path.endsWith("codes") ? "/api/v1/explain" : "/api/v1/validate");
+    if (path.endsWith("codes")) {
+      for (const rule of ["BR-CO-15", "BR-DE-17", "BR-S-08", "BR-IBAN-MOD97"]) {
+        expect(html).toContain(`value="${rule}" formnovalidate`);
+      }
+    }
+    expect(CLEARINVOICE_SITEMAP_ENTRIES.find(entry => entry.path === path)?.lastmod).toBe("2026-12-14");
+    for (const file of ["/llms.txt", "/llms-full.txt", "/sitemap.xml"]) {
+      const doc = await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + file);
+      expect(await doc.text()).toContain(url);
+    }
+  });
+
+  it("places one direct Polar CTA in verification results and tracks its context", async () => {
+    const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/")).text();
+    const panel = html.slice(html.indexOf('id="verification-banner"'), html.indexOf('class="totals-box"'));
+    expect(panel).toContain('id="post-run-pro" hidden');
+    expect(panel).toContain("ClearInvoice EU Pro ($49/mo)");
+    expect(panel).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-upgrade-cta="post-run-result"`);
+    expect(html.match(/data-upgrade-cta="post-run-result"/g)).toHaveLength(1);
+    expect(html).toContain('PiStackOps.track("upgrade_click", context)');
+    expect(html).toContain("https://ops.preps.in/v1/beacon");
+  });
+});

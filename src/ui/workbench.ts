@@ -13,7 +13,7 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export function renderWorkbenchPage(origin: string): string {
+export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): string {
   const initialSamplesJson = JSON.stringify({
     stripe: SAMPLE_STRIPE_INVOICE_JSON,
     shopify: SAMPLE_SHOPIFY_B2B_ORDER_JSON,
@@ -379,6 +379,33 @@ export function renderWorkbenchPage(origin: string): string {
       text-align: start;
     }
     .chip-btn:hover { background: #dbe8ff; }
+
+    #post-run-pro {
+      background: #10294a;
+      color: #fff;
+      padding: 1rem 1.1rem;
+      margin-block-end: 1rem;
+      border-radius: .65rem;
+      overflow-wrap: anywhere;
+    }
+    #post-run-pro ul {
+      font-size: .88rem;
+      color: #e2eeff;
+      padding-inline-start: 1.15rem;
+      margin-block: .6rem .9rem;
+    }
+    #post-run-pro li + li { margin-block-start: .4rem; }
+    #post-run-pro a {
+      display: inline-block;
+      padding: .75rem 1rem;
+      background: #aeffdf;
+      color: #093931;
+      border-radius: .4rem;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    #post-run-pro a:hover { text-decoration: underline; }
+    #post-run-pro a:focus-visible { outline: 3px solid white; outline-offset: 3px; }
 
     /* Live Verification Badge */
     .verification-banner {
@@ -856,6 +883,17 @@ export function renderWorkbenchPage(origin: string): string {
       <!-- Rule Error / Warning Cards -->
       <div id="rule-cards-container" class="rule-list" aria-live="polite"></div>
 
+      <aside id="post-run-pro" hidden aria-labelledby="pro-title">
+        <strong id="pro-title">ClearInvoice EU Pro ($49/mo)</strong>
+        <div id="pro-next"></div>
+        <ul>
+          <li>Export CSV, Stripe and Shopify batches as a ZIP or automate delivery through a webhook or ERP pipeline.</li>
+          <li>Run 10,000 checks or compilations per month across REST API and hosted Streamable HTTP MCP (https://clearinvoice.preps.in/mcp) with a dedicated bearer key.</li>
+          <li>Compile KoSIT XRechnung 3.0, Factur-X 1.0.07 PDF/A-3 and Peppol BIS 3.0 ahead of Germany’s Jan 1, 2027 E-Rechnungspflicht phase.</li>
+        </ul>
+        <a href="${escapeHtml(polarCheckoutUrl)}" data-upgrade-cta="post-run-result">Open Polar checkout · $49/mo →</a>
+      </aside>
+
       <!-- Totals Summary Strip -->
       <div class="totals-box" aria-label="Canonical BG-22 Monetary Summation">
         <div class="tot-metric">
@@ -1187,6 +1225,28 @@ export function renderWorkbenchPage(origin: string): string {
       return (Number.isFinite(n) ? n.toFixed(2) : "0.00") + " " + (ccy || "EUR");
     }
 
+    document.querySelector("[data-upgrade-cta]").addEventListener("click", (event) => {
+      // Skip beacon.js's generic document handler, which uses the checkout URL as context.
+      event.stopPropagation();
+      const context = event.currentTarget.dataset.upgradeCta;
+      if (window.PiStackOps) {
+        window.PiStackOps.track("upgrade_click", context);
+        return;
+      }
+      const body = JSON.stringify({ app: "clearinvoice-eu", kind: "funnel", stage: "upgrade_click", route: location.pathname, context });
+      const endpoint = "https://ops.preps.in/v1/beacon";
+      if (!navigator.sendBeacon?.(endpoint, body)) {
+        fetch(endpoint, { method: "POST", body, keepalive: true }).catch(() => {});
+      }
+    });
+
+    function showPro(valid, subject) {
+      document.getElementById("pro-next").textContent = valid
+        ? subject + " passed. Run the same checks on your next batch."
+        : "Fix the flagged fields in " + subject + " before sending. Check every invoice in your next batch.";
+      document.getElementById("post-run-pro").hidden = false;
+    }
+
     function renderState(data) {
       if (data.invoice) currentInvoice = data.invoice;
       if (data.validation) currentValidation = data.validation;
@@ -1214,6 +1274,8 @@ export function renderWorkbenchPage(origin: string): string {
         sub.textContent = "Inspect exact failing Business Terms below, repair arithmetic in 1 click, or steer in plain English.";
         repairBtn.hidden = false;
       }
+
+      showPro(rep.valid, rep.profile);
 
       // Rule Cards
       const cardsEl = document.getElementById("rule-cards-container");
@@ -1565,6 +1627,7 @@ export function renderWorkbenchPage(origin: string): string {
         alert(err.message || "Compilation failed.");
         return;
       }
+      showPro(res.headers.get("X-Invoice-Valid") === "true", format === "facturx-pdf" ? "Factur-X PDF" : format.toUpperCase() + " XML");
       const remaining = res.headers.get("X-Quota-Remaining");
       const limit = res.headers.get("X-Quota-Limit");
       if (remaining !== null && limit !== null) {

@@ -51,6 +51,7 @@ import {
   renderFacturXValidatorPage,
   renderPricingPage,
   renderShopifyToZugferdPage,
+  renderDiagnosticPage,
   renderStripeToXrechnungPage,
 } from "./ui/seo-pages";
 import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
@@ -161,7 +162,14 @@ export default {
     try {
       // 1. Public Web Workbench & Compliance/SEO Pages
       if (method === "GET" && pathname === "/") {
-        return htmlResponse(renderWorkbenchPage(url.origin));
+        return htmlResponse(renderWorkbenchPage(url.origin, env.POLAR_CHECKOUT_URL));
+      }
+      if (method === "GET" && (
+        pathname === "/xrechnung-leitweg-id-validator" ||
+        pathname === "/peppol-bis-3-validator" ||
+        pathname === "/en16931-error-codes"
+      )) {
+        return htmlResponse(renderDiagnosticPage(pathname, env));
       }
       if (method === "GET" && pathname === "/stripe-to-xrechnung") {
         return htmlResponse(renderStripeToXrechnungPage(env));
@@ -844,6 +852,7 @@ export default {
             );
           }
 
+          const compileHeaders = { ...quotaHeaders, "X-Invoice-Valid": String(validation.valid) };
           const safeId = (inv.invoiceNumber || "invoice").replace(/[^A-Za-z0-9_-]+/g, "_");
 
           if (format === "ubl") {
@@ -852,7 +861,7 @@ export default {
               new Response(ublXml, {
                 status: 200,
                 headers: {
-                  ...quotaHeaders,
+                  ...compileHeaders,
                   "Content-Type": "application/xml; charset=utf-8",
                   "Content-Disposition": `attachment; filename="peppol-ubl-${safeId}.xml"`,
                 },
@@ -866,7 +875,7 @@ export default {
               new Response(ciiXml, {
                 status: 200,
                 headers: {
-                  ...quotaHeaders,
+                  ...compileHeaders,
                   "Content-Type": "application/xml; charset=utf-8",
                   "Content-Disposition": `attachment; filename="facturx-cii-${safeId}.xml"`,
                 },
@@ -880,7 +889,7 @@ export default {
               new Response(pdfOut.pdfBytes, {
                 status: 200,
                 headers: {
-                  ...quotaHeaders,
+                  ...compileHeaders,
                   "Content-Type": "application/pdf",
                   "Content-Disposition": `attachment; filename="${pdfOut.fileName}"`,
                 },

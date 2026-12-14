@@ -1,3 +1,4 @@
+import { compileUblXml, parseXmlToInvoice, recalculateInvoiceTotals } from "../engine";
 import {
   SAMPLE_BROKEN_XRECHNUNG_XML,
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
@@ -361,6 +362,18 @@ export function renderSeoShell(opts: SeoShellOptions): string {
       border-radius: 0.25rem;
     }
     pre code { background: transparent; padding: 0; color: inherit; }
+    #source {
+      display: block;
+      width: 100%;
+      margin-block: .5rem 1rem;
+      padding: .75rem;
+      border: 1px solid #8191a6;
+      border-radius: .5rem;
+      font: 1rem monospace;
+    }
+    #diagnostic .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+    #diagnostic button { justify-content: center; min-block-size: 44px; font-weight: 600; }
+    #diagnosis { white-space: pre-wrap; overflow-wrap: anywhere; }
     .live-output {
       margin-block-start: 1rem;
       padding: 1rem 1.15rem;
@@ -487,6 +500,9 @@ export function renderSeoShell(opts: SeoShellOptions): string {
       <a href="/stripe-to-xrechnung">Stripe to XRechnung</a>
       <a href="/shopify-to-zugferd">Shopify to ZUGFeRD</a>
       <a href="/factur-x-validator">Factur-X Validator</a>
+      <a href="/xrechnung-leitweg-id-validator">Leitweg-ID Validator</a>
+      <a href="/peppol-bis-3-validator">Peppol BIS 3 Validator</a>
+      <a href="/en16931-error-codes">EN 16931 Error Codes</a>
       <a href="/de/e-rechnung-generator">E-Rechnung Generator (DE)</a>
       <a href="/pricing">Pricing</a>
       <a href="/docs">REST &amp; MCP Docs</a>
@@ -1158,5 +1174,134 @@ export function renderPricingPage(env: Env): string {
     polarCheckoutUrl: polarUrl,
     supportEmail,
     bodyHtml,
+  });
+}
+
+const diagnostics = {
+  "/xrechnung-leitweg-id-validator": {
+    title: "XRechnung 3.0 Leitweg-ID validator",
+    description: "Check a German Leitweg-ID in the buyer reference (BT-10). Test the Mod-97 checksum and BR-DE-* rules on a sample XRechnung invoice.",
+    label: "Leitweg-ID (BT-10)",
+    action: "Validate Leitweg-ID",
+    question: "What does a passing checksum tell me?",
+    answer: "The check digits match the routing number. Confirm the recipient with your buyer before sending. The other BR-DE-* checks apply to the sample seller and buyer.",
+  },
+  "/peppol-bis-3-validator": {
+    title: "Peppol BIS Billing 3.0 validator",
+    description: "Validate UBL 2.1 XML and check the seller and buyer EndpointID values and Electronic Address Scheme (EAS) codes. Run the sample or paste your own invoice.",
+    label: "UBL 2.1 invoice XML",
+    action: "Validate Peppol XML",
+    question: "Which endpoint checks run here?",
+    answer: "Both parties need a nonempty EndpointID and a recognized EAS schemeID. These checks cover presence and scheme codes. Confirm registration and routing with your Peppol access point.",
+  },
+  "/en16931-error-codes": {
+    title: "EN 16931 / KoSIT Schematron error codes",
+    description: "Look up a rule or paste a rejection message. Get the affected business term, the cause and a suggested fix. Choose a preset for an instant explanation.",
+    label: "Rule code or Schematron error",
+    action: "Explain error",
+    question: "Which rule should I check first?",
+    answer: "Start with BR-S-08 for a VAT basis mismatch and BR-CO-15 for an incorrect gross total. Check BR-DE-17 for routing digits and BR-IBAN-MOD97 for a payment account checksum.",
+  },
+};
+
+// https://docs.peppol.eu/poacc/billing/3.0/codelist/eas/
+const easCodes = "0002 0007 0009 0060 0088 0096 0097 0106 0130 0135 0142 0151 0158 0183 0184 0188 0190 0191 0192 0195 0196 0198 0199 0200 0201 0204 0208 0209 0210 0211 0216 0218 0221 0225 0230 0235 0240 0242 0244 0245 0246 0248 9910 9913 9914 9915 9918 9919 9920 9922 9923 9924 9925 9926 9927 9928 9929 9930 9931 9932 9933 9934 9935 9936 9937 9938 9939 9940 9941 9942 9943 9944 9945 9946 9947 9948 9949 9950 9951 9952 9953 9957 9959";
+
+function diagnosticSample(peppol: boolean) {
+  const invoice = recalculateInvoiceTotals(parseXmlToInvoice(SAMPLE_BROKEN_XRECHNUNG_XML).invoice);
+  invoice.invoiceNumber = "DEMO-2027-01";
+  invoice.payment.iban = "DE89370400440532013000";
+  invoice.seller.contact = { ...invoice.seller.contact, phone: "+49 30 5550100" };
+  if (peppol) {
+    invoice.profile = "PEPPOL-BIS-3";
+    invoice.seller.endpointScheme = "9930";
+    invoice.seller.endpointId = invoice.seller.vatId;
+    invoice.buyer.endpointScheme = "0204";
+    invoice.buyer.endpointId = invoice.buyerReference;
+  }
+  return invoice;
+}
+
+export function renderDiagnosticPage(path: keyof typeof diagnostics, env: Env): string {
+  const page = diagnostics[path];
+  const explain = path === "/en16931-error-codes";
+  const peppol = path === "/peppol-bis-3-validator";
+  const sample = explain ? null : diagnosticSample(peppol);
+  const presets = ["BR-CO-15", "BR-DE-17", "BR-S-08", "BR-IBAN-MOD97"];
+  const bodyHtml = `
+    <article class="card">
+      <span class="pill">Germany’s E-Rechnungspflicht · Jan 1, 2027 transition</span>
+      <h1>${page.title}</h1>
+      <p class="lead">${page.description}</p>
+      <form id="diagnostic">
+        <label for="source"><strong>${page.label}</strong></label>
+        ${peppol
+          ? `<textarea id="source" rows="10" spellcheck="false" required>${escapeHtml(compileUblXml(sample!))}</textarea>`
+          : `<input id="source" required value="${explain ? presets[0] : escapeHtml(sample!.buyerReference!)}">`}
+        <div class="actions">
+          <button class="cta-btn cta-primary" type="submit">${page.action}</button>
+          ${explain ? presets.map(code => `<button type="submit" class="cta-btn" value="${code}" formnovalidate>${code}</button>`).join("") : ""}
+        </div>
+        <div id="diagnosis" class="live-output" role="status" hidden></div>
+      </form>
+      <p>${explain ? "Rule lookups use no quota." : "Each validation uses one free check."} <a href="/">Open the invoice workbench</a></p>
+    </article>`;
+
+  const inlineScript = `
+    const form = document.getElementById("diagnostic");
+    const source = document.getElementById("source");
+    const box = document.getElementById("diagnosis");
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (event.submitter?.value) source.value = event.submitter.value;
+      const value = source.value.trim();
+      box.hidden = false;
+      box.dataset.error = "false";
+      box.textContent = "Checking…";
+      const buttons = form.querySelectorAll("button");
+      buttons.forEach(button => button.disabled = true);
+      try {
+        if (!value) throw new Error("Enter a value to check.");
+        const body = ${explain ? '{ ruleOrError: value }' : peppol
+          ? '{ xml: value, profile: "PEPPOL-BIS-3" }'
+          : `{ invoice: { ...${safeJsonScript(sample)}, buyerReference: value }, profile: "XRECHNUNG" }`};
+        const issues = [];
+        ${peppol ? `
+        const xml = new DOMParser().parseFromString(value, "application/xml");
+        if (xml.querySelector("parsererror") || xml.documentElement.namespaceURI !== "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2") {
+          throw new Error("Paste a well-formed UBL 2.1 Invoice document.");
+        }
+        const schemes = new Set("${easCodes}".split(" "));
+        for (const [party, label] of [["AccountingSupplierParty", "Seller BT-34"], ["AccountingCustomerParty", "Buyer BT-49"]]) {
+          const endpoint = xml.querySelector(party + " > Party > EndpointID");
+          if (!endpoint?.textContent.trim()) issues.push(label + " needs an EndpointID.");
+          else if (!schemes.has(endpoint.getAttribute("schemeID"))) issues.push(label + " needs a valid EAS schemeID.");
+        }` : ""}
+        const response = await fetch("/api/v1/${explain ? "explain" : "validate"}", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || data.error || "Could not run this check.");
+        ${explain ? `
+        box.textContent = [data.ruleId + " · " + data.btCode + " · " + data.title, data.explanation, data.remediation].join("\\n\\n");` : `
+        const report = data.validation;
+        issues.push(...report.errors.map(e => e.ruleId + " · " + e.message + " " + e.fixSuggestion));
+        box.dataset.error = String(issues.length > 0);
+        if (!issues.length) issues.push("${peppol ? "Peppol invoice and both EAS endpoint checks passed." : "Leitweg-ID Mod-97 and sample BR-DE-* checks passed."}");
+        box.textContent = issues.concat(report.warnings.map(w => w.message)).join("\\n\\n");`}
+      } catch (error) {
+        box.dataset.error = "true";
+        box.textContent = error.message;
+      } finally {
+        buttons.forEach(button => button.disabled = false);
+      }
+    });`;
+
+  return renderSeoShell({
+    path, title: page.title + " — ClearInvoice EU", description: page.description,
+    softwareName: page.title, featureList: [page.action, page.label],
+    faqs: [{ question: page.question, answer: page.answer }],
+    polarCheckoutUrl: env.POLAR_CHECKOUT_URL, supportEmail: env.SUPPORT_EMAIL || "hello@preps.in",
+    bodyHtml, inlineScript,
   });
 }

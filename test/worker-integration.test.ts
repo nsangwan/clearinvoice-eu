@@ -113,6 +113,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       body: JSON.stringify({ format: "facturx-pdf", invoice: mapped.invoice }),
     });
     expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get("X-Invoice-Valid")).toBe("true");
     expect(pdfRes.headers.get("Content-Type")).toBe("application/pdf");
     const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
     const extracted = await extractFacturXFromPdf(pdfBytes);
@@ -137,6 +138,14 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     expect(compileRes.status).toBe(422);
     const err = (await compileRes.json()) as any;
     expect(err.error).toBe("EN16931_VALIDATION_FAILED");
+
+    const draft = await exports.default.fetch("https://clearinvoice.example/api/v1/compile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.11" },
+      body: JSON.stringify({ format: "ubl", invoice: mapped.invoice, allowInvalidDraft: true }),
+    });
+    expect(draft.status).toBe(200);
+    expect(draft.headers.get("X-Invoice-Valid")).toBe("false");
   });
 
   it("36. enforces 25-request free quota with HTTP 402 x402 payload, then unlocks via HMAC-verified Polar.sh webhook", async () => {
@@ -261,6 +270,19 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       body: JSON.stringify({ input: SAMPLE_SHOPIFY_B2B_ORDER_JSON }),
     });
     expect(unlocked.status).toBe(200);
+
+    const proCall = await exports.default.fetch("https://clearinvoice.example/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: "pro", method: "tools/call",
+        params: { name: "explain_schematron_error", arguments: { ruleOrError: "BR-DE-17" } },
+      }),
+    });
+    const { result } = await proCall.json() as any;
+    expect(result.structuredContent.btCode).toBe("BT-10");
+    expect(result.structuredContent).not.toHaveProperty("proUpgrade");
+    expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
   });
 
   it("37. verifies Dodo Payments direct HMAC-SHA256 webhook activation (/api/webhooks/dodo)", async () => {
@@ -419,6 +441,23 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     });
     const expRpc = (await expCall.json()) as any;
     expect(expRpc.result.structuredContent.btCode).toBe("BT-10");
+
+    for (const { result } of [compileRpc, valRpc, expRpc]) {
+      const { proUpgrade, quota } = result.structuredContent;
+      expect(proUpgrade).toEqual({
+        plan: "ClearInvoice EU Pro ($49/mo)",
+        checkoutUrl: env.POLAR_CHECKOUT_URL,
+        deliverables: [
+          "10,000 validations/compilations per month",
+          "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
+          "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.preps.in/mcp)",
+        ],
+        ...(quota ? { remainingFreeQuota: quota.quotaRemaining } : {}),
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.proUpgrade).toContain(proUpgrade.plan);
+      expect({ ...payload, proUpgrade }).toEqual(result.structuredContent);
+    }
   });
 
   it("40. embeds ops.preps.in/beacon.js + 1-click data-ops-report hook and emits funnel/friction/error telemetry", async () => {

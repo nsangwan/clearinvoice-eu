@@ -11,12 +11,19 @@ export interface SitemapEntry {
   lastmod: string;
 }
 
+const diagnosticLinks = `- [XRechnung Leitweg-ID validator](${CLEARINVOICE_CANONICAL_ORIGIN}/xrechnung-leitweg-id-validator): Check BT-10 Mod-97 and BR-DE-* rules.
+- [Peppol BIS Billing 3.0 validator](${CLEARINVOICE_CANONICAL_ORIGIN}/peppol-bis-3-validator): Test UBL 2.1 XML and EAS endpoint IDs.
+- [EN 16931 error codes](${CLEARINVOICE_CANONICAL_ORIGIN}/en16931-error-codes): Explain BR-CO-15, BR-DE-17, BR-S-08 and BR-IBAN-MOD97.`;
+
 export const CLEARINVOICE_SITEMAP_ENTRIES: ReadonlyArray<SitemapEntry> = [
   { path: "/", changefreq: "daily", priority: "1.0", lastmod: "2026-12-13" },
   { path: "/stripe-to-xrechnung", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-13" },
   { path: "/shopify-to-zugferd", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-13" },
   { path: "/factur-x-validator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-13" },
   { path: "/de/e-rechnung-generator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-13" },
+  { path: "/xrechnung-leitweg-id-validator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
+  { path: "/peppol-bis-3-validator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
+  { path: "/en16931-error-codes", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
   { path: "/pricing", changefreq: "weekly", priority: "0.90", lastmod: "2026-12-13" },
   { path: "/docs", changefreq: "weekly", priority: "0.85", lastmod: "2026-12-13" },
   { path: "/support", changefreq: "monthly", priority: "0.70", lastmod: "2026-12-13" },
@@ -171,6 +178,7 @@ export function renderLlmsTxt(env: Env): string {
 
 ## Interactive Tools & Mandate Guides
 
+${diagnosticLinks}
 - [Live EN 16931 Workbench](${origin}/): Map, repair, validate, and compile Stripe, Shopify, CSV, or XML invoices in browser.
 - [Stripe to XRechnung 3.0 Converter](${origin}/stripe-to-xrechnung): Convert Stripe Invoice JSON & webhook payloads into German XRechnung 3.0 (\`BR-DE-*\` & \`Leitweg-ID\` verified).
 - [Shopify to ZUGFeRD / Factur-X PDF/A-3](${origin}/shopify-to-zugferd): Convert Shopify B2B orders into hybrid ZUGFeRD / Factur-X PDF/A-3 files with embedded \`factur-x.xml\`.
@@ -221,6 +229,10 @@ export function renderLlmsFullTxt(env: Env): string {
 > Streamable HTTP MCP Endpoint: ${origin}/mcp
 > MCP Registry Discovery: ${origin}/.well-known/mcp.json
 > Publisher: PiStack (${supportEmail})
+
+## Interactive diagnostics
+
+${diagnosticLinks}
 
 ## 1. Architecture & Statutory Mandate Context (Jan 1, 2027 E-Rechnungspflicht)
 
