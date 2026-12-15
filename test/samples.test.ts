@@ -2,7 +2,13 @@ import { env, exports } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { CLEARINVOICE_CANONICAL_ORIGIN as origin } from "../src/distribution";
 
+import { packs } from "./fixtures/vendor-packs";
+import { mapMessyInputToEn16931 } from "../src/ai/mapper";
+import { compileUblXml, compileCiiXml, extractFacturXFromPdf } from "../src/engine";
+
+const newVendors = Object.keys(packs);
 const vendors = [
+  ...newVendors,
   "chargebee", "clockify", "harvest", "hostaway", "lightspeed", "lodgify", "maxio", "mindbody",
   "paddle", "polar", "prestashop", "recurly", "scoro", "sumup", "teamwork", "toggl",
 ];
@@ -13,7 +19,7 @@ const files = {
   "validation-report.json": "application/json",
 };
 
-it.each(["/samples", "/samples/harvest", "/samples/chargebee"])("serves GET and HEAD %s", async path => {
+it.each(["/samples", "/samples/harvest", "/samples/chargebee", ...newVendors.map(v => "/samples/" + v)])("serves GET and HEAD %s", async path => {
   for (const method of ["GET", "HEAD"]) {
     const response = await exports.default.fetch(origin + path, { method });
     expect(response.status).toBe(200);
@@ -73,4 +79,29 @@ it.each(vendors)("serves four nonempty verified assets for %s", async vendor => 
       expect(html).toContain(report.totals.vendorGross.toFixed(2) + " EUR");
     }
   }
+});
+
+it.each(Object.entries(packs))("reproduces the verified %s invoice from its fixture", async (slug, pack) => {
+  const read = (file: string) => env.ASSETS.fetch(origin + "/samples/" + slug + "/" + file);
+  const report = await (await read("validation-report.json")).json<any>();
+  expect(report).toMatchObject({
+    mapped: { valid: true, errors: [] },
+    kosit: {
+      ubl: { exitCode: 0, summary: expect.stringContaining("ACCEPTED (EN16931 XRechnung (UBL Invoice))") },
+      cii: { exitCode: 0, summary: expect.stringContaining("ACCEPTED (EN16931 XRechnung (CII))") },
+    },
+    mustang: { exitCode: 0, embeddedXml: "valid", xmlErrors: [] },
+    veraPDF: { version: "1.30.4", compliant: true, failedChecks: 0, failedRules: 0 },
+  });
+  expect(report.veraPDF.passedChecks).toBeGreaterThan(0);
+  const { invoice, validation } = await mapMessyInputToEn16931(pack.input, { profile: "XRECHNUNG", allowAi: false });
+  expect(validation.errors).toEqual([]);
+  expect(invoice.totals).toMatchObject({ taxInclusiveAmount: pack.gross, taxExclusiveAmount: pack.net });
+  expect(invoice.totals.payableAmount).toBe(slug === "tito" ? 0 : pack.gross);
+  expect(report.totals.engine).toEqual(invoice.totals);
+  expect(await (await read("invoice-ubl.xml")).text()).toBe(compileUblXml(invoice));
+  const cii = compileCiiXml(invoice);
+  expect(await (await read("invoice-xrechnung-cii.xml")).text()).toBe(cii);
+  const embedded = await extractFacturXFromPdf(await (await read("invoice-facturx.pdf")).bytes());
+  expect(embedded.xml).toBe(cii);
 });

@@ -89,6 +89,7 @@ export function validateInvoice(
   } else {
     recordError({
       ruleId: "BR-02",
+      remediation: "Map the unique invoice number from your export to invoiceNumber (BT-1).",
       btCode: "BT-1",
       fieldPath: "invoiceNumber",
       message: "An Invoice shall have an Invoice number (BT-1).",
@@ -131,6 +132,7 @@ export function validateInvoice(
   } else {
     recordError({
       ruleId: "BR-05",
+      remediation: "Supply the invoice currency in currencyCode (BT-5) as a three-letter ISO 4217 code such as EUR.",
       btCode: "BT-5",
       fieldPath: "currencyCode",
       actualValue: invoice.currencyCode ?? "",
@@ -145,6 +147,7 @@ export function validateInvoice(
   } else {
     recordError({
       ruleId: "BR-06",
+      remediation: "Map the issuing company’s legal name to seller.name (BT-27) from your billing settings.",
       btCode: "BT-27",
       fieldPath: "seller.name",
       message: "An Invoice shall have a Seller name (BT-27).",

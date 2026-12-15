@@ -908,6 +908,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
       </div>
 
+      <p id="mapping-setup" hidden>Need us to map your ERP/Shopify/Odoo export in 48h?
+        <a href="https://clearinvoice.pistacks.com/setup" data-upgrade-cta="setup_click">See fixed-price Setup</a>
+      </p>
+
       <!-- Rule Error / Warning Cards -->
       <div id="rule-cards-container" class="rule-list" aria-live="polite"></div>
 
@@ -1341,6 +1345,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         repairBtn.hidden = false;
       }
 
+      document.getElementById("mapping-setup").hidden = rep.valid;
       showPro(rep.valid, rep.profile);
 
       // Rule Cards
@@ -1357,7 +1362,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
             <button type="button" class="chip-btn" style="margin-inline-start:auto;min-block-size:32px;padding:0.25rem 0.55rem;" data-ops-report data-ops-rule="\${escapeAttr(err.ruleId)}" data-ops-detail="\${escapeAttr(err.ruleId + ' (' + err.btCode + '): ' + err.message)}">Flag edge case for auto-fix — reports this rule rejection to PiStack engineering</button>
           </div>
           <div>\${escapeClient(err.message)}</div>
-          <div class="rule-fix">Deterministic Fix: \${escapeClient(err.fixSuggestion)}</div>
+          <div class="rule-fix">Deterministic Fix: \${escapeClient(err.remediation || err.fixSuggestion)}</div>
         \`;
         cardsEl.appendChild(card);
       }

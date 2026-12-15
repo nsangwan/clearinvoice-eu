@@ -244,6 +244,8 @@ export interface ValidationIssue {
   message: string;
   /** Deterministic, copy-ready fix suggestion */
   fixSuggestion: string;
+  /** Source mapping guidance when the business term needs user input. */
+  remediation?: string;
   /** Expected value when deterministic arithmetic or normalization knows the exact target */
   expectedValue?: string | number;
   /** Actual observed value */

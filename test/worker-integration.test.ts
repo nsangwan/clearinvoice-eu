@@ -830,3 +830,26 @@ describe("Implementation sales and funnel integrity", () => {
     expect((await submit(data)).status).toBe(429);
   });
 });
+
+it.each(["/api/v1/map", "/mcp"])("includes source field remediation in %s errors", async path => {
+  const input = { invoiceNumber: "", currencyCode: "", seller: { name: "" } };
+  const body = path === "/mcp" ? {
+    jsonrpc: "2.0", id: 15, method: "tools/call",
+    params: { name: "map_and_compile_einvoice", arguments: { input, outputFormat: "ubl" } },
+  } : { input, allowAi: false };
+  // Keep the MCP repair turn local even when the workspace allows Workers AI.
+  const localEnv = { ...env, AI: { run: async () => ({ response: "" }) } as unknown as Ai };
+  const response = await worker.fetch(new Request("https://clearinvoice.example" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.153" },
+    body: JSON.stringify(body),
+  }), localEnv, { waitUntil() {} } as unknown as ExecutionContext);
+  expect(response.status).toBe(200);
+  const data = await response.json() as any;
+  const { errors } = (path === "/mcp" ? data.result.structuredContent : data).validation;
+  for (const [ruleId, term] of [["BR-02", "invoiceNumber (BT-1)"], ["BR-05", "currencyCode (BT-5)"], ["BR-06", "seller.name (BT-27)"]]) {
+    expect(errors).toContainEqual(expect.objectContaining({
+      ruleId, remediation: expect.stringContaining(term), fixSuggestion: expect.any(String),
+    }));
+  }
+});
