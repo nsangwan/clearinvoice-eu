@@ -13,6 +13,7 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "fast-xml-parser": "^5.12.1",
     "pdf-lib": "^1.17.1",
     "zod": "^4.6.7"

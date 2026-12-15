@@ -1,5 +1,6 @@
 import { XMLParser } from "fast-xml-parser";
 import {
+  specificationIds,
   DocumentAllowanceCharge,
   EN16931Invoice,
   InvoiceLine,
@@ -59,6 +60,7 @@ function parseCiiDate(raw: string): string {
 }
 
 function detectProfileFromCustomization(customizationId: string, defaultProfile: InvoiceProfile): InvoiceProfile {
+  if (customizationId === specificationIds.EN16931 && defaultProfile !== "FACTUR-X") return "EN16931";
   const lower = customizationId.toLowerCase();
   if (lower.includes("xrechnung")) return "XRECHNUNG";
   if (lower.includes("peppol")) return "PEPPOL-BIS-3";
@@ -170,6 +172,7 @@ export function parseXmlToInvoice(xml: string): {
 
     const invoice: EN16931Invoice = {
       profile,
+      sourceCustomizationId: customizationId,
       invoiceNumber: textOf(root.ID),
       issueDate: textOf(root.IssueDate),
       ...(textOf(root.DueDate) ? { dueDate: textOf(root.DueDate) } : {}),
@@ -265,7 +268,7 @@ export function parseXmlToInvoice(xml: string): {
         ...(textOf(customerParty.EndpointID)
           ? {
               endpointId: textOf(customerParty.EndpointID),
-              endpointScheme: attrOf(customerParty.EndpointID, "schemeID") || "EM",
+              endpointScheme: attrOf(customerParty.EndpointID, "schemeID"),
             }
           : {}),
         address: {
@@ -444,6 +447,7 @@ export function parseXmlToInvoice(xml: string): {
 
     const invoice: EN16931Invoice = {
       profile,
+      sourceCustomizationId: guidelineId,
       invoiceNumber: textOf(exDoc.ID),
       issueDate: parseCiiDate(textOf(exDoc.IssueDateTime?.DateTimeString)),
       ...(dueDateRaw ? { dueDate: parseCiiDate(dueDateRaw) } : {}),
@@ -542,7 +546,7 @@ export function parseXmlToInvoice(xml: string): {
         ...(textOf(buyerNode.URIUniversalCommunication?.URIID)
           ? {
               endpointId: textOf(buyerNode.URIUniversalCommunication?.URIID),
-              endpointScheme: attrOf(buyerNode.URIUniversalCommunication?.URIID, "schemeID") || "EM",
+              endpointScheme: attrOf(buyerNode.URIUniversalCommunication?.URIID, "schemeID"),
             }
           : {}),
         address: {

@@ -565,3 +565,16 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     }
   });
 });
+
+describe("HEAD routing", () => {
+  it.each(["/", "/icon.svg", "/favicon.svg", "/.well-known/mcp.json", "/llms.txt", "/sitemap.xml",
+    "/stripe-to-xrechnung", "/de/e-rechnung-generator", "/docs", "/robots.txt"])("mirrors GET %s without a body", async path => {
+    const url = "https://clearinvoice.example" + path;
+    const get = await exports.default.fetch(url);
+    const head = await exports.default.fetch(url, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(Object.fromEntries(head.headers)).toEqual(Object.fromEntries(get.headers));
+    expect(await head.text()).toBe("");
+    expect(await get.text()).not.toBe("");
+  });
+});

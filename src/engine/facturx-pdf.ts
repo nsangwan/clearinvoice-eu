@@ -1,3 +1,5 @@
+import fontkit from "@pdf-lib/fontkit";
+import { regular, bold, srgb } from "./fonts/assets";
 import {
   AFRelationship,
   PDFArray,
@@ -7,7 +9,7 @@ import {
   PDFName,
   PDFRawStream,
   PDFString,
-  StandardFonts,
+  decodeFromBase64,
   decodePDFRawStream,
   rgb,
 } from "pdf-lib";
@@ -15,11 +17,8 @@ import { EN16931Invoice, fmt2, fmtQty } from "./model";
 import { compileCiiXml } from "./cii-compiler";
 import { escapeXml } from "./ubl-compiler";
 
-/**
- * Normalizes text for StandardFonts WinAnsiEncoding rendering in PDF visual layer
- * so non-WinAnsi characters never crash PDF generation (the embedded factur-x.xml remains full UTF-8).
- */
-function winAnsiSafe(text: string | undefined | null): string {
+// Keep the visual layer within the bundled glyph set. XML retains full Unicode.
+function latinSafe(text: string | undefined | null): string {
   if (!text) return "";
   return text
     .replace(/[\u2018\u2019]/g, "'")
@@ -30,10 +29,13 @@ function winAnsiSafe(text: string | undefined | null): string {
     .replace(/[^\x20-\x7E\xA1-\xFF\u20AC]/g, "?");
 }
 
-function buildFacturXXmpMetadata(invoice: EN16931Invoice): string {
-  const nowIso = new Date().toISOString();
-  const title = escapeXml(`Invoice ${invoice.invoiceNumber} — ${invoice.seller.name}`);
-  const author = escapeXml(invoice.seller.name);
+const creator = "ClearInvoice EU Deterministic Compiler 1.0";
+const producer = "ClearInvoice EU / pdf-lib";
+
+function buildFacturXXmpMetadata(doc: PDFDocument, level: string): string {
+  const nowIso = doc.getCreationDate()!.toISOString();
+  const title = escapeXml(doc.getTitle());
+  const author = escapeXml(doc.getAuthor());
 
   return [
     `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>`,
@@ -48,7 +50,8 @@ function buildFacturXXmpMetadata(invoice: EN16931Invoice): string {
     `      <dc:creator><rdf:Seq><rdf:li>${author}</rdf:li></rdf:Seq></dc:creator>`,
     `    </rdf:Description>`,
     `    <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/">`,
-    `      <xmp:CreatorTool>ClearInvoice EU Deterministic Compiler 1.0</xmp:CreatorTool>`,
+    `      <pdf:Producer xmlns:pdf="http://ns.adobe.com/pdf/1.3/">${producer}</pdf:Producer>`,
+    `      <xmp:CreatorTool>${creator}</xmp:CreatorTool>`,
     `      <xmp:CreateDate>${nowIso}</xmp:CreateDate>`,
     `      <xmp:ModifyDate>${nowIso}</xmp:ModifyDate>`,
     `    </rdf:Description>`,
@@ -75,7 +78,7 @@ function buildFacturXXmpMetadata(invoice: EN16931Invoice): string {
     `      <fx:DocumentType>INVOICE</fx:DocumentType>`,
     `      <fx:DocumentFileName>factur-x.xml</fx:DocumentFileName>`,
     `      <fx:Version>1.0</fx:Version>`,
-    `      <fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>`,
+    `      <fx:ConformanceLevel>${level}</fx:ConformanceLevel>`,
     `    </rdf:Description>`,
     `  </rdf:RDF>`,
     `</x:xmpmeta>`,
@@ -89,11 +92,6 @@ export interface FacturXPdfOutput {
   fileName: string;
 }
 
-/**
- * Compiles a canonical EN 16931 Invoice into a Factur-X 1.0.07 (EN 16931 profile) Hybrid PDF/A-3 document
- * with embedded `factur-x.xml` attachment, `/AF` Associated Files catalog dictionary, and uncompressed
- * XMP metadata stream declaring `<fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>`.
- */
 export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<FacturXPdfOutput> {
   const ciiXml = compileCiiXml({ ...invoice, profile: invoice.profile ?? "FACTUR-X" });
   const xmlBytes = new TextEncoder().encode(ciiXml);
@@ -102,11 +100,21 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
   const now = new Date();
   pdfDoc.setTitle(`Invoice ${invoice.invoiceNumber}`);
   pdfDoc.setAuthor(invoice.seller.name);
-  pdfDoc.setSubject(`Factur-X 1.0.07 EN 16931 E-Invoice ${invoice.invoiceNumber}`);
-  pdfDoc.setCreator("ClearInvoice EU (EN 16931 Deterministic Compiler)");
-  pdfDoc.setProducer("ClearInvoice EU / pdf-lib");
+  const level = invoice.profile === "XRECHNUNG" ? "XRECHNUNG" : "EN 16931";
+  pdfDoc.setCreator(creator);
+  pdfDoc.setProducer(producer);
   pdfDoc.setCreationDate(now);
   pdfDoc.setModificationDate(now);
+
+  const { context, catalog } = pdfDoc;
+  const id = PDFHexString.of(crypto.randomUUID().replace(/-/g, ""));
+  context.trailerInfo.ID = context.obj([id, id]);
+  const icc = context.register(context.flateStream(decodeFromBase64(srgb), { N: 3 }));
+  const identifier = PDFString.of("sRGB IEC61966-2.1");
+  catalog.set(PDFName.of("OutputIntents"), context.obj([{
+    Type: "OutputIntent", S: "GTS_PDFA1", OutputConditionIdentifier: identifier,
+    Info: identifier, DestOutputProfile: icc,
+  }]));
 
   // 1. Attach factur-x.xml via pdfDoc.attach with AFRelationship.Data
   await pdfDoc.attach(xmlBytes, "factur-x.xml", {
@@ -117,6 +125,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
     afRelationship: AFRelationship.Data,
   });
 
+  await pdfDoc.flush();
   // 2. Link /AF (Associated Files) array directly on Catalog & add UF stream entry on Filespec for strict PDF/A-3
   const namesDict = pdfDoc.catalog.lookupMaybe(PDFName.of("Names"), PDFDict);
   const embeddedFilesDict = namesDict?.lookupMaybe(PDFName.of("EmbeddedFiles"), PDFDict);
@@ -134,8 +143,8 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
     pdfDoc.catalog.set(PDFName.of("AF"), pdfDoc.context.obj([fileSpecRef]));
   }
 
-  // 3. Attach uncompressed XMP Metadata stream with fx:ConformanceLevel = EN 16931
-  const xmpXml = buildFacturXXmpMetadata(invoice);
+  // 3. Attach uncompressed XMP Metadata stream
+  const xmpXml = buildFacturXXmpMetadata(pdfDoc, level);
   const xmpBytes = new TextEncoder().encode(xmpXml);
   const metadataStream = pdfDoc.context.stream(xmpBytes, {
     Type: "Metadata",
@@ -146,8 +155,9 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
   pdfDoc.catalog.set(PDFName.of("Metadata"), metadataRef);
 
   // 4. Render clean, high-trust visual B2B A4 Invoice Page
-  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  pdfDoc.registerFontkit(fontkit);
+  const fontRegular = await pdfDoc.embedFont(regular);
+  const fontBold = await pdfDoc.embedFont(bold);
 
   const pageWidth = 595.28; // A4 width pt
   const pageHeight = 841.89; // A4 height pt
@@ -184,7 +194,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
     color: rgb(0.75, 0.84, 0.98),
   });
 
-  const invBadge = `# ${winAnsiSafe(invoice.invoiceNumber)}`;
+  const invBadge = `# ${latinSafe(invoice.invoiceNumber)}`;
   const invWidth = fontBold.widthOfTextAtSize(invBadge, 13);
   page.drawText(invBadge, {
     x: pageWidth - 42 - invWidth,
@@ -193,8 +203,8 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
     font: fontBold,
     color: rgb(1, 1, 1),
   });
-  const dateText = `Issued: ${winAnsiSafe(invoice.issueDate)}${
-    invoice.dueDate ? `  |  Due: ${winAnsiSafe(invoice.dueDate)}` : ""
+  const dateText = `Issued: ${latinSafe(invoice.issueDate)}${
+    invoice.dueDate ? `  |  Due: ${latinSafe(invoice.dueDate)}` : ""
   }`;
   const dateWidth = fontRegular.widthOfTextAtSize(dateText, 9);
   page.drawText(dateText, {
@@ -211,14 +221,14 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
   page.drawText("BUYER (BG-7)", { x: 315, y, size: 8, font: fontBold, color: accentBlue });
 
   y -= 15;
-  page.drawText(winAnsiSafe(invoice.seller.name).slice(0, 44), {
+  page.drawText(latinSafe(invoice.seller.name).slice(0, 44), {
     x: 42,
     y,
     size: 11,
     font: fontBold,
     color: navy,
   });
-  page.drawText(winAnsiSafe(invoice.buyer.name).slice(0, 44), {
+  page.drawText(latinSafe(invoice.buyer.name).slice(0, 44), {
     x: 315,
     y,
     size: 11,
@@ -246,7 +256,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
   for (let i = 0; i < partyRows; i++) {
     y -= 13;
     if (sellerLines[i]) {
-      page.drawText(winAnsiSafe(sellerLines[i]).slice(0, 50), {
+      page.drawText(latinSafe(sellerLines[i]).slice(0, 50), {
         x: 42,
         y,
         size: 9,
@@ -255,7 +265,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
       });
     }
     if (buyerLines[i]) {
-      page.drawText(winAnsiSafe(buyerLines[i]).slice(0, 50), {
+      page.drawText(latinSafe(buyerLines[i]).slice(0, 50), {
         x: 315,
         y,
         size: 9,
@@ -277,7 +287,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
     borderWidth: 0.75,
   });
 
-  const ccy = winAnsiSafe(invoice.currencyCode.toUpperCase());
+  const ccy = latinSafe(invoice.currencyCode.toUpperCase());
   page.drawText("#", { x: 48, y: y + 2, size: 8.5, font: fontBold, color: navy });
   page.drawText("ITEM DESCRIPTION (BT-153)", { x: 68, y: y + 2, size: 8.5, font: fontBold, color: navy });
   page.drawText("QTY / UNIT", { x: 300, y: y + 2, size: 8.5, font: fontBold, color: navy });
@@ -291,21 +301,21 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
       page = pdfDoc.addPage([pageWidth, pageHeight]);
       y = pageHeight - 60;
     }
-    page.drawText(winAnsiSafe(line.id).slice(0, 4), {
+    page.drawText(latinSafe(line.id).slice(0, 4), {
       x: 48,
       y,
       size: 9,
       font: fontRegular,
       color: slate,
     });
-    page.drawText(winAnsiSafe(line.name).slice(0, 42), {
+    page.drawText(latinSafe(line.name).slice(0, 42), {
       x: 68,
       y,
       size: 9,
       font: fontBold,
       color: navy,
     });
-    page.drawText(`${fmtQty(line.quantity)} ${winAnsiSafe(line.unitCode)}`, {
+    page.drawText(`${fmtQty(line.quantity)} ${latinSafe(line.unitCode)}`, {
       x: 300,
       y,
       size: 9,
@@ -319,7 +329,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
       font: fontRegular,
       color: slate,
     });
-    page.drawText(`${winAnsiSafe(line.taxCategory)} ${fmtQty(line.taxPercent)}%`, {
+    page.drawText(`${latinSafe(line.taxCategory)} ${fmtQty(line.taxPercent)}%`, {
       x: 455,
       y,
       size: 8.5,
@@ -367,7 +377,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
     invoice.payment.paymentTerms ? `Terms (BT-20): ${invoice.payment.paymentTerms}` : undefined,
   ].filter(Boolean) as string[];
   for (const pl of payLines) {
-    page.drawText(winAnsiSafe(pl).slice(0, 52), {
+    page.drawText(latinSafe(pl).slice(0, 52), {
       x: 42,
       y: payY,
       size: 8.5,
@@ -427,7 +437,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
 
   // Footer
   page.drawText(
-    "Machine-readable EN 16931 XML attached as 'factur-x.xml' (XMP fx:ConformanceLevel = EN 16931). Verified by ClearInvoice EU.",
+    `Machine-readable invoice attached as 'factur-x.xml' (profile: ${level}).`,
     {
       x: 42,
       y: 28,

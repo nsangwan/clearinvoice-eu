@@ -1,4 +1,6 @@
 import {
+  buyerEndpoint,
+  specificationIds,
   EN16931Invoice,
   InvoiceProfile,
   TaxCategoryCode,
@@ -8,6 +10,7 @@ import {
   round2,
 } from "./model";
 import {
+  ELECTRONIC_ADDRESS_SCHEMES,
   ISO_3166_COUNTRIES,
   ISO_4217_CURRENCIES,
   PAYMENT_MEANS_CODES,
@@ -57,7 +60,18 @@ export function validateInvoice(
   };
 
   // BR-01: Specification / Profile identifier
-  if (profile) {
+  const sourceId = invoice.sourceCustomizationId;
+  if (sourceId !== undefined && sourceId !== specificationIds[profile]) {
+    recordError({
+      ruleId: "BR-01",
+      btCode: "BT-24",
+      fieldPath: "sourceCustomizationId",
+      actualValue: sourceId,
+      expectedValue: specificationIds[profile],
+      message: `XML specification identifier (BT-24) '${sourceId}' does not match ${profile}.`,
+      fixSuggestion: `Select the matching profile or export XML with BT-24 '${specificationIds[profile]}'.`,
+    });
+  } else if (profile) {
     recordPass("BR-01");
   } else {
     recordError({
@@ -594,6 +608,17 @@ export function validateInvoice(
   // Standard-rated VAT invariants (BR-S-01 .. BR-S-09) & Zero/Exempt rules
   const breakdowns = Array.isArray(invoice.taxBreakdown) ? invoice.taxBreakdown : [];
   const docAC = invoice.allowancesCharges ?? [];
+  docAC.forEach((ac, idx) => {
+    if (ac.taxCategory === "S" && !(Number(ac.taxPercent) > 0)) {
+      recordError({
+        ruleId: ac.isCharge ? "BR-S-07" : "BR-S-06",
+        btCode: ac.isCharge ? "BT-103" : "BT-96",
+        fieldPath: `allowancesCharges[${idx}].taxPercent`,
+        message: "A standard-rated charge or allowance requires a positive VAT rate.",
+        fixSuggestion: "Provide the VAT rate for this adjustment.",
+      });
+    }
+  });
   const standardRateBuckets = new Map<string, number>();
 
   let standardLineRatesValid = true;
@@ -898,25 +923,27 @@ export function validateInvoice(
         btCode: "BT-10",
         fieldPath: "buyerReference",
         message: "XRechnung BR-DE-15 requires Buyer reference / Leitweg-ID (BT-10).",
-        fixSuggestion: "Set buyerReference to the German public/B2B routing Leitweg-ID (for example '04011000-1234512345-06').",
+        fixSuggestion: "Supply the buyer’s internal reference or public-sector Leitweg-ID.",
       });
     } else {
       recordPass("BR-DE-15");
-      const leitweg = validateLeitwegId(buyerRef);
-      if (leitweg.valid) {
-        recordPass("BR-DE-17");
-      } else {
-        recordError({
-          ruleId: "BR-DE-17",
-          btCode: "BT-10",
-          fieldPath: "buyerReference",
-          actualValue: buyerRef,
-          ...(leitweg.expectedCheckDigits ? { expectedValue: `${buyerRef.slice(0, -2)}${leitweg.expectedCheckDigits}` } : {}),
-          message: `XRechnung Leitweg-ID check failed (BR-DE-17 / PEPPOL-EN16931-R004): ${leitweg.reason}`,
-          fixSuggestion: leitweg.expectedCheckDigits
-            ? `Correct the 2-digit Mod-97 check number on buyerReference to '${leitweg.expectedCheckDigits}'.`
-            : "Format buyerReference as a valid KoSIT Leitweg-ID: <2-12 digits>[-<1-30 alphanum>]-<2 Mod-97 check digits>.",
-        });
+      if (/^\d{2,12}-/.test(buyerRef)) {
+        const leitweg = validateLeitwegId(buyerRef);
+        if (leitweg.valid) {
+          recordPass("BR-DE-17");
+        } else {
+          recordError({
+            ruleId: "BR-DE-17",
+            btCode: "BT-10",
+            fieldPath: "buyerReference",
+            actualValue: buyerRef,
+            ...(leitweg.expectedCheckDigits ? { expectedValue: `${buyerRef.slice(0, -2)}${leitweg.expectedCheckDigits}` } : {}),
+            message: `XRechnung Leitweg-ID check failed (BR-DE-17): ${leitweg.reason}`,
+            fixSuggestion: leitweg.expectedCheckDigits
+              ? `Correct the 2-digit Mod-97 check number on buyerReference to '${leitweg.expectedCheckDigits}'.`
+              : "Format buyerReference as a valid KoSIT Leitweg-ID: <2-12 digits>[-<1-30 alphanum>]-<2 Mod-97 check digits>.",
+          });
+        }
       }
     }
   }
@@ -946,16 +973,19 @@ export function validateInvoice(
         fixSuggestion: "Set seller.endpointId (email or Peppol participant ID) and seller.endpointScheme (e.g. 'EM' or '0009').",
       });
     }
+  }
 
-    if (invoice.buyer?.endpointId?.trim()) {
+  if (profile === "PEPPOL-BIS-3" || profile === "XRECHNUNG") {
+    const endpoint = buyerEndpoint(invoice.buyer);
+    if (endpoint.id?.trim() && ELECTRONIC_ADDRESS_SCHEMES.has(endpoint.scheme?.trim() ?? "")) {
       recordPass("PEPPOL-EN16931-R010");
     } else {
-      recordWarning({
+      recordError({
         ruleId: "PEPPOL-EN16931-R010",
         btCode: "BT-49",
-        fieldPath: "buyer.endpointId",
-        message: "Peppol BIS Billing 3.0 recommends Buyer electronic address (BT-49) for Peppol SMP delivery.",
-        fixSuggestion: "Set buyer.endpointId (email or Peppol participant ID) and buyer.endpointScheme.",
+        fieldPath: endpoint.id?.trim() ? "buyer.endpointScheme" : "buyer.endpointId",
+        message: `${profile} requires a buyer electronic address (BT-49) with a valid EAS scheme.`,
+        fixSuggestion: "Provide buyer.endpointId and buyer.endpointScheme (e.g. EM for email).",
       });
     }
   }
@@ -1115,7 +1145,7 @@ const SCHEMATRON_RULE_KB: Readonly<
     title: "Missing Buyer Reference / Leitweg-ID (XRechnung)",
     standard: "KoSIT XRechnung 3.0",
     explanation: "German public and enterprise XRechnung gateways reject invoices missing BT-10 Buyer Reference (Leitweg-ID).",
-    remediation: "Populate BT-10 (`cbc:BuyerReference` / `ram:BuyerReference`) with the Buyer's Leitweg-ID.",
+    remediation: "Populate BT-10 (`cbc:BuyerReference` / `ram:BuyerReference`) with the buyer’s reference or Leitweg-ID.",
   },
   "BR-DE-17": {
     btCode: "BT-10",

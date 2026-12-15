@@ -1,4 +1,4 @@
-import { EN16931Invoice, fmt2, fmtQty } from "./model";
+import { buyerEndpoint, specificationIds, EN16931Invoice, fmt2, fmtQty } from "./model";
 
 export function escapeXml(value: string | number | undefined | null): string {
   if (value === undefined || value === null) return "";
@@ -25,10 +25,7 @@ export function compileUblXml(invoice: EN16931Invoice): string {
   const lineTag = isCreditNote ? "cac:CreditNoteLine" : "cac:InvoiceLine";
   const qtyTag = isCreditNote ? "cbc:CreditedQuantity" : "cbc:InvoicedQuantity";
 
-  const customizationId =
-    profile === "XRECHNUNG"
-      ? "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
-      : "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0";
+  const customizationId = specificationIds[profile];
   const profileId = "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0";
   const ccy = escapeXml(invoice.currencyCode.trim().toUpperCase());
 
@@ -165,10 +162,11 @@ export function compileUblXml(invoice: EN16931Invoice): string {
   const buyer = invoice.buyer;
   out.push(`  <cac:AccountingCustomerParty>`);
   out.push(`    <cac:Party>`);
-  if (buyer.endpointId?.trim()) {
-    const scheme = escapeXml(buyer.endpointScheme?.trim() || "EM");
+  const endpoint = buyerEndpoint(buyer);
+  if (endpoint.id?.trim()) {
+    const scheme = escapeXml(endpoint.scheme?.trim());
     out.push(
-      `      <cbc:EndpointID schemeID="${scheme}">${escapeXml(buyer.endpointId.trim())}</cbc:EndpointID>`
+      `      <cbc:EndpointID schemeID="${scheme}">${escapeXml(endpoint.id.trim())}</cbc:EndpointID>`
     );
   }
   if (buyer.tradingName?.trim()) {

@@ -1,4 +1,5 @@
 import {
+  buyerEndpoint,
   DocumentAllowanceCharge,
   EN16931Invoice,
   InvoiceLine,
@@ -11,13 +12,13 @@ import {
   round2,
 } from "../engine/model";
 import {
-  ISO_4217_CURRENCIES,
   normalizeCountryCode,
   normalizeUnitCode,
   validateIban,
 } from "../engine/codes";
 import { validateInvoice } from "../engine/validator";
 import { parseXmlToInvoice } from "../engine/xml-parser";
+import { numeric, prestashopInput, vendorInput, VendorKind } from "./vendors";
 
 export const WORKERS_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
@@ -42,7 +43,7 @@ export interface HumanInputGap {
 export interface MapInvoiceResult {
   invoice: EN16931Invoice;
   validation: ValidationReport;
-  sourceKind: "stripe-json" | "shopify-json" | "erp-json" | "xml" | "csv" | "plain-text";
+  sourceKind: VendorKind | "stripe-json" | "shopify-json" | "erp-json" | "xml" | "csv" | "plain-text";
   usedWorkersAi: boolean;
   aiTokensUsed: number;
   turnsExecuted: number;
@@ -57,11 +58,11 @@ export interface MapInvoiceOptions {
   autoRepairXmlMath?: boolean;
 }
 
-function toIsoDate(raw: unknown, fallbackToday = "2026-10-15"): string {
+function toIsoDate(raw: unknown): string {
   if (typeof raw === "number" && Number.isFinite(raw)) {
     // Unix seconds (Stripe) vs milliseconds
     const ms = raw < 1e11 ? raw * 1000 : raw;
-    return new Date(ms).toISOString().slice(0, 10);
+    return Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString().slice(0, 10) : "";
   }
   if (typeof raw === "string" && raw.trim()) {
     const s = raw.trim();
@@ -73,30 +74,12 @@ function toIsoDate(raw: unknown, fallbackToday = "2026-10-15"): string {
     const parsed = Date.parse(s);
     if (!Number.isNaN(parsed)) return new Date(parsed).toISOString().slice(0, 10);
   }
-  return fallbackToday;
+  return "";
 }
 
-function inferDefaultVatPercent(countryCode: string): number {
-  const rates: Record<string, number> = {
-    FR: 20,
-    DE: 19,
-    AT: 20,
-    BE: 21,
-    NL: 21,
-    ES: 21,
-    IT: 22,
-    PL: 23,
-    PT: 23,
-    SE: 25,
-    DK: 25,
-    FI: 25.5,
-    NO: 25,
-    IE: 23,
-    LU: 17,
-    CH: 8.1,
-    GB: 20,
-  };
-  return rates[countryCode] ?? 20;
+function shopifyRate(value: unknown) {
+  const rate = numeric(value);
+  return rate === undefined ? undefined : round2(rate <= 1 ? rate * 100 : rate);
 }
 
 /**
@@ -105,10 +88,10 @@ function inferDefaultVatPercent(countryCode: string): number {
 function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN16931Invoice {
   const currencyCode = String(obj.currency ?? "EUR").trim().toUpperCase();
   const sellerCountry = normalizeCountryCode(
-    obj.account_country ?? obj.seller?.country ?? obj.merchant?.country ?? "FR"
+    obj.account_country ?? obj.seller?.country ?? obj.merchant?.country
   );
   const buyerAddr = obj.customer_address ?? obj.shipping?.address ?? obj.billing_address ?? {};
-  const buyerCountry = normalizeCountryCode(buyerAddr.country ?? obj.customer_country ?? sellerCountry);
+  const buyerCountry = normalizeCountryCode(buyerAddr.country ?? obj.customer_country);
 
   // Extract VAT IDs from Stripe customer_tax_ids / account_tax_ids
   let sellerVatId: string | undefined = obj.account_vat_id ?? obj.seller_vat_id ?? obj.metadata?.seller_vat_id;
@@ -123,10 +106,9 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     buyerVatId = typeof first === "string" ? first : first?.value;
   }
 
-  const defaultTaxRate =
-    Number(obj.default_tax_rates?.[0]?.percentage) ||
-    Number(obj.tax_percent) ||
-    (obj.tax && obj.subtotal ? round2((Number(obj.tax) / Number(obj.subtotal)) * 100) : inferDefaultVatPercent(sellerCountry));
+  const defaultTaxRate = numeric(obj.default_tax_rates?.[0]?.percentage ?? obj.tax_percent)
+    ?? (numeric(obj.tax) !== undefined && Number(obj.subtotal) > 0
+      ? round2((Number(obj.tax) / Number(obj.subtotal)) * 100) : undefined);
 
   const rawLines: any[] = Array.isArray(obj.lines?.data)
     ? obj.lines.data
@@ -149,9 +131,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
       item.unit ??
       (/\bhours?\b/i.test(String(item.description ?? "")) ? "hours" : "C62");
     const unitCode = normalizeUnitCode(rawUnitName);
-    const linePct =
-      Number(item.tax_rates?.[0]?.percentage) ||
-      (Number.isFinite(defaultTaxRate) ? defaultTaxRate : 20);
+    const linePct = numeric(item.tax_rates?.[0]?.percentage) ?? defaultTaxRate;
     const taxCategory: TaxCategoryCode = linePct === 0 ? "AE" : "S";
 
     return {
@@ -174,8 +154,8 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
       isCharge: false,
       amount: round2(discountCents / 100),
       reason: String(obj.discount?.coupon?.name ?? "Promotional discount"),
-      taxCategory: defaultTaxRate > 0 ? "S" : "Z",
-      taxPercent: defaultTaxRate > 0 ? defaultTaxRate : 0,
+      taxCategory: defaultTaxRate === 0 ? "Z" : "S",
+      taxPercent: defaultTaxRate,
     });
   }
 
@@ -184,7 +164,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
 
   const base: EN16931Invoice = {
     profile,
-    invoiceNumber: String(obj.number ?? obj.id ?? "STRIPE-INV-001").trim(),
+    invoiceNumber: String(obj.number ?? obj.id ?? "").trim(),
     issueDate: toIsoDate(obj.created ?? obj.date ?? obj.issue_date),
     ...(obj.due_date ? { dueDate: toIsoDate(obj.due_date) } : {}),
     typeCode: "380",
@@ -194,7 +174,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
       : {}),
     ...(obj.metadata?.po_number ? { orderReference: String(obj.metadata.po_number) } : {}),
     seller: {
-      name: String(obj.account_name ?? obj.seller_name ?? obj.merchant_name ?? "Merchant Seller").trim(),
+      name: String(obj.account_name ?? obj.seller_name ?? obj.merchant_name ?? "").trim(),
       ...(sellerVatId ? { vatId: String(sellerVatId).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.metadata?.seller_siret
         ? { legalRegistrationId: String(obj.metadata.seller_siret), legalRegistrationScheme: "0002" }
@@ -221,7 +201,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
         : {}),
     },
     buyer: {
-      name: String(obj.customer_name ?? obj.customer_email ?? "B2B Customer").trim(),
+      name: String(obj.customer_name ?? obj.customer_email ?? "").trim(),
       ...(buyerVatId ? { vatId: String(buyerVatId).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.metadata?.buyer_siret
         ? { legalRegistrationId: String(obj.metadata.buyer_siret), legalRegistrationScheme: "0002" }
@@ -267,36 +247,27 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     .trim()
     .toUpperCase();
   const sellerObj = obj.shop ?? obj.seller ?? obj.vendor_details ?? {};
-  const sellerCountry = normalizeCountryCode(sellerObj.country_code ?? sellerObj.country ?? "DE");
+  const sellerCountry = normalizeCountryCode(sellerObj.country_code ?? sellerObj.country);
   const billing = obj.billing_address ?? obj.shipping_address ?? obj.customer?.default_address ?? {};
   const buyerCountry = normalizeCountryCode(
-    billing.country_code ?? billing.country ?? "NL"
+    billing.country_code ?? billing.country
   );
 
-  const orderTaxRate =
-    obj.tax_lines?.[0]?.rate !== undefined
-      ? round2(Number(obj.tax_lines[0].rate) * (Number(obj.tax_lines[0].rate) <= 1 ? 100 : 1))
-      : inferDefaultVatPercent(sellerCountry);
-
+  const orderTaxRate = shopifyRate(obj.tax_lines?.[0]?.rate);
   const taxesIncluded = Boolean(obj.taxes_included);
 
   const lines: InvoiceLine[] = (Array.isArray(obj.line_items) ? obj.line_items : []).map(
     (item: any, idx: number) => {
       const qty = Number(item.quantity ?? 1) || 1;
-      const lineTaxRate =
-        item.tax_lines?.[0]?.rate !== undefined
-          ? round2(
-              Number(item.tax_lines[0].rate) * (Number(item.tax_lines[0].rate) <= 1 ? 100 : 1)
-            )
-          : orderTaxRate;
+      const lineTaxRate = shopifyRate(item.tax_lines?.[0]?.rate) ?? orderTaxRate;
       const rawPrice = Number(item.price ?? 0) || 0;
       const netUnitPrice =
-        taxesIncluded && lineTaxRate > 0
+        taxesIncluded && lineTaxRate !== undefined && lineTaxRate > 0
           ? round2(rawPrice / (1 + lineTaxRate / 100))
           : round2(rawPrice);
       const discount = round2(Number(item.total_discount ?? 0));
       const unitCode = normalizeUnitCode(item.unit ?? item.fulfillment_unit ?? "pieces");
-      const taxCategory: TaxCategoryCode = lineTaxRate > 0 ? "S" : "K";
+      const taxCategory: TaxCategoryCode = lineTaxRate === 0 ? "K" : "S";
 
       return {
         id: String(idx + 1),
@@ -321,8 +292,8 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
         isCharge: true,
         amount: amt,
         reason: String(ship.title ?? "Freight & Shipping"),
-        taxCategory: orderTaxRate > 0 ? "S" : "K",
-        taxPercent: orderTaxRate > 0 ? orderTaxRate : 0,
+        taxCategory: orderTaxRate === 0 ? "K" : "S",
+        taxPercent: orderTaxRate,
       });
     }
   }
@@ -341,7 +312,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
 
   const base: EN16931Invoice = {
     profile,
-    invoiceNumber: String(obj.name ?? obj.order_number ?? obj.id ?? "SHOP-1001")
+    invoiceNumber: String(obj.name ?? obj.order_number ?? obj.id ?? "")
       .replace(/^#/, "SHOP-")
       .trim(),
     issueDate: toIsoDate(obj.created_at ?? obj.processed_at),
@@ -359,7 +330,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
       : {}),
     ...(obj.po_number ? { orderReference: String(obj.po_number) } : {}),
     seller: {
-      name: String(sellerObj.legal_name ?? sellerObj.name ?? "Shopify B2B Merchant GmbH").trim(),
+      name: String(sellerObj.legal_name ?? sellerObj.name ?? "").trim(),
       ...(sellerObj.vat_id
         ? { vatId: String(sellerObj.vat_id).replace(/\s+/g, "").toUpperCase() }
         : {}),
@@ -389,7 +360,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
           obj.company?.name ||
           `${billing.first_name ?? ""} ${billing.last_name ?? ""}`.trim() ||
           obj.email ||
-          "B2B Buyer"
+          ""
       ).trim(),
       ...(buyerVat ? { vatId: String(buyerVat).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.email ? { endpointId: String(obj.email), endpointScheme: "EM" } : {}),
@@ -428,37 +399,32 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
   const buyerSrc = obj.buyer ?? obj.customer ?? obj.client ?? obj.to ?? {};
   const sellerAddr = sellerSrc.address ?? {};
   const buyerAddr = buyerSrc.address ?? {};
+  const endpoint = buyerEndpoint(buyerSrc);
 
   const sellerCC = normalizeCountryCode(
-    sellerAddr.countryCode ?? sellerAddr.country ?? sellerSrc.country ?? obj.sellerCountry ?? "FR"
+    sellerAddr.countryCode ?? sellerAddr.country ?? sellerSrc.country ?? obj.sellerCountry
   );
   const buyerCC = normalizeCountryCode(
-    buyerAddr.countryCode ?? buyerAddr.country ?? buyerSrc.country ?? obj.buyerCountry ?? sellerCC
+    buyerAddr.countryCode ?? buyerAddr.country ?? buyerSrc.country ?? obj.buyerCountry
   );
-  const defaultVat = Number(obj.vatRate ?? obj.taxPercent ?? obj.tax_rate ?? inferDefaultVatPercent(sellerCC));
+  const defaultVat = numeric(obj.vatRate ?? obj.taxPercent ?? obj.tax_rate);
 
   const rawLines: any[] =
     obj.lines ?? obj.items ?? obj.lineItems ?? obj.line_items ?? obj.rows ?? [];
 
-  const lines: InvoiceLine[] = rawLines.map((ln: any, idx: number) => {
+  const lines: InvoiceLine[] = (Array.isArray(rawLines) ? rawLines : []).map((ln: any, idx: number) => {
     const qty = Number(ln.quantity ?? ln.qty ?? 1);
     const unitPrice = Number(ln.unitPrice ?? ln.unit_price ?? ln.price ?? ln.rate ?? 0);
     const allowanceAmount = Number(ln.allowanceAmount ?? ln.discount ?? 0) || 0;
     const chargeAmount = Number(ln.chargeAmount ?? ln.surcharge ?? 0) || 0;
-    const pct =
-      ln.taxPercent !== undefined
-        ? Number(ln.taxPercent)
-        : ln.vatRate !== undefined
-        ? Number(ln.vatRate)
-        : ln.tax_rate !== undefined
-        ? Number(ln.tax_rate)
-        : defaultVat;
-    const rawCat = String(ln.taxCategory ?? (pct > 0 ? "S" : "Z"))
+    const pct = numeric(ln.taxPercent ?? ln.vatRate ?? ln.tax_rate) ?? defaultVat;
+    const rawCat = String(ln.taxCategory ?? (pct === 0 ? "Z" : "S"))
       .trim()
       .toUpperCase() as TaxCategoryCode;
 
     return {
       id: String(ln.id ?? idx + 1),
+      ...(ln.sellerItemId ? { sellerItemId: String(ln.sellerItemId) } : {}),
       name: String(ln.name ?? ln.description ?? ln.title ?? `Item ${idx + 1}`).trim(),
       ...(ln.description && ln.name ? { description: String(ln.description) } : {}),
       quantity: Number.isFinite(qty) ? qty : 1,
@@ -482,8 +448,9 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
 
   const candidate: EN16931Invoice = {
     profile: (obj.profile as InvoiceProfile) ?? profile,
+    ...(typeof obj.sourceCustomizationId === "string" ? { sourceCustomizationId: obj.sourceCustomizationId } : {}),
     invoiceNumber: String(
-      obj.invoiceNumber ?? obj.invoice_number ?? obj.number ?? obj.id ?? "INV-2026-001"
+      obj.invoiceNumber ?? obj.invoice_number ?? obj.number ?? obj.id ?? ""
     ).trim(),
     issueDate: toIsoDate(obj.issueDate ?? obj.issue_date ?? obj.date),
     ...(obj.dueDate || obj.due_date ? { dueDate: toIsoDate(obj.dueDate ?? obj.due_date) } : {}),
@@ -586,11 +553,10 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
               .toUpperCase(),
           }
         : {}),
-      ...(buyerSrc.endpointId ?? buyerSrc.email
-        ? {
-            endpointId: String(buyerSrc.endpointId ?? buyerSrc.email),
-            endpointScheme: String(buyerSrc.endpointScheme ?? "EM"),
-          }
+      ...(endpoint.id
+        ? { endpointId: String(endpoint.id), endpointScheme: endpoint.scheme }
+        : buyerSrc.email
+        ? { endpointId: String(buyerSrc.email), endpointScheme: "EM" }
         : {}),
       address: {
         ...(buyerAddr.line1 ?? buyerAddr.street
@@ -624,6 +590,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
     ...(Array.isArray(obj.allowancesCharges) ? { allowancesCharges: obj.allowancesCharges } : {}),
     taxBreakdown: Array.isArray(obj.taxBreakdown) ? obj.taxBreakdown : [],
     totals: obj.totals ?? {
+      ...(obj.prepaidAmount != null ? { prepaidAmount: round2(obj.prepaidAmount) } : {}),
       sumOfLineNetAmounts: 0,
       taxExclusiveAmount: 0,
       taxTotalAmount: 0,
@@ -681,14 +648,13 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
   });
 
   const first = records[0];
-  const sellerCC = normalizeCountryCode(first.seller_country || "FR");
-  const buyerCC = normalizeCountryCode(first.buyer_country || "FR");
-  const defaultVat = Number(first.vat_rate || first.tax_percent || inferDefaultVatPercent(sellerCC));
+  const sellerCC = normalizeCountryCode(first.seller_country);
+  const buyerCC = normalizeCountryCode(first.buyer_country);
 
   const lines: InvoiceLine[] = records.map((rec, idx) => {
     const qty = Number(rec.quantity || rec.qty || 1) || 1;
     const price = Number(rec.unit_price || rec.price || 0) || 0;
-    const pct = rec.vat_rate || rec.tax_percent ? Number(rec.vat_rate || rec.tax_percent) : defaultVat;
+    const pct = numeric(rec.vat_rate || rec.tax_percent);
     return {
       id: String(idx + 1),
       name: rec.item_name || rec.description || rec.item || `Item ${idx + 1}`,
@@ -696,15 +662,15 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
       unitCode: normalizeUnitCode(rec.unit || rec.unit_code || "C62"),
       unitPrice: price,
       lineNetAmount: round2(qty * price),
-      taxCategory: pct > 0 ? "S" : "Z",
-      taxPercent: pct > 0 ? pct : 0,
+      taxCategory: pct === 0 ? "Z" : "S",
+      taxPercent: pct,
     };
   });
 
   const iban = first.iban || first.seller_iban;
   return recalculateInvoiceTotals({
     profile,
-    invoiceNumber: first.invoice_number || first.invoice_id || "CSV-INV-001",
+    invoiceNumber: first.invoice_number || first.invoice_id || "",
     issueDate: toIsoDate(first.issue_date || first.date),
     ...(first.due_date ? { dueDate: toIsoDate(first.due_date) } : {}),
     typeCode: "380",
@@ -713,7 +679,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
       ? { buyerReference: first.buyer_reference || first.leitweg_id }
       : {}),
     seller: {
-      name: first.seller_name || "CSV Seller SAS",
+      name: first.seller_name || "",
       ...(first.seller_vat ? { vatId: first.seller_vat.replace(/\s+/g, "").toUpperCase() } : {}),
       address: {
         ...(first.seller_street ? { line1: first.seller_street } : {}),
@@ -723,7 +689,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
       },
     },
     buyer: {
-      name: first.buyer_name || "CSV Buyer SARL",
+      name: first.buyer_name || "",
       ...(first.buyer_vat ? { vatId: first.buyer_vat.replace(/\s+/g, "").toUpperCase() } : {}),
       address: {
         ...(first.buyer_street ? { line1: first.buyer_street } : {}),
@@ -768,7 +734,7 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
   const sellerMatch = /(?:from|seller|vendor|supplier)\s*:\s*([^\n,;]+)/i.exec(text);
   const buyerMatch = /(?:to|buyer|bill to|customer|client)\s*:\s*([^\n,;]+)/i.exec(text);
   const vatPctMatch = /(\d{1,2}(?:\.\d+)?)\s*%\s*(?:vat|tva|mwst|ust|tax)/i.exec(text);
-  const vatPct = vatPctMatch ? Number(vatPctMatch[1]) : 20;
+  const vatPct = numeric(vatPctMatch?.[1]);
 
   // Match item patterns like "12 hours of Consulting at 150 EUR" or "5x Widget @ 49.90"
   const lines: InvoiceLine[] = [];
@@ -787,8 +753,8 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
       unitCode,
       unitPrice,
       lineNetAmount: round2(qty * unitPrice),
-      taxCategory: vatPct > 0 ? "S" : "AE",
-      taxPercent: vatPct > 0 ? vatPct : 0,
+      taxCategory: vatPct === 0 ? "AE" : "S",
+      taxPercent: vatPct,
     });
   }
 
@@ -796,35 +762,35 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
     const amtMatch = /(?:amount|net|subtotal|total)\s*[:=]?\s*(?:€|EUR\s*)?(\d+(?:\.\d+)?)/i.exec(
       text
     );
-    const price = amtMatch ? Number(amtMatch[1]) : 100;
-    lines.push({
+    const price = numeric(amtMatch?.[1]);
+    if (price !== undefined) lines.push({
       id: "1",
       name: "Professional Services",
       quantity: 1,
       unitCode: "C62",
       unitPrice: price,
       lineNetAmount: round2(price),
-      taxCategory: vatPct > 0 ? "S" : "AE",
-      taxPercent: vatPct > 0 ? vatPct : 0,
+      taxCategory: vatPct === 0 ? "AE" : "S",
+      taxPercent: vatPct,
     });
   }
 
-  const sellerCC = vatMatches[0] ? vatMatches[0].slice(0, 2) : "FR";
-  const buyerCC = vatMatches[1] ? vatMatches[1].slice(0, 2) : sellerCC;
+  const sellerCC = vatMatches[0] ? vatMatches[0].slice(0, 2) : "";
+  const buyerCC = vatMatches[1] ? vatMatches[1].slice(0, 2) : "";
 
   return recalculateInvoiceTotals({
     profile,
-    invoiceNumber: invMatch ? invMatch[1] : "TXT-2026-001",
+    invoiceNumber: invMatch ? invMatch[1] : "",
     issueDate: toIsoDate(dateMatch?.[1]),
     typeCode: "380",
     currencyCode: ccyMatch ? ccyMatch[1].toUpperCase() : "EUR",
     seller: {
-      name: sellerMatch ? sellerMatch[1].trim() : "Seller Company",
+      name: sellerMatch ? sellerMatch[1].trim() : "",
       ...(vatMatches[0] ? { vatId: vatMatches[0] } : {}),
       address: { countryCode: sellerCC },
     },
     buyer: {
-      name: buyerMatch ? buyerMatch[1].trim() : "Buyer Company",
+      name: buyerMatch ? buyerMatch[1].trim() : "",
       ...(vatMatches[1] ? { vatId: vatMatches[1] } : {}),
       address: { countryCode: buyerCC },
     },
@@ -925,8 +891,7 @@ export function applyDeterministicSelfRepair(
     ? next.typeCode
     : "380") as InvoiceTypeCode;
 
-  const ccy = (next.currencyCode || "EUR").trim().toUpperCase();
-  next.currencyCode = ISO_4217_CURRENCIES.has(ccy) ? ccy : "EUR";
+  next.currencyCode = (next.currencyCode ?? "").trim().toUpperCase();
   next.issueDate = toIsoDate(next.issueDate);
   if (next.dueDate) next.dueDate = toIsoDate(next.dueDate);
 
@@ -944,17 +909,12 @@ export function applyDeterministicSelfRepair(
   }
 
   next.lines = (next.lines || []).map((line, idx) => {
-    const unitCode = normalizeUnitCode(line.unitCode);
     const unitPrice = line.unitPrice < 0 ? Math.abs(line.unitPrice) : line.unitPrice;
-    const taxCategory: TaxCategoryCode =
-      line.taxCategory === "S" && !(Number(line.taxPercent) > 0) ? "Z" : line.taxCategory || "S";
     return {
       ...line,
       id: line.id?.trim() || String(idx + 1),
-      unitCode: normalizeUnitCode(unitCode),
+      unitCode: normalizeUnitCode(line.unitCode),
       unitPrice,
-      taxCategory,
-      taxPercent: taxCategory === "S" ? Number(line.taxPercent) || 20 : 0,
     };
   });
 
@@ -988,6 +948,14 @@ function collectHumanInputGaps(report: ValidationReport, invoice: EN16931Invoice
       reason: err.message,
       howToProvide: err.fixSuggestion,
     });
+  }
+  for (const [fieldPath, btCode, missing, howToProvide] of [
+    ["seller.contact", "BG-6", !invoice.seller.contact, "Provide the seller contact name, phone and email."],
+    ["buyerReference", "BT-10", !invoice.buyerReference?.trim(), "Provide the buyer’s internal reference or Leitweg-ID."],
+  ] as const) {
+    if (missing && !gaps.some(gap => gap.btCode === btCode)) {
+      gaps.push({ fieldPath, btCode, ruleId: "ADVISORY-" + btCode, reason: `${fieldPath} is missing for XRechnung.`, howToProvide });
+    }
   }
   // Also surface high-value advisory gaps even when base EN 16931 passes
   if (!invoice.buyer.vatId && !invoice.buyer.legalRegistrationId) {
@@ -1043,20 +1011,33 @@ export async function mapMessyInputToEn16931(
   // Detect input archetype
   let sourceKind: MapInvoiceResult["sourceKind"] = "plain-text";
   let candidate: EN16931Invoice;
+  let xmlGap: HumanInputGap | undefined;
 
   if (!parsedJson && rawString.startsWith("<")) {
     sourceKind = "xml";
-    const parsedXml = parseXmlToInvoice(rawString);
-    candidate = {
-      ...parsedXml.invoice,
-      profile: options.profile ?? parsedXml.invoice.profile ?? profile,
-    };
+    try {
+      const vendor = /<prestashop[\s>]/.test(rawString) ? prestashopInput(rawString) : undefined;
+      if (vendor) {
+        sourceKind = vendor.kind;
+        candidate = mapGenericErpJson(vendor.fields, profile);
+      } else {
+        const { invoice } = parseXmlToInvoice(rawString);
+        candidate = { ...invoice, profile: options.profile ?? invoice.profile ?? profile };
+      }
+    } catch {
+      candidate = mapGenericErpJson({}, profile);
+      xmlGap = {
+        fieldPath: "input", btCode: "BT-24", ruleId: "UNSUPPORTED-XML",
+        reason: "Unsupported or malformed XML document.",
+        howToProvide: "Provide a UBL invoice or credit note, CII invoice, or PrestaShop order.",
+      };
+    }
   } else if (parsedJson) {
+    const vendor = vendorInput(parsedJson);
     const isStripe =
       parsedJson.object === "invoice" ||
       parsedJson.lines?.object === "list" ||
-      parsedJson.amount_due !== undefined ||
-      parsedJson.customer_tax_ids !== undefined;
+      /^in_/.test(String(parsedJson.id));
     const isShopify =
       Array.isArray(parsedJson.line_items) &&
       (parsedJson.order_number !== undefined ||
@@ -1064,7 +1045,10 @@ export async function mapMessyInputToEn16931(
         parsedJson.taxes_included !== undefined ||
         parsedJson.financial_status !== undefined);
 
-    if (isStripe) {
+    if (vendor) {
+      sourceKind = vendor.kind;
+      candidate = mapGenericErpJson({ ...parsedJson, ...vendor.fields }, profile);
+    } else if (isStripe) {
       sourceKind = "stripe-json";
       candidate = mapStripeJson(parsedJson, profile);
     } else if (isShopify) {
@@ -1096,6 +1080,8 @@ export async function mapMessyInputToEn16931(
     }
   }
 
+  if (options.profile) candidate.profile = options.profile;
+
   // Verifier Turn 1
   let report = validateInvoice(candidate, { profile: candidate.profile ?? profile });
   verificationTurns.push({
@@ -1114,7 +1100,7 @@ export async function mapMessyInputToEn16931(
   // For inbound XML: only auto-repair penny math when explicitly requested (`autoRepairXmlMath !== false` for /map,
   // while keeping Turn 1 trace showing exact XML math errors that were caught & repaired!)
   const shouldRepair =
-    !report.valid && (sourceKind !== "xml" || options.autoRepairXmlMath !== false);
+    !xmlGap && !report.valid && (sourceKind !== "xml" || options.autoRepairXmlMath !== false);
 
   // Verifier Turn 2: Deterministic Self-Repair (normalizes UN/ECE units, ISO countries, penny totals)
   if (shouldRepair && !report.valid) {
@@ -1191,6 +1177,6 @@ export async function mapMessyInputToEn16931(
     aiTokensUsed,
     turnsExecuted: verificationTurns.length,
     verificationTurns,
-    humanInputGaps: collectHumanInputGaps(report, candidate),
+    humanInputGaps: [...(xmlGap ? [xmlGap] : []), ...collectHumanInputGaps(report, candidate)],
   };
 }

@@ -61,7 +61,7 @@ export { BillingLedgerDO };
 
 const CORS_HEADERS: Readonly<Record<string, string>> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, Mcp-Session-Id",
   "Access-Control-Expose-Headers":
     "X-Quota-Limit, X-Quota-Remaining, X-Workspace-Id, Content-Disposition",
@@ -149,6 +149,14 @@ function uint8ToBase64(bytes: Uint8Array): string {
 }
 
 export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    if (request.method !== "HEAD") return routes.fetch(request, env, ctx);
+    const response = await routes.fetch(new Request(request, { method: "GET" }), env, ctx);
+    return new Response(null, response);
+  },
+} satisfies ExportedHandler<Env>;
+
+const routes = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const startMs = Date.now();
     const url = new URL(request.url);

@@ -5,6 +5,13 @@
 
 export type InvoiceProfile = "EN16931" | "FACTUR-X" | "XRECHNUNG" | "PEPPOL-BIS-3";
 
+export const specificationIds: Record<InvoiceProfile, string> = {
+  EN16931: "urn:cen.eu:en16931:2017",
+  "FACTUR-X": "urn:cen.eu:en16931:2017",
+  XRECHNUNG: "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0",
+  "PEPPOL-BIS-3": "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0",
+};
+
 /** BT-3: UNTDID 1001 Invoice type codes */
 export type InvoiceTypeCode = "380" | "381" | "384" | "389";
 
@@ -80,10 +87,18 @@ export interface BuyerParty {
   endpointId?: string;
   /** BT-49-1: Electronic address scheme (EAS) */
   endpointScheme?: string;
+  electronicAddress?: string;
+  electronicAddressScheme?: string;
   /** BG-8: Buyer postal address */
   address: PostalAddress;
   /** BG-9: Buyer contact */
   contact?: PartyContact;
+}
+
+export function buyerEndpoint(buyer?: BuyerParty) {
+  return buyer?.electronicAddress !== undefined
+    ? { id: buyer.electronicAddress, scheme: buyer.electronicAddressScheme }
+    : { id: buyer?.endpointId, scheme: buyer?.endpointScheme };
 }
 
 export interface PaymentInstructions {
@@ -111,7 +126,7 @@ export interface DocumentAllowanceCharge {
   /** BT-95 / BT-102: Tax category code */
   taxCategory: TaxCategoryCode;
   /** BT-96 / BT-103: Tax rate percentage */
-  taxPercent: number;
+  taxPercent?: number;
 }
 
 export interface InvoiceLine {
@@ -138,7 +153,7 @@ export interface InvoiceLine {
   /** BT-151: Invoiced item VAT category code */
   taxCategory: TaxCategoryCode;
   /** BT-152: Invoiced item VAT rate percentage */
-  taxPercent: number;
+  taxPercent?: number;
 }
 
 export interface VatBreakdown {
@@ -180,6 +195,8 @@ export interface DocumentTotals {
 export interface EN16931Invoice {
   /** Target validation & compilation profile */
   profile?: InvoiceProfile;
+  /** Original XML BT-24, including an empty string when the identifier was absent. */
+  sourceCustomizationId?: string;
   /** BT-1: Invoice number */
   invoiceNumber: string;
   /** BT-2: Invoice issue date (YYYY-MM-DD) */
@@ -260,7 +277,8 @@ export function fmt2(value: number): string {
 }
 
 /** Format quantity/price up to 4 decimal places trimming trailing zeros after 2 decimals */
-export function fmtQty(value: number): string {
+export function fmtQty(value: number | undefined): string {
+  if (value === undefined) return "";
   if (!Number.isFinite(value)) return "0";
   const fixed4 = value.toFixed(4);
   return fixed4.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0000$/, "");
@@ -309,7 +327,7 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
     const pct = line.taxCategory === "Z" || line.taxCategory === "E" || line.taxCategory === "AE" || line.taxCategory === "K" || line.taxCategory === "G" || line.taxCategory === "O"
       ? 0
       : Number(line.taxPercent) || 0;
-    line.taxPercent = pct;
+    if (line.taxPercent != null) line.taxPercent = pct;
     const key = `${line.taxCategory}:${pct.toFixed(2)}`;
     const existing = taxMap.get(key) ?? { category: line.taxCategory, percent: pct, taxable: 0 };
     existing.taxable = round2(existing.taxable + line.lineNetAmount);
@@ -318,7 +336,7 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
 
   for (const ac of docItems) {
     const pct = ac.taxCategory === "S" ? Number(ac.taxPercent) || 0 : 0;
-    ac.taxPercent = pct;
+    if (ac.taxPercent != null) ac.taxPercent = pct;
     const key = `${ac.taxCategory}:${pct.toFixed(2)}`;
     const existing = taxMap.get(key) ?? { category: ac.taxCategory, percent: pct, taxable: 0 };
     const delta = ac.isCharge ? round2(ac.amount) : -round2(ac.amount);

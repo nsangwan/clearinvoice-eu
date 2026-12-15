@@ -1,3 +1,4 @@
+import { PDFDocument, PDFDict, PDFArray, PDFHexString, PDFName, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import {
   EN16931Invoice,
@@ -51,7 +52,7 @@ function makeValidFrenchInvoice(): EN16931Invoice {
       },
       contact: {
         name: "Service Facturation",
-        phone: "+33 1 42 68 55 00",
+        phone: "+33 1 42685500",
         email: "facturation@lumiere.fr",
       },
     },
@@ -298,7 +299,7 @@ describe("ISO 13616 Mod-97 IBAN, UN/ECE Rec 20 Units & German XRechnung BR-DE Ru
   it("18. enforces German XRechnung 3.0 BR-DE-2/5/6/7 (Seller contact) and BR-DE-15/17 (Leitweg-ID)", () => {
     const inv = makeValidFrenchInvoice();
     inv.profile = "XRECHNUNG";
-    inv.buyerReference = "NOT-A-LEITWEG";
+    inv.buyerReference = "04011000-1234512345-99";
     delete inv.seller.contact;
 
     const failed = validateInvoice(inv, { profile: "XRECHNUNG" });
@@ -484,5 +485,86 @@ describe("Messy Input Auto-Mapper & Plain-English Steering Engine", () => {
     expect(steered.invoice.lines[1].unitCode).toBe("HUR");
     expect(steered.invoice.lines.every((l) => l.taxPercent === 20)).toBe(true);
     expect(steered.invoice.taxBreakdown[0].taxPercent).toBe(20);
+  });
+});
+
+describe("Profile-specific routing and source identifiers", () => {
+  it.each(["XRECHNUNG", "PEPPOL-BIS-3"] as const)("requires BT-49 and an EAS scheme for %s", profile => {
+    const invoice = makeValidFrenchInvoice();
+    invoice.profile = profile;
+    const address = invoice.buyer.endpointId;
+    const errors = () => validateInvoice(invoice).errors;
+    delete invoice.buyer.endpointId;
+    expect(errors()).toContainEqual(expect.objectContaining({ ruleId: "PEPPOL-EN16931-R010", btCode: "BT-49" }));
+    invoice.buyer.endpointId = address;
+    for (const scheme of [undefined, "9999", "INVALID"]) {
+      invoice.buyer.endpointScheme = scheme;
+      expect(errors()).toContainEqual(expect.objectContaining({ btCode: "BT-49" }));
+    }
+    invoice.buyer.electronicAddress = address;
+    invoice.buyer.electronicAddressScheme = "EM";
+    expect(errors()).toEqual([]);
+    const xml = compileUblXml(invoice);
+    expect(validateXmlRoundTrip(xml, profile).report.valid).toBe(true);
+    expect(validateXmlRoundTrip(xml.replaceAll(' schemeID="EM"', ""), profile).report.errors)
+      .toContainEqual(expect.objectContaining({ btCode: "BT-49" }));
+  });
+
+  it.each(["PO-2026-4419", "COST-CENTER-12", "04011000-1234512345-06"])("accepts buyer reference %s", buyerReference => {
+    const invoice = { ...makeValidFrenchInvoice(), buyerReference };
+    expect(validateInvoice(invoice, { profile: "XRECHNUNG" }).errors).toEqual([]);
+  });
+
+  it("requires BT-10 even when an order reference is present", () => {
+    const invoice = makeValidFrenchInvoice();
+    delete invoice.buyerReference;
+    expect(validateInvoice(invoice, { profile: "XRECHNUNG" }).errors)
+      .toContainEqual(expect.objectContaining({ ruleId: "BR-DE-15" }));
+  });
+
+  it("retains BT-24 across XML parsing and repair, including missing and incompatible specifications", async () => {
+    const invoice = makeValidFrenchInvoice();
+    const ubl = compileUblXml({ ...invoice, profile: "PEPPOL-BIS-3" });
+    const cii = compileCiiXml({ ...invoice, profile: "XRECHNUNG" });
+    const mismatch = expect.objectContaining({ severity: "ERROR", btCode: "BT-24" });
+    expect(validateXmlRoundTrip(ubl, "XRECHNUNG").report.errors).toContainEqual(mismatch);
+    expect(validateXmlRoundTrip(cii, "FACTUR-X").report.errors).toContainEqual(mismatch);
+    expect(validateXmlRoundTrip(cii, "PEPPOL-BIS-3").report.errors).toContainEqual(mismatch);
+    expect(validateXmlRoundTrip(ubl.replace(/<cbc:CustomizationID>.*<\/cbc:CustomizationID>/, ""), "PEPPOL-BIS-3")
+      .report.errors).toContainEqual(mismatch);
+    const mapped = await mapMessyInputToEn16931(ubl, { profile: "XRECHNUNG" });
+    expect(mapped.validation.errors).toContainEqual(mismatch);
+    expect(mapped.invoice.sourceCustomizationId).toContain("peppol.eu");
+  });
+});
+
+describe("PDF/A-3b resources", () => {
+  it.each(["XRECHNUNG", "FACTUR-X", "EN16931"] as const)("embeds fonts, sRGB, IDs and aligned XMP for %s", async profile => {
+    const invoice = makeValidFrenchInvoice();
+    invoice.profile = profile;
+    invoice.lines[0].name = "Abonnement été €";
+    const { pdfBytes, ciiXml } = await compileFacturXPdf(invoice);
+    const pdf = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+    const { xmpMetadata, xml, conformanceLevel } = await extractFacturXFromPdf(pdfBytes);
+    expect(xml).toBe(ciiXml);
+    expect(conformanceLevel).toBe(profile === "XRECHNUNG" ? "XRECHNUNG" : "EN 16931");
+    expect(validateXmlRoundTrip(xml, profile).report.errors).toEqual([]);
+    for (const value of [pdf.getProducer(), pdf.getCreator(), pdf.getTitle(), pdf.getAuthor(),
+      pdf.getCreationDate()?.toISOString(), pdf.getModificationDate()?.toISOString()]) {
+      expect(xmpMetadata).toContain(value!.replaceAll("&", "&amp;"));
+    }
+    const ids = pdf.context.lookup(pdf.context.trailerInfo.ID, PDFArray);
+    expect(ids.size()).toBe(2);
+    for (const idx of [0, 1]) expect(ids.lookup(idx, PDFHexString).asBytes()).toHaveLength(16);
+    const intent = pdf.catalog.lookup(PDFName.of("OutputIntents"), PDFArray).lookup(0, PDFDict);
+    expect(intent.get(PDFName.of("S"))).toBe(PDFName.of("GTS_PDFA1"));
+    const stream = intent.lookup(PDFName.of("DestOutputProfile"));
+    if (!(stream instanceof PDFRawStream)) throw new Error("Missing ICC stream");
+    expect(stream.dict.get(PDFName.of("N"))?.toString()).toBe("3");
+    const icc = decodePDFRawStream(stream).decode();
+    expect(new TextDecoder().decode(icc.slice(36, 40))).toBe("acsp");
+    const descriptors = pdf.context.enumerateIndirectObjects().filter(([, obj]) =>
+      obj instanceof PDFDict && obj.has(PDFName.of("FontFile2")));
+    expect(descriptors).toHaveLength(2);
   });
 });

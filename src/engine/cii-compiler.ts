@@ -1,4 +1,4 @@
-import { EN16931Invoice, fmt2, fmtQty } from "./model";
+import { buyerEndpoint, specificationIds, EN16931Invoice, fmt2, fmtQty } from "./model";
 import { escapeXml } from "./ubl-compiler";
 
 function toCiiDate102(isoDate: string): string {
@@ -11,10 +11,7 @@ function toCiiDate102(isoDate: string): string {
  */
 export function compileCiiXml(invoice: EN16931Invoice): string {
   const profile = invoice.profile ?? "FACTUR-X";
-  const guidelineId =
-    profile === "XRECHNUNG"
-      ? "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
-      : "urn:cen.eu:en16931:2017";
+  const guidelineId = specificationIds[profile === "XRECHNUNG" ? profile : "FACTUR-X"];
   const ccy = escapeXml(invoice.currencyCode.trim().toUpperCase());
 
   const out: string[] = [];
@@ -250,11 +247,12 @@ export function compileCiiXml(invoice: EN16931Invoice): string {
     )}</ram:CountryID>`
   );
   out.push(`        </ram:PostalTradeAddress>`);
-  if (buyer.endpointId?.trim()) {
-    const scheme = escapeXml(buyer.endpointScheme?.trim() || "EM");
+  const endpoint = buyerEndpoint(buyer);
+  if (endpoint.id?.trim()) {
+    const scheme = escapeXml(endpoint.scheme?.trim());
     out.push(`        <ram:URIUniversalCommunication>`);
     out.push(
-      `          <ram:URIID schemeID="${scheme}">${escapeXml(buyer.endpointId.trim())}</ram:URIID>`
+      `          <ram:URIID schemeID="${scheme}">${escapeXml(endpoint.id.trim())}</ram:URIID>`
     );
     out.push(`        </ram:URIUniversalCommunication>`);
   }
