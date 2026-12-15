@@ -65,6 +65,17 @@ export function renderSeoShell(opts: SeoShellOptions): string {
           name: "PiStack",
           url: PISTACK_ORIGIN,
           email: opts.supportEmail,
+          ...(opts.path === "/white-label" || opts.path === "/samples" || opts.path.startsWith("/samples/") ? {
+            hasOfferCatalog: {
+              "@type": "OfferCatalog",
+              name: "Verified invoice samples",
+              numberOfItems: samplePacks.length,
+              itemListElement: samplePacks.map(({ vendor, slug }) => ({
+                "@type": "Offer", name: vendor, url: CLEARINVOICE_CANONICAL_ORIGIN + "/samples/" + slug,
+                price: "0", priceCurrency: "EUR",
+              })),
+            },
+          } : {}),
         },
         offers: [
           {
@@ -1380,7 +1391,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
       <div>
         <h1>Ship XRechnung and Factur-X under your own brand</h1>
         <p>Keep your SaaS billing flow. Give every merchant structured B2B invoices through one white-label API.</p>
-        <p>Inspect <a href="/samples/odoo">Odoo</a> and <a href="/samples/shopify">Shopify</a> invoices or browse <a href="/samples">all ${samplePacks.length} verified vendor sample packs</a>.</p>
+        <p>Inspect split deliveries in <a href="/samples/exact-online">Exact Online</a> and mixed VAT rates in <a href="/samples/woocommerce">WooCommerce</a>. Compare <a href="/samples/odoo">Odoo</a> and <a href="/samples/shopify">Shopify</a> or browse <a href="/samples">all ${samplePacks.length} verified vendor sample packs</a>.</p>
         <a class="cta-btn cta-primary" href="${pilot}" data-ops-stage="upgrade_click" data-ops-context="whitelabel:pilot_hero">Start a free 50-invoice pilot →</a>
         <a class="cta-btn" href="/setup" id="setup-link" data-ops-stage="upgrade_click" data-ops-context="whitelabel:setup">Get implementation help →</a>
         <p>For covered domestic B2B invoices, <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Germany</a> generally requires e-invoice issuance from Jan 1, 2027 for issuers above €800,000 in prior-year turnover.
@@ -1400,7 +1411,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <p><code>map_and_compile_einvoice</code><br>POST /api/v1/map → POST /api/v1/compile</p>
       </aside>
       <div class="scope">
-        <p>ClearInvoice EU maps upstream invoice data, generates XML and PDF/A-3b files, and runs deterministic EN 16931 structural checks. We verify sample outputs with KoSIT, Mustang-CLI and veraPDF.</p>
+        <p>As a technical subcontractor, ClearInvoice EU maps upstream invoice data, generates XML and PDF/A-3b files, and runs deterministic EN 16931 structural checks. We verify sample outputs with KoSIT, Mustang-CLI and veraPDF.</p>
         <p>ClearInvoice EU is not a French Plateforme Agréée (PA, formerly PDP) and is not a certified Peppol Access Point. This is not legal or tax advice. Public demo samples use fictitious company identifiers for reproducibility.</p>
       </div>
     </section>
@@ -1537,7 +1548,10 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
         ${pack ? '<p><a href="/samples">← All samples</a></p>' : ""}
         <h1>${escapeHtml(title)}</h1>
         <p>${description}</p>
+        ${pack && (pack.slug === "exact-online" || pack.slug === "woocommerce")
+          ? `<p>${escapeHtml(pack.adapterNotes.slice(0, 2).join(" "))}</p>` : ""}
         <p>Public demo samples use fictitious company identifiers for reproducibility.</p>
+        <p>ClearInvoice EU is a technical subcontractor. We are neither a French PA nor a certified Peppol Access Point. These checks cover file validation only. We provide no legal or tax advice.</p>
         <strong>${pack ? "Gross total · " + grossTotal(pack) : samplePacks.length + " vendors · 4 files per pack"}</strong>
       </div>
       <aside class="proof">

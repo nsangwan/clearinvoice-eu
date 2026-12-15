@@ -43,6 +43,35 @@ const shopify = {
   subtotal_price: "270.00", total_tax: "53.20", total_price: "333.20",
 };
 
+const exact = {
+  InvoiceNumber: 20260421, InvoiceDate: "2026-12-08", DueDate: "2027-01-07",
+  YourRef: "PO-BE-842", InvoiceToName: "Voorbeeld Kantoor BV", Currency: "EUR",
+  AmountFC: 363, VATAmountFC: 63,
+  SalesInvoiceLines: [
+    { LineNumber: 1, Description: "Bureaulamp", Quantity: 4, NetPrice: 50, VATPercentage: 0.21,
+      DeliveryDate: "2026-12-03", Notes: "DN-842-A" },
+    { LineNumber: 2, Description: "Bureaulamp", Quantity: 2, NetPrice: 50, VATPercentage: 0.21,
+      DeliveryDate: "2026-12-07", Notes: "DN-842-B" },
+  ],
+};
+
+const woo = {
+  id: 8204, number: "8204", status: "on-hold", date_created: "2026-12-09T11:00:00",
+  currency: "EUR", prices_include_tax: false,
+  billing: { company: "Muster Verlag GmbH", address_1: "Beispielweg 5", city: "Musterstadt",
+    postcode: "00005", country: "DE", email: "orders@example.org" },
+  line_items: [
+    { id: 51, name: "Leselampe", quantity: 2, subtotal: "100.00", total: "90.00",
+      total_tax: "17.10", taxes: [{ id: 1, subtotal: "19.00", total: "17.10" }] },
+    { id: 52, name: "Fachbuch", quantity: 2, subtotal: "40.00", total: "36.00",
+      total_tax: "2.52", taxes: [{ id: 2, subtotal: "2.80", total: "2.52" }] },
+  ],
+  tax_lines: [{ rate_id: 1, rate_percent: 19, tax_total: "17.10" },
+    { rate_id: 2, rate_percent: 7, tax_total: "2.52" }],
+  coupon_lines: [{ code: "trade10", discount: "14.00", discount_tax: "2.18" }],
+  discount_total: "14.00", total_tax: "19.62", total: "145.62",
+};
+
 // Supplemental billing records supply fields outside the vendor export.
 function supplement(name: string, vatId: string, routing: string) {
   const french = vatId.startsWith("FR");
@@ -60,6 +89,41 @@ function supplement(name: string, vatId: string, routing: string) {
 
 const rate = tito.receipt.tax / Number(tito.total_less_tax);
 export const packs = {
+  "exact-online": {
+    raw: exact, gross: exact.AmountFC, net: exact.AmountFC - exact.VATAmountFC,
+    input: {
+      seller: { name: "Demo Licht BV", vatId: "BE0000000196", email: "billing@example.com",
+        phone: "+32 2 000 0000", address: { line1: "Demostraat 1", city: "Brussel", postalCode: "1000", countryCode: "BE" } },
+      buyer: { name: exact.InvoiceToName, vatId: "BE0000000295", email: "accounts@example.org",
+        address: { line1: "Voorbeeldstraat 2", city: "Gent", postalCode: "9000", countryCode: "BE" } },
+      buyerReference: buildValidLeitwegId("991", "4204"), iban: "BE68539007547034",
+      invoiceNumber: String(exact.InvoiceNumber), orderReference: exact.YourRef,
+      actualDeliveryDate: exact.SalesInvoiceLines.map(line => line.DeliveryDate).sort().at(-1),
+      issueDate: exact.InvoiceDate, dueDate: exact.DueDate, currencyCode: exact.Currency,
+      lines: exact.SalesInvoiceLines.map(line => ({
+        id: line.LineNumber, name: line.Description + " - " + line.Notes,
+        description: "Deellevering " + line.DeliveryDate, quantity: line.Quantity,
+        unitPrice: line.NetPrice, taxPercent: line.VATPercentage * 100,
+      })),
+    },
+  },
+  woocommerce: {
+    raw: woo, gross: Number(woo.total), net: Number(woo.total) - Number(woo.total_tax),
+    input: {
+      ...supplement("Demo Buchhandel GmbH", "DE000000003", "4205"),
+      invoiceNumber: "DEMO-" + woo.number, orderReference: woo.number,
+      actualDeliveryDate: "2026-12-10", issueDate: "2026-12-10", dueDate: "2027-01-08", currencyCode: woo.currency,
+      buyer: { name: woo.billing.company, vatId: "DE000000004", email: woo.billing.email,
+        address: { line1: woo.billing.address_1, city: woo.billing.city,
+          postalCode: woo.billing.postcode, countryCode: woo.billing.country } },
+      lines: woo.line_items.map(item => ({
+        id: item.id, name: item.name, description: "Coupon " + woo.coupon_lines[0].code,
+        quantity: item.quantity, unitPrice: Number(item.subtotal) / item.quantity,
+        allowanceAmount: Number(item.subtotal) - Number(item.total),
+        taxPercent: woo.tax_lines.find(rate => rate.rate_id === item.taxes[0].id)!.rate_percent,
+      })),
+    },
+  },
   tito: {
     raw: tito, gross: Number(tito.total), net: Number(tito.total_less_tax),
     input: {

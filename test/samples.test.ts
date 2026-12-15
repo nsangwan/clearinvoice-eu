@@ -105,3 +105,26 @@ it.each(Object.entries(packs))("reproduces the verified %s invoice from its fixt
   const embedded = await extractFacturXFromPdf(await (await read("invoice-facturx.pdf")).bytes());
   expect(embedded.xml).toBe(cii);
 });
+
+it("retains the purchase order and both partial shipment references in Exact Online XML", async () => {
+  const { raw } = packs["exact-online"];
+  for (const file of ["invoice-ubl.xml", "invoice-xrechnung-cii.xml"]) {
+    const xml = await (await env.ASSETS.fetch(origin + "/samples/exact-online/" + file)).text();
+    expect(xml).toContain(raw.YourRef);
+    for (const line of raw.SalesInvoiceLines) {
+      expect(xml).toContain(line.Notes);
+      expect(xml).toContain(line.DeliveryDate);
+    }
+  }
+});
+
+it("allocates the WooCommerce basket coupon once across both VAT rates", async () => {
+  const { input, raw } = packs.woocommerce;
+  const { invoice } = await mapMessyInputToEn16931(input, { profile: "XRECHNUNG", allowAi: false });
+  expect(invoice.lines.map(line => line.allowanceAmount)).toEqual([10, 4]);
+  expect(invoice.lines.reduce((sum, line) => sum + (line.allowanceAmount ?? 0), 0)).toBe(Number(raw.discount_total));
+  expect(invoice.taxBreakdown).toMatchObject([
+    { taxPercent: 19, taxableAmount: 90, taxAmount: 17.1 },
+    { taxPercent: 7, taxableAmount: 36, taxAmount: 2.52 },
+  ]);
+});

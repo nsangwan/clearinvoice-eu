@@ -1,5 +1,6 @@
 import chargebee from "../public/samples/chargebee/validation-report.json";
 import clockify from "../public/samples/clockify/validation-report.json";
+import exactOnline from "../public/samples/exact-online/validation-report.json";
 import harvest from "../public/samples/harvest/validation-report.json";
 import hostaway from "../public/samples/hostaway/validation-report.json";
 import lightspeed from "../public/samples/lightspeed/validation-report.json";
@@ -17,10 +18,12 @@ import sumup from "../public/samples/sumup/validation-report.json";
 import teamwork from "../public/samples/teamwork/validation-report.json";
 import tito from "../public/samples/tito/validation-report.json";
 import toggl from "../public/samples/toggl/validation-report.json";
+import woocommerce from "../public/samples/woocommerce/validation-report.json";
 
 export const samplePacks = [
   chargebee,
   clockify,
+  exactOnline,
   harvest,
   hostaway,
   lightspeed,
@@ -38,4 +41,5 @@ export const samplePacks = [
   teamwork,
   tito,
   toggl,
+  woocommerce,
 ];
