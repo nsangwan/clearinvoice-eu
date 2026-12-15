@@ -53,6 +53,7 @@ import {
   renderDeERechnungGeneratorPage,
   renderFacturXValidatorPage,
   renderWhiteLabelPage,
+  renderSamplesPage,
   renderPricingPage,
   renderShopifyToZugferdPage,
   renderDiagnosticPage,
@@ -248,6 +249,10 @@ const routes = {
       }
       if (method === "GET" && pathname === "/de/e-rechnung-generator") {
         return htmlResponse(renderDeERechnungGeneratorPage(env));
+      }
+      if (method === "GET" && (pathname === "/samples" || pathname.startsWith("/samples/"))) {
+        const page = renderSamplesPage(env, url);
+        return page ? htmlResponse(page) : new Response("Sample pack not found", { status: 404 });
       }
       if (method === "GET" && pathname === "/white-label") {
         return htmlResponse(renderWhiteLabelPage(env, url.origin));

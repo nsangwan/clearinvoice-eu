@@ -1,3 +1,4 @@
+import { samplePacks } from "../sample-packs";
 import validationResults from "./validation-results.json";
 import vendorSamples from "./vendor-samples.json";
 import { compileUblXml, parseXmlToInvoice, recalculateInvoiceTotals } from "../engine";
@@ -102,12 +103,13 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     ],
   };
 
-  const vendorPage = opts.path === "/white-label";
+  const vendorPage = opts.path === "/white-label" || opts.path.startsWith("/samples");
   const navLinks = vendorPage ? [
     { href: "/", label: "Workbench" },
     { href: "/docs", label: "API docs" },
     { href: "/white-label", label: "White-label" },
-    { href: "#licenses", label: "Licensing" },
+    { href: "/samples", label: "Samples" },
+    { href: opts.path === "/white-label" ? "#licenses" : "/white-label#licenses", label: "Licensing" },
   ] :
     lang === "de"
       ? [
@@ -1339,6 +1341,7 @@ const vendorStyles = `
   .proof a { color:#b6d6ff; font-size:.9rem }
   .proof code { background:transparent; padding:0; color:#88edc4 }
   .proof hr { border:0; border-top:1px solid #334962; margin:1rem 0 }
+  .cta-grid { grid-template-columns:repeat(auto-fit,minmax(min(17rem,100%),1fr)) }
   .vendors { display:grid; grid-template-columns:repeat(6,1fr); gap:.5rem }
   .vendors button { padding:.65rem .2rem; text-align:center; display:block; font-size:.92rem; font-weight:650 }
   .vendors [aria-pressed=true] { background:var(--accent); color:white }
@@ -1390,6 +1393,11 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <h3>One MCP call or two REST requests</h3>
         <p><code>map_and_compile_einvoice</code><br>POST /api/v1/map → POST /api/v1/compile</p>
       </aside>
+    </section>
+    <section class="card">
+      <h2><a href="/samples">Verified invoice samples</a></h2>
+      <p>Download completed invoices and review the KoSIT and veraPDF results for each vendor.</p>
+      ${sampleDirectory()}
     </section>
     <section class="card">
       <h2>Test a Vendor Payload Live</h2>
@@ -1477,8 +1485,75 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
       { question: "Why does the demo show missing fields?",
         answer: "The demo maps raw sample data. Your integration supplies missing legal details such as seller contact information and buyer references before compilation. The validation results above cover completed samples." },
       { question: "How can we verify the results?",
-        answer: "Download the results above and email hello@pistacks.com for the matching sample files and validation reports. You can rerun KoSIT on the XML files and Mustang-CLI on the PDFs." },
+        answer: "Open a vendor sample to download the invoice files and validation report. You can rerun KoSIT on the XML files and Mustang-CLI on the PDFs." },
     ],
     polarCheckoutUrl, supportEmail: "hello@pistacks.com", bodyHtml, inlineScript,
+  });
+}
+
+function grossTotal(pack: typeof samplePacks[number]): string {
+  // The reports omit the currency. All sample UBL documents specify EUR.
+  return pack.totals.vendorGross.toFixed(2) + " EUR";
+}
+
+function sampleDirectory(): string {
+  return `<div class="cta-grid">${samplePacks.map(pack => `
+    <a class="cta-btn" href="/samples/${pack.slug}">
+      <span class="cta-title">${escapeHtml(pack.vendor)} →</span>
+      <span class="cta-desc">Gross total · ${grossTotal(pack)}</span>
+    </a>`).join("")}</div>`;
+}
+
+export function renderSamplesPage(env: Env, url: URL): string | undefined {
+  const path = url.pathname;
+  const pack = samplePacks.find(item => path === "/samples/" + item.slug);
+  if (!pack && path !== "/samples") return;
+  const title = pack ? pack.vendor + " invoice sample" : "Verified invoice samples";
+  const description = pack
+    ? "Download the same completed invoice as UBL, CII or Factur-X. The report distinguishes raw input issues from the final validation results."
+    : "Choose a vendor to download a sample invoice in three formats and inspect its validation report.";
+  const files = [
+    ["invoice-ubl.xml", "UBL XML", "XRechnung 3.0.2 · UBL 2.1"],
+    ["invoice-xrechnung-cii.xml", "CII XML", "XRechnung 3.0.2 · UN/CEFACT"],
+    ["invoice-facturx.pdf", "Factur-X PDF/A-3b", "PDF with embedded invoice XML"],
+    ["validation-report.json", "Validation report", "JSON · Input and output checks"],
+  ];
+  const bodyHtml = `
+    <section class="intro">
+      <div>
+        ${pack ? '<p><a href="/samples">← All samples</a></p>' : ""}
+        <h1>${escapeHtml(title)}</h1>
+        <p>${description}</p>
+        <strong>${pack ? "Gross total · " + grossTotal(pack) : samplePacks.length + " vendors · 4 files per pack"}</strong>
+      </div>
+      <aside class="proof">
+        <h2>Validation results · ${pack ? "Completed invoice" : "All sample packs"}</h2>
+        <h3>UBL ACCEPTED · CII ACCEPTED</h3>
+        <p>KoSIT 1.6.3 · XRechnung 3.0.2</p>
+        <hr>
+        <h3>PDF/A-3b VALID · 0 failed clauses</h3>
+        <p>Mustang-CLI 2.27.0 · veraPDF (ISO 19005-3)</p>
+      </aside>
+    </section>
+    <section class="card">
+      <h2>${pack ? "Download files" : "Browse by vendor"}</h2>
+      ${pack ? `<div class="plans">${files.map(([file, label, detail]) => `
+        <a class="cta-btn" href="${path}/${file}" download="${pack.slug}-${file}">
+          <span class="cta-title">↓ ${label}</span>
+          <span class="cta-desc">${detail}</span>
+        </a>`).join("")}</div>` : sampleDirectory()}
+    </section>
+    <section class="card vendor-plan">
+      <h2>Generate these formats from your billing data</h2>
+      <div class="plans">
+        <a class="cta-btn" href="/white-label">Explore the white-label API →</a>
+        <a class="cta-btn cta-primary" href="${escapeHtml(env.POLAR_CHECKOUT_URL)}" data-ops-upgrade="samples_pro_cta">Get Pro on Polar · $49/mo →</a>
+      </div>
+    </section>`;
+  return renderSeoShell({
+    path, title: title + " | ClearInvoice EU", description, bodyHtml,
+    includeBeacon: url.origin === CLEARINVOICE_CANONICAL_ORIGIN,
+    softwareName: "ClearInvoice EU", featureList: files.map(([, label]) => label),
+    polarCheckoutUrl: env.POLAR_CHECKOUT_URL, supportEmail: "hello@pistacks.com", faqs: [],
   });
 }

@@ -1,0 +1,237 @@
+{
+  "vendor": "Clockify",
+  "slug": "clockify",
+  "generatedAt": "2026-12-15T06:27:27.887Z",
+  "engineCommit": "a203de7",
+  "profile": "XRECHNUNG",
+  "docUrls": [
+    "https://docs.clockify.me/#tag/Invoice",
+    "https://docs.clockify.me/openapi.json"
+  ],
+  "rawLabel": "Clockify invoice JSON (InvoiceOverviewDtoV1, GET /v1/workspaces/{ws}/invoices/{id})",
+  "rawRun": {
+    "crashed": false,
+    "sourceKind": "clockify-json",
+    "errorCount": 12,
+    "errors": [
+      {
+        "ruleId": "BR-06",
+        "btCode": "BT-27",
+        "fieldPath": "seller.name",
+        "message": "An Invoice shall have a Seller name (BT-27)."
+      },
+      {
+        "ruleId": "BR-09",
+        "btCode": "BT-40",
+        "fieldPath": "seller.address.countryCode",
+        "message": "The Seller postal address shall have a valid ISO 3166-1 alpha-2 country code (BT-40)."
+      },
+      {
+        "ruleId": "BR-11",
+        "btCode": "BT-55",
+        "fieldPath": "buyer.address.countryCode",
+        "message": "The Buyer postal address shall have a valid ISO 3166-1 alpha-2 country code (BT-55)."
+      },
+      {
+        "ruleId": "BR-CO-26",
+        "btCode": "BT-31",
+        "fieldPath": "seller.vatId",
+        "message": "In order for the buyer to automatically identify a supplier, the Seller VAT identifier (BT-31), Seller legal registration identifier (BT-30), or Seller tax registration identifier (BT-32) shall be present."
+      },
+      {
+        "ruleId": "BR-S-02",
+        "btCode": "BT-31",
+        "fieldPath": "seller.vatId",
+        "message": "An Invoice that contains a Standard-rated ('S') item shall contain the Seller VAT identifier (BT-31) or Seller tax registration identifier (BT-32)."
+      },
+      {
+        "ruleId": "BR-DE-2",
+        "btCode": "BG-6",
+        "fieldPath": "seller.contact",
+        "message": "XRechnung 3.0 requires Seller contact group (BG-6) with contact name, phone, and email."
+      },
+      {
+        "ruleId": "BR-DE-3",
+        "btCode": "BT-37",
+        "fieldPath": "seller.address.city",
+        "message": "XRechnung BR-DE-3 requires Seller city (BT-37)."
+      },
+      {
+        "ruleId": "BR-DE-4",
+        "btCode": "BT-38",
+        "fieldPath": "seller.address.postalCode",
+        "message": "XRechnung BR-DE-4 requires Seller post code (BT-38)."
+      },
+      {
+        "ruleId": "BR-DE-8",
+        "btCode": "BT-52",
+        "fieldPath": "buyer.address.city",
+        "message": "XRechnung BR-DE-8 requires Buyer city (BT-52)."
+      },
+      {
+        "ruleId": "BR-DE-9",
+        "btCode": "BT-53",
+        "fieldPath": "buyer.address.postalCode",
+        "message": "XRechnung BR-DE-9 requires Buyer post code (BT-53)."
+      },
+      {
+        "ruleId": "BR-DE-15",
+        "btCode": "BT-10",
+        "fieldPath": "buyerReference",
+        "message": "XRechnung BR-DE-15 requires Buyer reference / Leitweg-ID (BT-10)."
+      },
+      {
+        "ruleId": "PEPPOL-EN16931-R010",
+        "btCode": "BT-49",
+        "fieldPath": "buyer.endpointId",
+        "message": "XRECHNUNG requires a buyer electronic address (BT-49) with a valid EAS scheme."
+      }
+    ],
+    "mappedLineCount": 3,
+    "mappedIssueDate": "2026-12-02",
+    "mappedSeller": "(empty)",
+    "mappedBuyer": "Stadt Musterhausen - Presse- und Öffentlichkeitsamt",
+    "mappedGross": 4339.93,
+    "mappedTaxPercents": [
+      19
+    ]
+  },
+  "rawUbl": null,
+  "adapterNotes": [
+    "Clockify money fields (unitPrice, amount, subtotal, taxAmount) are integer minor units (cents); divided by 100.",
+    "Clockify 'issuedDate' (not 'issueDate') and 'clientName' (not a client object) are vendor-specific keys."
+  ],
+  "mapped": {
+    "sourceKind": "erp-json",
+    "valid": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "errors": [],
+    "warnings": [],
+    "rulesPassed": [
+      "BR-01",
+      "BR-02",
+      "BR-03",
+      "BR-04",
+      "BR-05",
+      "BR-06",
+      "BR-07",
+      "BR-08",
+      "BR-09",
+      "BR-10",
+      "BR-11",
+      "BR-12",
+      "BR-13",
+      "BR-14",
+      "BR-15",
+      "BR-16",
+      "BR-21",
+      "BR-22",
+      "BR-23",
+      "BR-24",
+      "BR-25",
+      "BR-27",
+      "BR-49",
+      "BR-61",
+      "BR-CO-09",
+      "BR-CO-10",
+      "BR-CO-11",
+      "BR-CO-12",
+      "BR-CO-13",
+      "BR-CO-14",
+      "BR-CO-15",
+      "BR-CO-16",
+      "BR-CO-17",
+      "BR-CO-25",
+      "BR-CO-26",
+      "BR-DE-15",
+      "BR-DE-17",
+      "BR-DE-2",
+      "BR-DE-3",
+      "BR-DE-4",
+      "BR-DE-5",
+      "BR-DE-6",
+      "BR-DE-7",
+      "BR-DE-8",
+      "BR-DE-9",
+      "BR-IBAN-MOD97",
+      "BR-S-01",
+      "BR-S-02",
+      "BR-S-05",
+      "BR-S-08",
+      "BR-S-09",
+      "PEPPOL-EN16931-R010"
+    ],
+    "turns": [
+      "1:heuristic-parse:0"
+    ],
+    "humanInputGaps": [
+      "ADVISORY-B2B-BUYER-ID"
+    ],
+    "leitwegValid": true
+  },
+  "totals": {
+    "engine": {
+      "sumOfLineNetAmounts": 3647,
+      "taxExclusiveAmount": 3647,
+      "taxTotalAmount": 692.93,
+      "taxInclusiveAmount": 4339.93,
+      "payableAmount": 4339.93
+    },
+    "vatBreakdown": [
+      {
+        "cat": "S",
+        "pct": 19,
+        "taxable": 3647,
+        "tax": 692.93
+      }
+    ],
+    "vendorGross": 4339.93,
+    "vendorNet": 3647,
+    "grossMatchesVendor": true
+  },
+  "roundTrip": {
+    "ubl": {
+      "errors": []
+    },
+    "cii": {
+      "errors": []
+    },
+    "pdfEmbeddedXml": {
+      "fileName": "factur-x.xml",
+      "conformanceLevel": "XRECHNUNG",
+      "errors": []
+    }
+  },
+  "kosit": {
+    "validator": "KoSIT validator 1.6.3 + XRechnung 3.0.2 configuration 2026-08-31",
+    "ubl": {
+      "accepted": true,
+      "summary": "ACCEPTED (EN16931 XRechnung (UBL Invoice))",
+      "messages": []
+    },
+    "cii": {
+      "accepted": true,
+      "summary": "ACCEPTED (EN16931 XRechnung (CII))",
+      "messages": []
+    }
+  },
+  "files": {
+    "sampleInput": [
+      "sample-input.json"
+    ],
+    "supplement": "supplement.json",
+    "engineInput": "engine-input.json",
+    "ubl": "invoice-ubl.xml",
+    "cii": "invoice-xrechnung-cii.xml",
+    "pdf": "invoice-facturx.pdf"
+  },
+  "mustang": {
+    "version": "2.27.0",
+    "pdfA3b": "valid",
+    "embeddedXml": "valid",
+    "failedPdfAClauses": [],
+    "xmlErrors": [],
+    "summary": "embedded XML VALID; PDF/A-3b VALID"
+  }
+}

@@ -1,0 +1,35 @@
+import chargebee from "../public/samples/chargebee/validation-report.json";
+import clockify from "../public/samples/clockify/validation-report.json";
+import harvest from "../public/samples/harvest/validation-report.json";
+import hostaway from "../public/samples/hostaway/validation-report.json";
+import lightspeed from "../public/samples/lightspeed/validation-report.json";
+import lodgify from "../public/samples/lodgify/validation-report.json";
+import maxio from "../public/samples/maxio/validation-report.json";
+import mindbody from "../public/samples/mindbody/validation-report.json";
+import paddle from "../public/samples/paddle/validation-report.json";
+import polar from "../public/samples/polar/validation-report.json";
+import prestashop from "../public/samples/prestashop/validation-report.json";
+import recurly from "../public/samples/recurly/validation-report.json";
+import scoro from "../public/samples/scoro/validation-report.json";
+import sumup from "../public/samples/sumup/validation-report.json";
+import teamwork from "../public/samples/teamwork/validation-report.json";
+import toggl from "../public/samples/toggl/validation-report.json";
+
+export const samplePacks = [
+  chargebee,
+  clockify,
+  harvest,
+  hostaway,
+  lightspeed,
+  lodgify,
+  maxio,
+  mindbody,
+  paddle,
+  polar,
+  prestashop,
+  recurly,
+  scoro,
+  sumup,
+  teamwork,
+  toggl,
+];
