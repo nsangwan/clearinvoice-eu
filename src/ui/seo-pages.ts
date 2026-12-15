@@ -1566,7 +1566,7 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
     <section class="card">
       <h2>${pack ? "Download files" : "Browse by vendor"}</h2>
       ${pack ? `<div class="plans">${files.map(([file, label, detail]) => `
-        <a class="cta-btn" href="${path}/${file}" download="${pack.slug}-${file}">
+        <a class="cta-btn" href="${path}/${file}" download="${pack.slug}-${file}" data-ops-stage="proof_click" data-ops-context="samples:${pack.slug}:${file}">
           <span class="cta-title">↓ ${label}</span>
           <span class="cta-desc">${detail}</span>
         </a>`).join("")}</div>` : sampleDirectory()}

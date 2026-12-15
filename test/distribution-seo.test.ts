@@ -335,6 +335,35 @@ describe("Interactive diagnostics and post-run checkout", () => {
     }
   });
 
+  it("links validation errors to editable fields and preserves missing currencies", async () => {
+    const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/")).text();
+    for (const [rule, id] of Object.entries({
+      "BR-02": "ed-invoice-number", "BR-05": "ed-currency", "BR-06": "ed-seller-name",
+      "BR-08": "ed-seller-country", "BR-10": "ed-buyer-country", "BR-16": "ed-lines",
+    })) {
+      expect(html).toContain(`"${rule}": "${id}"`);
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(html).toContain('class="jump-field-btn" data-target-field=');
+    expect(html).toContain('selectTab(document.getElementById("tab-editor"))');
+    expect(html).toContain("target.focus({ preventScroll: true })");
+    expect(html).toMatch(/id="ed-currency"[^>]*placeholder="EUR"/);
+    expect(html).toContain('document.getElementById("ed-currency").value = inv.currencyCode ?? ""');
+    expect(html).not.toContain('inv.currencyCode || "EUR"');
+  });
+
+  it("recognizes reformatted samples and clears sample status on editor and line edits", async () => {
+    const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/")).text();
+    expect(html).toContain("isSample = matchesSample(rawText)");
+    expect(html).toContain("jsonPresets.includes(canonicalJson(JSON.parse(rawText)))");
+    expect(html).toContain('const editorForm = document.getElementById("field-editor-form")');
+    expect(html).toMatch(/function markEdited\(\) \{\s*currentIsSample = false/);
+    for (const event of ["input", "change"]) {
+      expect(html).toContain(`editorForm.addEventListener("${event}", markEdited)`);
+    }
+    expect(html.match(/isSample: currentIsSample, invoice: edited/g)).toHaveLength(2);
+  });
+
   it("places one direct Polar CTA in verification results and tracks its context", async () => {
     const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/")).text();
     const panel = html.slice(html.indexOf('id="verification-banner"'), html.indexOf('class="totals-box"'));

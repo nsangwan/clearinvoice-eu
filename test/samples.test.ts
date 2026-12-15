@@ -65,7 +65,10 @@ it.each(vendors)("serves four nonempty verified assets for %s", async vendor => 
     expect(asset.headers.get("content-type")).toContain(mime);
     const bytes = await asset.bytes();
     expect(bytes.length).toBeGreaterThan(0);
-    expect(html).toContain(`href="/samples/${vendor}/${file}" download`);
+    const link = html.match(/<a [^>]+>/g)?.find(tag => tag.includes(`href="/samples/${vendor}/${file}"`));
+    expect(link).toContain(`download="${vendor}-${file}"`);
+    expect(link).toContain('data-ops-stage="proof_click"');
+    expect(link).toContain(`data-ops-context="samples:${vendor}:${file}"`);
     if (file === "invoice-ubl.xml") {
       expect(new TextDecoder().decode(bytes)).toContain("<cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>");
     }

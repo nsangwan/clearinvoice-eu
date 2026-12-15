@@ -777,6 +777,13 @@ describe("Implementation sales and funnel integrity", () => {
 
   it("guards the single package tracker against the beacon’s delegated click handler", async () => {
     const html = await (await exports.default.fetch(origin + "/setup")).text();
+    const samples = html.match(/<a [^>]*href="\/samples"[^>]*>/g) ?? [];
+    expect(samples).toHaveLength(2);
+    for (const link of samples) {
+      expect(link).toContain('data-ops-stage="proof_click"');
+      expect(link).toContain('data-ops-context="setup:sample_pack"');
+      expect(link).not.toMatch(/data-ops-upgrade|lead_intent|upgrade_click/);
+    }
     const links = html.match(/<a [^>]*href="https:\/\/buy\.polar\.sh\/[^>]+>/g) ?? [];
     expect(links).toHaveLength(3);
     for (const [index, slug] of ["starter", "multi-format", "automated"].entries()) {

@@ -366,7 +366,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       gap: 0.45rem;
       margin-block: 0.5rem 0.75rem;
     }
-    .chip-btn {
+    .chip-btn, .jump-field-btn {
       appearance: none;
       background: var(--surface);
       border: 1px solid #93b4f8;
@@ -379,7 +379,9 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       min-block-size: 44px;
       text-align: start;
     }
-    .chip-btn:hover { background: #dbe8ff; }
+    .jump-field-btn { margin-block-start: 0.5rem; }
+    .field-highlight { box-shadow: 0 0 0 5px #fbbf24; }
+    .chip-btn:hover, .jump-field-btn:hover { background: #dbe8ff; }
 
     #billing {
       background: var(--surface);
@@ -972,7 +974,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
               <div class="field">
                 <label for="ed-currency">Currency ISO 4217 (BT-5) *</label>
                 <span class="hint">3-letter settlement currency (e.g. EUR, SEK, PLN)</span>
-                <input type="text" id="ed-currency" name="currencyCode" required maxlength="3" autocorrect="off" autocapitalize="characters" spellcheck="false">
+                <input type="text" id="ed-currency" name="currencyCode" placeholder="EUR" required maxlength="3" autocorrect="off" autocapitalize="characters" spellcheck="false">
               </div>
               <div class="field">
                 <label for="ed-buyer-ref">Buyer Reference / German Leitweg-ID (BT-10)</label>
@@ -987,6 +989,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
                 <label for="ed-seller-name">Seller Legal Name (BT-27) *</label>
                 <span class="hint">Official supplier name registered for VAT</span>
                 <input type="text" id="ed-seller-name" name="sellerName" required>
+              </div>
+              <div class="field">
+                <label for="ed-seller-country">Seller Country Code (BT-40) *</label>
+                <span class="hint">Two-letter ISO code, e.g. DE or FR</span>
+                <input type="text" id="ed-seller-country" name="sellerCountry" required maxlength="2" autocapitalize="characters" spellcheck="false">
               </div>
               <div class="field">
                 <label for="ed-seller-vat">Seller EU VAT ID (BT-31)</label>
@@ -1013,6 +1020,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
                 <input type="text" id="ed-buyer-name" name="buyerName" required>
               </div>
               <div class="field">
+                <label for="ed-buyer-country">Buyer Country Code (BT-55) *</label>
+                <span class="hint">Two-letter ISO code, e.g. DE or FR</span>
+                <input type="text" id="ed-buyer-country" name="buyerCountry" required maxlength="2" autocapitalize="characters" spellcheck="false">
+              </div>
+              <div class="field">
                 <label for="ed-buyer-vat">Buyer EU VAT ID (BT-48)</label>
                 <span class="hint">Buyer VAT registration for B2B Reverse Charge / Intra-EU</span>
                 <input type="text" id="ed-buyer-vat" name="buyerVat" autocorrect="off" autocapitalize="characters" spellcheck="false">
@@ -1030,7 +1042,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
             </div>
 
             <div class="section-label">Invoice Line Items (BG-25)</div>
-            <div tabindex="0" role="region" aria-labelledby="lines-table-caption" class="table-wrapper">
+            <div id="ed-lines" tabindex="0" role="region" aria-labelledby="lines-table-caption" class="table-wrapper">
               <table class="data-table">
                 <caption id="lines-table-caption">Editable EN 16931 Invoice Lines (UN/ECE Rec 20 Units &amp; Net Amounts)</caption>
                 <thead>
@@ -1318,6 +1330,37 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       document.getElementById("post-run-pro").hidden = false;
     }
 
+    const ruleFields = {
+      "BR-02": "ed-invoice-number", "BR-03": "ed-issue-date", "BR-05": "ed-currency",
+      "BR-06": "ed-seller-name", "BR-07": "ed-buyer-name",
+      "BR-08": "ed-seller-country", "BR-09": "ed-seller-country",
+      "BR-10": "ed-buyer-country", "BR-11": "ed-buyer-country",
+      "BR-DE-2": "ed-seller-phone", "BR-DE-6": "ed-seller-phone",
+      "BR-DE-7": "ed-seller-email", "BR-DE-15": "ed-buyer-ref",
+      "BR-DE-17": "ed-iban", "BR-61": "ed-iban", "BR-IBAN-MOD97": "ed-iban",
+      "BR-16": "ed-lines", "BR-21": "ed-lines", "BR-22": "ed-lines",
+      "BR-23": "ed-lines", "BR-24": "ed-lines", "BR-25": "ed-lines",
+      "BR-26": "ed-lines", "BR-27": "ed-lines",
+    };
+
+    function editorField(err) {
+      // The local validator also uses BR-DE-17 for Leitweg-ID checks.
+      if (err.fieldPath === "buyerReference") return "ed-buyer-ref";
+      if (err.fieldPath === "payment" || err.fieldPath?.startsWith("payment.")) return "ed-iban";
+      return Object.hasOwn(ruleFields, err.ruleId) ? ruleFields[err.ruleId] : null;
+    }
+
+    document.getElementById("rule-cards-container").addEventListener("click", (event) => {
+      const button = event.target.closest(".jump-field-btn");
+      if (!button) return;
+      const target = document.getElementById(button.dataset.targetField);
+      selectTab(document.getElementById("tab-editor"));
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.add("field-highlight");
+      setTimeout(() => target.classList.remove("field-highlight"), 1600);
+    });
+
     function renderState(data) {
       if (data.invoice) currentInvoice = data.invoice;
       if (data.validation) currentValidation = data.validation;
@@ -1326,7 +1369,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
       const inv = currentInvoice;
       const rep = currentValidation;
-      const ccy = inv.currencyCode || "EUR";
+      const ccy = inv.currencyCode ?? "";
 
       // Banner
       const banner = document.getElementById("verification-banner");
@@ -1353,6 +1396,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       const cardsEl = document.getElementById("rule-cards-container");
       cardsEl.innerHTML = "";
       for (const err of rep.errors) {
+        const field = editorField(err);
         const card = document.createElement("div");
         card.className = "rule-card";
         card.innerHTML = \`
@@ -1364,6 +1408,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           </div>
           <div>\${escapeClient(err.message)}</div>
           <div class="rule-fix">Deterministic Fix: \${escapeClient(err.remediation || err.fixSuggestion)}</div>
+          \${field ? \`<button type="button" class="jump-field-btn" data-target-field="\${field}">Fix field →</button>\` : ""}
         \`;
         cardsEl.appendChild(card);
       }
@@ -1390,13 +1435,15 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       // Field Editor
       document.getElementById("ed-invoice-number").value = inv.invoiceNumber || "";
       document.getElementById("ed-issue-date").value = inv.issueDate || "";
-      document.getElementById("ed-currency").value = inv.currencyCode || "EUR";
+      document.getElementById("ed-currency").value = inv.currencyCode ?? "";
       document.getElementById("ed-buyer-ref").value = inv.buyerReference || "";
       document.getElementById("ed-seller-name").value = inv.seller?.name || "";
+      document.getElementById("ed-seller-country").value = inv.seller?.address?.countryCode ?? "";
       document.getElementById("ed-seller-vat").value = inv.seller?.vatId || "";
       document.getElementById("ed-seller-phone").value = inv.seller?.contact?.phone || "";
       document.getElementById("ed-seller-email").value = inv.seller?.contact?.email || "";
       document.getElementById("ed-buyer-name").value = inv.buyer?.name || "";
+      document.getElementById("ed-buyer-country").value = inv.buyer?.address?.countryCode ?? "";
       document.getElementById("ed-buyer-vat").value = inv.buyer?.vatId || "";
       document.getElementById("ed-buyer-siret").value = inv.buyer?.legalRegistrationId || "";
       document.getElementById("ed-iban").value = inv.payment?.iban || "";
@@ -1464,6 +1511,9 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       const bref = document.getElementById("ed-buyer-ref").value.trim();
       if (bref) next.buyerReference = bref; else delete next.buyerReference;
 
+      next.seller ??= {};
+      next.seller.address ??= {};
+      next.seller.address.countryCode = document.getElementById("ed-seller-country").value.trim().toUpperCase();
       next.seller.name = document.getElementById("ed-seller-name").value.trim();
       const svat = document.getElementById("ed-seller-vat").value.trim();
       if (svat) next.seller.vatId = svat; else delete next.seller.vatId;
@@ -1477,6 +1527,9 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         if (semail) next.seller.contact.email = semail; else delete next.seller.contact.email;
       }
 
+      next.buyer ??= {};
+      next.buyer.address ??= {};
+      next.buyer.address.countryCode = document.getElementById("ed-buyer-country").value.trim().toUpperCase();
       next.buyer.name = document.getElementById("ed-buyer-name").value.trim();
       const bvat = document.getElementById("ed-buyer-vat").value.trim();
       if (bvat) next.buyer.vatId = bvat; else delete next.buyer.vatId;
@@ -1515,10 +1568,34 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
 
     let currentIsSample = false;
+    const editorForm = document.getElementById("field-editor-form");
+    // Input and change bubble from dynamically rendered line items too.
+    function markEdited() {
+      currentIsSample = false;
+    }
+    editorForm.addEventListener("input", markEdited);
+    editorForm.addEventListener("change", markEdited);
+
     let activeMap;
     window.addEventListener("pagehide", () => activeMap?.abort());
     const presets = [JSON.stringify(SAMPLES.stripe, null, 2), JSON.stringify(SAMPLES.shopify, null, 2), SAMPLES.brokenXrechnungXml.trim()];
-    async function runMapPayload(rawText, preserveXmlErrors = false, isSample = presets.includes(rawText.trim())) {
+    function canonicalJson(value) {
+      return JSON.stringify(value, (_, item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+        return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+      });
+    }
+    const jsonPresets = [SAMPLES.stripe, SAMPLES.shopify].map(canonicalJson);
+    function matchesSample(rawText) {
+      if (presets.includes(rawText.trim())) return true;
+      try {
+        return jsonPresets.includes(canonicalJson(JSON.parse(rawText)));
+      } catch {
+        return false;
+      }
+    }
+
+    async function runMapPayload(rawText, preserveXmlErrors = false, isSample = matchesSample(rawText)) {
       activeMap?.abort();
       const controller = activeMap = new AbortController();
       const btn = document.getElementById("run-map-btn");
@@ -1673,7 +1750,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       );
     }
 
-    document.getElementById("field-editor-form").addEventListener("submit", (e) => {
+    editorForm.addEventListener("submit", (e) => {
       e.preventDefault();
       submitValidation(true);
     });
