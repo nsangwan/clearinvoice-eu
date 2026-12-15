@@ -1,0 +1,115 @@
+{
+  "engineCommit": "67ad5f4efda5332a37e12e060698c137351374df",
+  "xmlValidator": "KoSIT 1.6.3 / XRechnung 3.0.2",
+  "pdfValidator": "Mustang-CLI 2.27.0 / veraPDF ISO 19005-3",
+  "completedSamples": {
+    "Harvest": {
+      "UBL 2.1": {
+        "assessment": "accept",
+        "sha256": "28702c1dfd1689cdddda3dce492316d9e225ca7a3dc8f40d3d59f880d64c2fab"
+      },
+      "UN/CEFACT CII": {
+        "assessment": "accept",
+        "sha256": "430147792df1242f3066846ce0593695e7e08eee08a68db4cb13e3e57e79b81d"
+      },
+      "Factur-X PDF/A-3b": {
+        "status": "valid",
+        "passedRules": 146,
+        "failedRules": 0,
+        "passedChecks": 3135,
+        "failedChecks": 0,
+        "sha256": "8759e0a0af5b573d1fd2655e63e56f1e701b013f205b28cf55c4f74bfe873f0c"
+      }
+    },
+    "Clockify": {
+      "UBL 2.1": {
+        "assessment": "accept",
+        "sha256": "673bad3589992e13efe0d5eb85e38909a7a18f3da4752dd86782cc4c921d603e"
+      },
+      "UN/CEFACT CII": {
+        "assessment": "accept",
+        "sha256": "38899c5ff3266ed8700d8a10244a66b56cc275257145489f67dbb3efac8db7e5"
+      },
+      "Factur-X PDF/A-3b": {
+        "status": "valid",
+        "passedRules": 146,
+        "failedRules": 0,
+        "passedChecks": 2940,
+        "failedChecks": 0,
+        "sha256": "65d8db1af324abb03acd410ecca7852e0327d231916e3ce0bb3051f8e99f6b97"
+      }
+    },
+    "Lightspeed": {
+      "UBL 2.1": {
+        "assessment": "accept",
+        "sha256": "f96b45ee575fed14d336fab7f5718799d49754dd72376839e5a452e440e46069"
+      },
+      "UN/CEFACT CII": {
+        "assessment": "accept",
+        "sha256": "d84adef72e52465760b1ef395f237599cd41ffe76481a09887550c471f0cb69a"
+      },
+      "Factur-X PDF/A-3b": {
+        "status": "valid",
+        "passedRules": 146,
+        "failedRules": 0,
+        "passedChecks": 3020,
+        "failedChecks": 0,
+        "sha256": "c04de91d5f9eb3401011ee7c82efd59b574a678b73f6e438e869f685db9b546d"
+      }
+    },
+    "Polar": {
+      "UBL 2.1": {
+        "assessment": "accept",
+        "sha256": "3c63e7431e6152ddbc3507a8d6f98ab887871e8e7261a90afecb109734b82330"
+      },
+      "UN/CEFACT CII": {
+        "assessment": "accept",
+        "sha256": "e1365486b8dbd59259006841ad2a23a951851f21ce1933d56f9280a4d174e567"
+      },
+      "Factur-X PDF/A-3b": {
+        "status": "valid",
+        "passedRules": 146,
+        "failedRules": 0,
+        "passedChecks": 2829,
+        "failedChecks": 0,
+        "sha256": "1250a10e00dfc09befce531d7cc385b80f7f69ab1b57d79a1d0851a9bb8ed094"
+      }
+    },
+    "Lodgify": {
+      "UBL 2.1": {
+        "assessment": "accept",
+        "sha256": "9f8a523ed98a641132b2d23abbb52c3b52217160c9fe70cbd00790fea77910aa"
+      },
+      "UN/CEFACT CII": {
+        "assessment": "accept",
+        "sha256": "44922f569d32c1dc9e2c99dc4e1c6ca9ee7f92080f9cc845f045ab7f0f677655"
+      },
+      "Factur-X PDF/A-3b": {
+        "status": "valid",
+        "passedRules": 146,
+        "failedRules": 0,
+        "passedChecks": 3008,
+        "failedChecks": 0,
+        "sha256": "dee70db4870110823f9b1776657a183dd31cc80c8375f33768fe3842644c5881"
+      }
+    },
+    "PrestaShop": {
+      "UBL 2.1": {
+        "assessment": "accept",
+        "sha256": "3668de201d90355a155f7e4304b73509ab79cc328ec83e749a7b449ae653a8a5"
+      },
+      "UN/CEFACT CII": {
+        "assessment": "accept",
+        "sha256": "5b93408b8887b08d349bb26d0490d2cd7f5a54268cb1af59a48b89799bb10f6a"
+      },
+      "Factur-X PDF/A-3b": {
+        "status": "valid",
+        "passedRules": 146,
+        "failedRules": 0,
+        "passedChecks": 2844,
+        "failedChecks": 0,
+        "sha256": "442f7fd82b0c55c2de44d7cfa16d4e296962869e0e866e3f07021a6b1007dffd"
+      }
+    }
+  }
+}

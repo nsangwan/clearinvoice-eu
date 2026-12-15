@@ -49,6 +49,7 @@ import {
 import {
   renderDeERechnungGeneratorPage,
   renderFacturXValidatorPage,
+  renderWhiteLabelPage,
   renderPricingPage,
   renderShopifyToZugferdPage,
   renderDiagnosticPage,
@@ -190,6 +191,9 @@ const routes = {
       }
       if (method === "GET" && pathname === "/de/e-rechnung-generator") {
         return htmlResponse(renderDeERechnungGeneratorPage(env));
+      }
+      if (method === "GET" && pathname === "/white-label") {
+        return htmlResponse(renderWhiteLabelPage(env, url.origin));
       }
       if (method === "GET" && pathname === "/pricing") {
         return htmlResponse(renderPricingPage(env));
@@ -682,6 +686,7 @@ const routes = {
           const body = (await request.json().catch(() => null)) as {
             input?: unknown;
             profile?: InvoiceProfile;
+            allowAi?: boolean;
             autoRepairXmlMath?: boolean;
           } | null;
 
@@ -700,7 +705,7 @@ const routes = {
           const mapped = await mapMessyInputToEn16931(body.input, {
             profile: body.profile ?? "FACTUR-X",
             ai: env.AI,
-            allowAi: check.allowAi,
+            allowAi: check.allowAi && body.allowAi !== false,
             autoRepairXmlMath: body.autoRepairXmlMath,
           });
 

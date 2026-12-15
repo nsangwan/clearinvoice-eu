@@ -42,6 +42,11 @@ function renderShell(params: {
       sub: "Validate CII, UBL & JSON",
     },
     {
+      href: "/white-label",
+      label: "White-label",
+      sub: "Vendor licensing & live samples",
+    },
+    {
       href: "/pricing",
       label: "Pricing ($49/mo Pro)",
       sub: "25 free/mo & 10,000 Pro quota",

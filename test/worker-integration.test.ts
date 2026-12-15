@@ -1,3 +1,4 @@
+import samples from "../src/ui/vendor-samples.json";
 import { describe, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
@@ -566,8 +567,28 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
   });
 });
 
+describe("White-label vendor samples", () => {
+  it.each([
+    ["Harvest", 6960.31], ["Clockify", 4339.93], ["Lightspeed", 7622.33],
+    ["Polar", 2998.80], ["Lodgify", 803.80], ["PrestaShop", 151.73],
+  ] as const)("maps %s gross and reports missing legal details", async (vendor, gross) => {
+    const response = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input: samples[vendor], profile: "XRECHNUNG", allowAi: false }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      usedWorkersAi: false,
+      sourceKind: vendor.toLowerCase() + (vendor === "PrestaShop" ? "-xml" : "-json"),
+      invoice: { totals: { taxInclusiveAmount: gross } },
+      humanInputGaps: expect.arrayContaining([expect.objectContaining({ btCode: "BG-6" })]),
+    });
+  });
+});
+
 describe("HEAD routing", () => {
-  it.each(["/", "/icon.svg", "/favicon.svg", "/.well-known/mcp.json", "/llms.txt", "/sitemap.xml",
+  it.each(["/", "/white-label", "/icon.svg", "/favicon.svg", "/.well-known/mcp.json", "/llms.txt", "/sitemap.xml",
     "/stripe-to-xrechnung", "/de/e-rechnung-generator", "/docs", "/robots.txt"])("mirrors GET %s without a body", async path => {
     const url = "https://clearinvoice.example" + path;
     const get = await exports.default.fetch(url);

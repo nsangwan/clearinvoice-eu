@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.nsangwan/clearinvoice-eu",
   "title": "ClearInvoice EU — EN 16931, XRechnung, Factur-X & Peppol Compiler",
-  "description": "Validate EN 16931 invoices (41 rules) & compile Peppol UBL, XRechnung CII & Factur-X PDF/A-3.",
-  "version": "1.0.1",
+  "description": "KoSIT-verified XRechnung, veraPDF-valid Factur-X PDF/A-3b and 6 native vendor mappers.",
+  "version": "1.0.2",
   "websiteUrl": "https://clearinvoice.preps.in",
   "icons": [
     {

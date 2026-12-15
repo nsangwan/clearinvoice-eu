@@ -1,3 +1,4 @@
+import registry from "../server.json";
 import { describe, expect, it } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import {
@@ -13,8 +14,39 @@ function extractJsonLd(html: string): any {
 }
 
 describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & IndexNow", () => {
+  it("publishes a concise v1.0.2 registry entry", () => {
+    expect(registry.version).toBe("1.0.2");
+    expect(registry.description.length).toBeLessThanOrEqual(100);
+    expect(registry.description).toMatch(/KoSIT.*veraPDF.*6 native vendor mappers/);
+  });
+
+  it("links the vendor page and publishes validation evidence and both licenses", async () => {
+    const home = await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN);
+    expect(await home.text()).toContain('href="/white-label"');
+    const page = await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/white-label");
+    const html = await page.text();
+    for (const term of ["KoSIT 1.6.3", "Mustang-CLI 2.27.0", "0 failed clauses", "€2,000–€10,000/yr", "$49/mo", "humanInputGaps"]) {
+      expect(html).toContain(term);
+    }
+    const results = /href="data:application\/json;charset=utf-8,([^"]+)"/.exec(html);
+    const report = JSON.parse(decodeURIComponent(results![1]));
+    expect(Object.keys(report.completedSamples)).toHaveLength(6);
+    for (const sample of Object.values(report.completedSamples)) {
+      expect(sample).toMatchObject({
+        "UBL 2.1": { assessment: "accept" },
+        "UN/CEFACT CII": { assessment: "accept" },
+        "Factur-X PDF/A-3b": { failedRules: 0, failedChecks: 0 },
+      });
+    }
+  });
+
   it("40. renders /stripe-to-xrechnung, /shopify-to-zugferd, /factur-x-validator, and /pricing with canonicals, JSON-LD, 1-click samples & Polar CTA", async () => {
     const routes = [
+      {
+        path: "/white-label",
+        expectedSampleHref: "mailto:hello@preps.in",
+        keyword: "Test a Vendor Payload Live",
+      },
       {
         path: "/stripe-to-xrechnung",
         expectedSampleHref: "/?sample=stripe&amp;profile=XRECHNUNG",
@@ -94,6 +126,8 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
       expect(res.headers.get("Content-Type")).toContain("application/json");
       const manifest = (await res.json()) as any;
+      expect(manifest.version).toBe(registry.version);
+      expect(manifest.description).toBe(registry.description);
       expect(manifest.name).toBe("clearinvoice-eu");
       expect(manifest.publisher.name).toBe("PiStack");
       expect(manifest.transport.type).toBe("streamable-http");
@@ -115,6 +149,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(llmsRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(llmsRes.headers.get("Content-Type")).toContain("text/plain");
     const llmsTxt = await llmsRes.text();
+    expect(llmsTxt).toContain(`${CLEARINVOICE_CANONICAL_ORIGIN}/white-label`);
     expect(llmsTxt).toContain("# ClearInvoice EU");
     expect(llmsTxt).toContain("https://clearinvoice.preps.in/mcp");
     expect(llmsTxt).toContain("validate_en16931_invoice");
@@ -143,6 +178,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(sitemapRes.status).toBe(200);
     expect(sitemapRes.headers.get("Content-Type")).toContain("application/xml");
     const sitemapXml = await sitemapRes.text();
+    expect(sitemapXml).toContain(`<loc>${CLEARINVOICE_CANONICAL_ORIGIN}/white-label</loc>`);
     expect(sitemapXml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
 
     for (const entry of CLEARINVOICE_SITEMAP_ENTRIES) {

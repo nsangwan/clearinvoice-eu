@@ -727,6 +727,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     <div class="topbar-actions">
       <span id="quota-indicator" class="quota-pill" role="status">Sandbox Ledger: 25 / 25 free compiles available</span>
       <a class="nav-btn" href="/de/e-rechnung-generator">DE: E-Rechnung 2027</a>
+      <a class="nav-btn" href="/white-label">White-label</a>
       <a class="nav-btn" href="/pricing">Pricing ($49/mo Pro)</a>
       <a class="nav-btn" href="/docs">Read REST &amp; MCP API Docs</a>
       <button type="button" id="open-api-modal-btn" class="btn btn-dark">

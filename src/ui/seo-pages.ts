@@ -1,3 +1,5 @@
+import validationResults from "./validation-results.json";
+import vendorSamples from "./vendor-samples.json";
 import { compileUblXml, parseXmlToInvoice, recalculateInvoiceTotals } from "../engine";
 import {
   SAMPLE_BROKEN_XRECHNUNG_XML,
@@ -36,6 +38,7 @@ export interface SeoShellOptions {
   supportEmail: string;
   bodyHtml: string;
   inlineScript?: string;
+  includeBeacon?: boolean;
 }
 
 export function renderSeoShell(opts: SeoShellOptions): string {
@@ -79,6 +82,10 @@ export function renderSeoShell(opts: SeoShellOptions): string {
             availability: "https://schema.org/InStock",
             url: opts.polarCheckoutUrl,
           },
+          ...(opts.path === "/white-label" ? [{
+            "@type": "AggregateOffer", name: "White-Label Vendor License",
+            lowPrice: "2000", highPrice: "10000", priceCurrency: "EUR", url: canonicalUrl + "#licenses",
+          }] : []),
         ],
       },
       {
@@ -95,7 +102,13 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     ],
   };
 
-  const navLinks =
+  const vendorPage = opts.path === "/white-label";
+  const navLinks = vendorPage ? [
+    { href: "/", label: "Workbench" },
+    { href: "/docs", label: "API docs" },
+    { href: "/white-label", label: "White-label" },
+    { href: "#licenses", label: "Licensing" },
+  ] :
     lang === "de"
       ? [
           { href: "/", label: "Live EN 16931 Workbench öffnen" },
@@ -103,6 +116,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
           { href: "/stripe-to-xrechnung", label: "Stripe → XRechnung" },
           { href: "/shopify-to-zugferd", label: "Shopify → ZUGFeRD" },
           { href: "/factur-x-validator", label: "41-Regel Validator" },
+          { href: "/white-label", label: "White-label" },
           { href: "/pricing", label: "Preise ($49/Monat Pro)" },
           { href: "/docs", label: "REST & MCP API" },
         ]
@@ -112,6 +126,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
           { href: "/shopify-to-zugferd", label: "Shopify → ZUGFeRD PDF/A-3" },
           { href: "/factur-x-validator", label: "41-Rule Factur-X Validator" },
           { href: "/de/e-rechnung-generator", label: "Deutsch: E-Rechnung 2027" },
+          { href: "/white-label", label: "White-label" },
           { href: "/pricing", label: "Pricing ($49/mo Pro)" },
           { href: "/docs", label: "REST & MCP API" },
         ];
@@ -139,6 +154,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(opts.title)}</title>
@@ -429,10 +445,11 @@ export function renderSeoShell(opts: SeoShellOptions): string {
       background: var(--surface);
     }
     footer nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.85rem; margin-block-top: 0.6rem; }
+    ${vendorPage ? vendorStyles : ""}
   </style>
 </head>
 <body>
-  <div class="deadline-banner" role="region" aria-label="${
+  ${vendorPage ? "" : `<div class="deadline-banner" role="region" aria-label="${
     lang === "de" ? "Gesetzlicher Frist-Hinweis E-Rechnungspflicht 2027" : "Statutory Mandate Countdown"
   }">
     <span>${
@@ -444,6 +461,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     lang === "de" ? "ClearInvoice EU Pro freischalten ($49/Monat) →" : "Unlock ClearInvoice EU Pro ($49/mo) →"
   }</a>
   </div>
+`}
   <header class="topbar">
     <a class="brand" href="/">
       <span class="brand-mark" aria-hidden="true">CI</span>
@@ -466,7 +484,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
   <main>
     ${opts.bodyHtml}
 
-    <section class="pro-banner" aria-labelledby="pro-upgrade-heading">
+    ${vendorPage ? "" : `<section class="pro-banner" aria-labelledby="pro-upgrade-heading">
       <div>
         <h2 id="pro-upgrade-heading">${
           lang === "de"
@@ -491,6 +509,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
       </a>
     </section>
 
+`}
     ${faqSectionHtml}
   </main>
   <footer>
@@ -513,7 +532,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     </nav>
   </footer>
   ${opts.inlineScript ? `<script type="module">${opts.inlineScript}</script>` : ""}
-  <script defer src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"></script>
+  ${opts.includeBeacon === false ? "" : '<script defer src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"></script>'}
 </body>
 </html>`;
 }
@@ -1303,5 +1322,163 @@ export function renderDiagnosticPage(path: keyof typeof diagnostics, env: Env): 
     faqs: [{ question: page.question, answer: page.answer }],
     polarCheckoutUrl: env.POLAR_CHECKOUT_URL, supportEmail: env.SUPPORT_EMAIL || "hello@preps.in",
     bodyHtml, inlineScript,
+  });
+}
+
+const vendorStyles = `
+  .intro, .plans { display:grid; grid-template-columns:1.1fr 1fr; gap:2rem; align-items:center }
+  .intro { margin:2.5rem auto }
+  .intro h1 { text-wrap:balance; font-size:clamp(2rem,4vw,3rem); letter-spacing:-.04em; line-height:1.08 }
+  .intro p { color:var(--ink-secondary) }
+  .intro > div a:not(.cta-btn), .plans a:not(.cta-btn) { color:var(--accent) }
+  .proof { background:var(--ink); color:white; padding:1.5rem; border-radius:.85rem }
+  .proof h2, .card h2 { margin:0; border:0 }
+  .proof h2 { color:#88edc4; font-size:.82rem; letter-spacing:.09em; text-transform:uppercase }
+  .proof h3 { margin:.55rem 0 .2rem }
+  .proof p { color:#dbe8ff; font-size:.92rem; margin:0 }
+  .proof a { color:#b6d6ff; font-size:.9rem }
+  .proof code { background:transparent; padding:0; color:#88edc4 }
+  .proof hr { border:0; border-top:1px solid #334962; margin:1rem 0 }
+  .vendors { display:grid; grid-template-columns:repeat(6,1fr); gap:.5rem }
+  .vendors button { padding:.65rem .2rem; text-align:center; display:block; font-size:.92rem; font-weight:650 }
+  .vendors [aria-pressed=true] { background:var(--accent); color:white }
+  #status { font-size:.94rem; margin-bottom:0; color:var(--ink-secondary) }
+  #mapped { border-top:1px solid var(--border); margin-top:1rem; overflow-wrap:anywhere }
+  #mapped pre { max-height:22rem; white-space:pre-wrap }
+  #mapped li { margin:.5rem 0; font-size:.92rem }
+  #gaps { padding-left:1.2rem; max-height:18rem; overflow:auto }
+  #status:not(:empty) { font-weight:700; color:var(--ink); background:var(--accent-soft); padding:.75rem }
+  .plans { align-items:stretch; gap:1rem }
+  .plans h2 { font-size:1.12rem }
+  .plans strong { font-size:1.45rem }
+  .vendor-plan { border-color:#91b6f6; background:var(--accent-soft) }
+  @media(max-width:800px) {
+    .intro,.plans { grid-template-columns:1fr; gap:1rem }
+    .intro { margin:1rem auto }
+    .card,.proof { padding:1rem }
+    .vendors { grid-template-columns:repeat(3,1fr) }
+    .brand-sub { display:none }
+    .topbar { padding:.75rem; gap:.4rem }
+    .nav-link { padding:.3rem }
+    main { padding-inline:1rem; overflow-wrap:anywhere }
+  }
+`;
+
+export function renderWhiteLabelPage(env: Env, origin: string): string {
+  const polarCheckoutUrl = env.POLAR_CHECKOUT_URL ||
+    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const pilot = "mailto:hello@preps.in?subject=White-label%2050-invoice%20pilot";
+  const vendors = Object.keys(vendorSamples);
+  const bodyHtml = `
+    <section class="intro">
+      <div>
+        <h1>Ship XRechnung and Factur-X under your own brand</h1>
+        <p>Keep your SaaS billing flow. Give every merchant structured B2B invoices through one white-label API.</p>
+        <p><a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Germany · Jan 1, 2027</a> brings the next E-Rechnung phase for issuers above €800,000 in prior-year turnover.
+        <a href="https://www.impots.gouv.fr/professionnel/questions/partir-de-quand-suis-je-concerne-par-la-reforme-de-la-facturation">France · Sept 1, 2027</a> extends e-invoice issuance to SMEs and microbusinesses.</p>
+        <a class="cta-btn cta-primary" href="${pilot}">Start a free 50-invoice pilot →</a>
+      </div>
+      <aside class="proof">
+        <h2>Validation results · 6 completed samples</h2>
+        <h3>12 of 12 XML files accepted</h3>
+        <p>KoSIT 1.6.3 validated XRechnung 3.0.2 in both UBL 2.1 and UN/CEFACT CII.</p>
+        <hr>
+        <h3>6 of 6 PDFs passed · 0 failed clauses</h3>
+        <p>Mustang-CLI 2.27.0 checked Factur-X / ZUGFeRD PDF/A-3b with veraPDF (ISO 19005-3) and validated the embedded XML.</p>
+        <a download="clearinvoice-validation.json" href="data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(validationResults, null, 2))}">Download results and SHA-256 hashes ↓</a>
+        <hr>
+        <h3>One MCP call or two REST requests</h3>
+        <p><code>map_and_compile_einvoice</code><br>POST /api/v1/map → POST /api/v1/compile</p>
+      </aside>
+    </section>
+    <section class="card">
+      <h2>Test a Vendor Payload Live</h2>
+      <p>Choose a sample to map it to XRechnung. Each click uses one API request. Native mappers also support Stripe and Shopify.</p>
+      <div class="vendors">${vendors.map(name =>
+        `<button type="button" class="cta-btn" aria-pressed="false" value="${name}">${name}</button>`
+      ).join("")}</div>
+      <p id="status" role="status"></p>
+      <div id="mapped" hidden>
+        <h3>Mapped fields</h3>
+        <p id="summary"></p>
+        <details><summary>Source payload</summary><pre id="payload"></pre></details>
+        <details><summary>Mapped invoice JSON</summary><pre id="invoice"></pre></details>
+        <h3>Legal fields to review</h3>
+        <ul id="gaps" tabindex="0" aria-label="Missing legal fields"></ul>
+        <details><summary>Exact humanInputGaps JSON</summary><pre id="raw-gaps"></pre></details>
+      </div>
+    </section>
+    <section class="plans" id="licenses" aria-label="Licensing options">
+      <div class="card vendor-plan">
+        <h2>White-Label Vendor License</h2>
+        <strong>€2,000–€10,000/yr</strong>
+        <p>One flat annual fee based on volume. Unlimited merchants under your brand. Test 50 invoices free before you commit.</p>
+        <a href="${pilot}">Request a pilot at hello@preps.in →</a>
+      </div>
+      <div class="card">
+        <h2>Pro API</h2>
+        <strong>$49/mo</strong>
+        <p>Self-serve access for one workspace with 10,000 validations or compilations per month across REST and MCP.</p>
+        <a class="cta-btn cta-dark" href="${escapeHtml(polarCheckoutUrl)}">Subscribe via Polar →</a>
+      </div>
+    </section>`;
+  const inlineScript = `
+    const samples = ${safeJsonScript(vendorSamples)};
+    const byId = id => document.getElementById(id);
+    const buttons = document.querySelectorAll(".vendors button");
+    let active;
+    for (const button of buttons) button.addEventListener("click", async () => {
+      active?.abort();
+      const request = active = new AbortController();
+      const name = button.value;
+      const input = samples[name];
+      for (const item of buttons) item.setAttribute("aria-pressed", String(item === button));
+      byId("mapped").hidden = true;
+      byId("status").textContent = "Mapping " + name + "…";
+      try {
+        const response = await fetch("/api/v1/map", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ input, profile: "XRECHNUNG", allowAi: false }), signal: request.signal
+        });
+        const data = await response.json();
+        if (request !== active) return;
+        if (!response.ok) throw new Error(data.message || "HTTP " + response.status);
+        const { invoice, humanInputGaps: gaps } = data;
+        const gross = invoice.totals.taxInclusiveAmount.toFixed(2);
+        const currency = invoice.currencyCode || "EUR (sample currency, missing from source)";
+        byId("status").textContent = name + " · Gross " + gross + " " + currency + " · " + gaps.length + " gaps";
+        byId("summary").textContent = [
+          invoice.invoiceNumber && "Invoice " + invoice.invoiceNumber,
+          invoice.issueDate, invoice.buyer.name, invoice.lines.length + " lines",
+          "Net " + invoice.totals.taxExclusiveAmount.toFixed(2),
+          "VAT " + invoice.totals.taxTotalAmount.toFixed(2)
+        ].filter(Boolean).join(" · ");
+        byId("payload").textContent = typeof input === "string" ? input : JSON.stringify(input, null, 2);
+        byId("invoice").textContent = JSON.stringify(invoice, null, 2);
+        byId("raw-gaps").textContent = JSON.stringify(gaps, null, 2);
+        byId("gaps").replaceChildren(...gaps.map(gap => {
+          const li = document.createElement("li");
+          li.textContent = [gap.btCode, gap.ruleId, gap.reason, gap.howToProvide].filter(Boolean).join(" · ");
+          return li;
+        }));
+        byId("mapped").hidden = false;
+      } catch (error) {
+        if (request === active) byId("status").textContent = name + " mapping failed. " + error.message;
+      }
+    });`;
+  return renderSeoShell({
+    path: "/white-label",
+    includeBeacon: origin === CLEARINVOICE_CANONICAL_ORIGIN,
+    title: "White-Label E-Invoicing API for SaaS | ClearInvoice EU",
+    description: "Embed XRechnung and Factur-X in your billing product. Test six vendor payloads live and start a free 50-invoice pilot.",
+    softwareName: "ClearInvoice EU White-Label Engine",
+    featureList: ["XRechnung UBL and CII", "Factur-X PDF/A-3b", ...vendors],
+    faqs: [
+      { question: "Why does the demo show missing fields?",
+        answer: "The demo maps raw sample data. Your integration supplies missing legal details such as seller contact information and buyer references before compilation. The validation results above cover completed samples." },
+      { question: "How can we verify the results?",
+        answer: "Download the results above and email hello@preps.in for the matching sample files and validation reports. You can rerun KoSIT on the XML files and Mustang-CLI on the PDFs." },
+    ],
+    polarCheckoutUrl, supportEmail: "hello@preps.in", bodyHtml, inlineScript,
   });
 }

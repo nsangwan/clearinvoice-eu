@@ -1,0 +1,202 @@
+{
+  "Harvest": {
+    "number": "2026-0142",
+    "purchase_order": "BANF-2026-0815",
+    "tax": 19.0,
+    "issue_date": "2026-12-01",
+    "due_date": "2026-12-31",
+    "payment_term": "net 30",
+    "currency": "EUR",
+    "client": {
+      "id": 9921044,
+      "name": "Landesbetrieb Geoinformation Musterland"
+    },
+    "line_items": [
+      {
+        "kind": "Service",
+        "description": "Frontend Development: Kartenviewer & Suchmaske",
+        "quantity": 24.0,
+        "unit_price": 120.0,
+        "taxed": true
+      },
+      {
+        "kind": "Service",
+        "description": "Backend Development: WMS/WFS-Schnittstellen",
+        "quantity": 16.0,
+        "unit_price": 135.0,
+        "taxed": true
+      },
+      {
+        "kind": "Service",
+        "description": "Projektmanagement & Sprint-Reviews",
+        "quantity": 8.0,
+        "unit_price": 95.0,
+        "taxed": true
+      },
+      {
+        "kind": "Product",
+        "description": "Staging-Hosting Dezember 2026",
+        "quantity": 1.0,
+        "unit_price": 49.0,
+        "taxed": true
+      }
+    ]
+  },
+  "Clockify": {
+    "number": "KK-2026-031",
+    "clientName": "Stadt Musterhausen - Presse- und Öffentlichkeitsamt",
+    "currency": "EUR",
+    "issuedDate": "2026-12-02T08:00:00Z",
+    "dueDate": "2026-12-16T08:00:00Z",
+    "tax": 19.0,
+    "items": [
+      {
+        "order": 1,
+        "itemType": "Service",
+        "description": "Kampagnen-Design (Key Visual, Plakate, Social Kit)",
+        "quantity": 32,
+        "unitPrice": 8500,
+        "applyTaxes": "TAX1"
+      },
+      {
+        "order": 2,
+        "itemType": "Service",
+        "description": "Copywriting & Lektorat",
+        "quantity": 12,
+        "unitPrice": 7000,
+        "applyTaxes": "TAX1"
+      },
+      {
+        "order": 3,
+        "itemType": "Goods",
+        "description": "Stockfoto-Lizenz (erweitert)",
+        "quantity": 3,
+        "unitPrice": 2900,
+        "applyTaxes": "TAX1"
+      }
+    ]
+  },
+  "Lightspeed": {
+    "order": {
+      "createdAt": "2026-12-03T10:41:12+01:00",
+      "number": "ORD00042",
+      "companyName": "Technische Universität Musterstadt - Zentrale Beschaffung",
+      "companyVatNumber": "DE987654320",
+      "addressBillingStreet": "Mommsenstraße",
+      "addressBillingNumber": "9",
+      "addressBillingZipcode": "01069",
+      "addressBillingCity": "Dresden",
+      "addressBillingCountry": {
+        "id": 81,
+        "code": "de",
+        "title": "Germany"
+      },
+      "shipmentTaxRate": 0.19,
+      "shipmentPriceExcl": 89.0,
+      "paymentTaxRate": 0.19,
+      "paymentPriceExcl": 0.0
+    },
+    "orderProducts": [
+      {
+        "productTitle": "Lastenrad E-Cargo 2-Spur",
+        "variantTitle": "Farbe: Graphit",
+        "articleCode": "ECG-2S-GR",
+        "taxRate": 0.19,
+        "quantityOrdered": 2,
+        "basePriceExcl": 2939.0,
+        "discountExcl": 0.0
+      },
+      {
+        "productTitle": "Fahrradhelm Urban",
+        "variantTitle": "Größe: M",
+        "articleCode": "HLM-URB-M",
+        "taxRate": 0.19,
+        "quantityOrdered": 4,
+        "basePriceExcl": 49.58,
+        "discountExcl": 0.0
+      },
+      {
+        "productTitle": "Inspektions-Paket 12 Monate",
+        "variantTitle": "",
+        "articleCode": "SRV-INSP-12",
+        "taxRate": 0.19,
+        "quantityOrdered": 2,
+        "basePriceExcl": 120.0,
+        "discountExcl": 0.0
+      }
+    ]
+  },
+  "Polar": {
+    "created_at": "2026-12-04T09:15:02.481Z",
+    "total_amount": 299880,
+    "due_amount": 0,
+    "currency": "eur",
+    "billing_name": "Hochschule Musterstadt - Rechenzentrum",
+    "billing_address": {
+      "line1": "Hochschulring 3",
+      "line2": null,
+      "postal_code": "10115",
+      "city": "Berlin",
+      "state": null,
+      "country": "DE"
+    },
+    "invoice_number": "DFL-0042",
+    "customer": {
+      "name": "Hochschule Musterstadt - Rechenzentrum",
+      "tax_id": [
+        "DE987654322",
+        "eu_vat"
+      ]
+    },
+    "items": [
+      {
+        "label": "Datenfluss Pro (yearly) - 10 seats",
+        "amount": 240000,
+        "tax_amount": 45600
+      },
+      {
+        "label": "Onboarding workshop (remote, 4h)",
+        "amount": 12000,
+        "tax_amount": 2280
+      }
+    ]
+  },
+  "Lodgify": {
+    "id": 7004512,
+    "departure": "2026-11-27",
+    "currency_code": "EUR",
+    "amount_paid": 0.0,
+    "amount_due": 803.8,
+    "quote": {
+      "total_including_vat": 803.8,
+      "vat_included": true,
+      "lines": [
+        {
+          "type": "RoomRate",
+          "description": "Übernachtung Apartment Düne",
+          "quantity": 4,
+          "unit_amount": 155.15,
+          "amount": 620.6,
+          "vat_rate": 7
+        },
+        {
+          "type": "Fee",
+          "description": "Endreinigung",
+          "quantity": 1,
+          "unit_amount": 64.2,
+          "amount": 64.2,
+          "vat_rate": 7
+        },
+        {
+          "type": "AddOn",
+          "description": "Frühstückskorb (pro Person/Tag)",
+          "quantity": 8,
+          "unit_amount": 14.875,
+          "amount": 119.0,
+          "vat_rate": 19
+        }
+      ]
+    }
+  },
+  "PrestaShop": "<prestashop>\n  <order>\n    <id_currency>1</id_currency>\n    <invoice_number>904</invoice_number>\n    <invoice_date>2026-12-05 14:20:31</invoice_date>\n    <total_shipping_tax_excl>0.000000</total_shipping_tax_excl>\n    <carrier_tax_rate>19.000</carrier_tax_rate>\n    <reference>KXQWZRTPL</reference>\n    <associations>\n      <order_rows>\n        <order_row>\n          <product_quantity>5</product_quantity>\n          <product_name>Espresso Rheinbohne Classico - 1 kg, ganze Bohne</product_name>\n          <product_reference>RB-ESP-1000</product_reference>\n          <unit_price_tax_incl>24.396000</unit_price_tax_incl>\n          <unit_price_tax_excl>22.800000</unit_price_tax_excl>\n        </order_row>\n        <order_row>\n          <product_quantity>2</product_quantity>\n          <product_name>Siebträger-Reinigungstabletten (100 Stk.)</product_name>\n          <product_reference>RB-CLN-100</product_reference>\n          <unit_price_tax_incl>14.875000</unit_price_tax_incl>\n          <unit_price_tax_excl>12.500000</unit_price_tax_excl>\n        </order_row>\n      </order_rows>\n    </associations>\n  </order>\n</prestashop>"
+}

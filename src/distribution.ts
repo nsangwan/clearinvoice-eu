@@ -1,3 +1,4 @@
+import registry from "../server.json";
 import { MCP_PROTOCOL_VERSION, MCP_TOOLS_CATALOG } from "./mcp/server";
 import { CLEARINVOICE_ICON_PATH } from "./ui/icon";
 
@@ -24,6 +25,7 @@ export const CLEARINVOICE_SITEMAP_ENTRIES: ReadonlyArray<SitemapEntry> = [
   { path: "/xrechnung-leitweg-id-validator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
   { path: "/peppol-bis-3-validator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
   { path: "/en16931-error-codes", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
+  { path: "/white-label", changefreq: "weekly", priority: "0.90", lastmod: "2026-12-15" },
   { path: "/pricing", changefreq: "weekly", priority: "0.90", lastmod: "2026-12-13" },
   { path: "/docs", changefreq: "weekly", priority: "0.85", lastmod: "2026-12-13" },
   { path: "/support", changefreq: "monthly", priority: "0.70", lastmod: "2026-12-13" },
@@ -45,9 +47,8 @@ export function buildMcpRegistryManifest(env: Env) {
     schemaVersion: "1.0",
     name: "clearinvoice-eu",
     displayName: "ClearInvoice EU — EN 16931, XRechnung 3.0, Factur-X & Peppol MCP Server",
-    description:
-      "Deterministic European B2B e-invoicing validator and compiler for Germany's Jan 1, 2027 E-Rechnungspflicht, French Factur-X 1.0.07 PDF/A-3, KoSIT XRechnung 3.0, and Peppol BIS Billing 3.0. Converts Stripe, Shopify, CSV, and ERP JSON via a 3-turn deterministic verifier loop.",
-    version: "1.0.0",
+    description: registry.description,
+    version: registry.version,
     protocolVersion: MCP_PROTOCOL_VERSION,
     publisher: {
       name: "PiStack",
@@ -184,6 +185,7 @@ ${diagnosticLinks}
 - [Shopify to ZUGFeRD / Factur-X PDF/A-3](${origin}/shopify-to-zugferd): Convert Shopify B2B orders into hybrid ZUGFeRD / Factur-X PDF/A-3 files with embedded \`factur-x.xml\`.
 - [Free Factur-X, XRechnung & Peppol 41-Rule Validator](${origin}/factur-x-validator): Validate UBL 2.1 XML, UN/CEFACT CII XML, and EN 16931 JSON against 41 deterministic rules.
 - [E-Rechnung Generator & Validator ab Januar 2027 (Deutsch)](${origin}/de/e-rechnung-generator): Native German B2B XRechnung & ZUGFeRD generator and validator for the Jan 1, 2027 mandate.
+- [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Test Harvest, Clockify, Lightspeed, Polar, Lodgify and PrestaShop payloads live.
 - [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, zero signup) and ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl}).
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.
 - [Full Technical LLM & Agent Specification](${origin}/llms-full.txt): Complete schemas, 41-rule catalog, and JSON-RPC 2.0 MCP payloads.

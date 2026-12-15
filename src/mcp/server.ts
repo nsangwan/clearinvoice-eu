@@ -1,3 +1,4 @@
+import registry from "../../server.json";
 import {
   EN16931Invoice,
   InvoiceProfile,
@@ -121,7 +122,7 @@ function uint8ToBase64(bytes: Uint8Array): string {
 export function handleMcpGetDiscovery(origin: string): Response {
   return Response.json({
     name: "clearinvoice-eu-mcp",
-    version: "1.0.0",
+    version: registry.version,
     protocolVersion: MCP_PROTOCOL_VERSION,
     transport: "streamable-http",
     endpoint: `${origin}/mcp`,
@@ -202,7 +203,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         },
         serverInfo: {
           name: "clearinvoice-eu-mcp",
-          version: "1.0.0",
+          version: registry.version,
         },
         instructions:
           "Use validate_en16931_invoice to verify EN 16931 / Factur-X / XRechnung / Peppol invoices, map_and_compile_einvoice to convert Stripe/Shopify/ERP payloads into compliant XML & Factur-X PDF/A-3, and explain_schematron_error to diagnose BR-* rule failures.",
