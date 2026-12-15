@@ -69,19 +69,23 @@ ${packages.map((p,i) => `<article>
 <h3>${p.name}</h3><p>${p.goal}</p>
 <div class="price"><b>$${p.usd}</b> one-time · ≈ €${p.eur}</div>
 <ul>${p.scope.map(s => `<li>${s}</li>`).join("")}</ul>
-<a class="btn" data-plan="${p.slug}" href="${p.checkout}">Buy ${["Starter","Multi-Format","Integration"][i]} →</a>
+<a class="btn" data-ops-upgrade data-ops-stage="upgrade_click" data-ops-context="setup:${p.slug}" href="${p.checkout}">Buy ${["Starter","Multi-Format","Integration"][i]} →</a>
 </article>`).join("")}
 </section>
 <p class="proof">Checkout through Polar in USD. Euro amounts are estimates. After payment, <a href="#intake">submit your project details</a>.</p>
 ${paid ? "" : intake}
 <aside><h2>Check the output before you buy</h2>
 <p><a href="/samples">Download example invoices and validation reports</a>. Public demo samples use fictitious company identifiers for reproducibility.</p>
-<p><strong>German domestic B2B transactions</strong> · Businesses have had to be able to receive e-invoices since January 1, 2025. Mandatory issuance generally begins January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 for those at or below that threshold. Statutory exemptions apply, and qualifying EDI arrangements have transitional relief through 2027. <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Read the BMF guidance</a>.</p></aside>
+<p><strong>German domestic B2B transactions</strong> · Businesses have had to be able to receive e-invoices since January 1, 2025. Mandatory issuance generally begins January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 for those at or below that threshold. Statutory exemptions apply, and qualifying EDI arrangements have transitional relief through 2027. <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Read the BMF guidance</a>.</p>
+<p><strong>French domestic B2B transactions (Factur-X / EN 16931)</strong> · Under the DGFiP reform, all VAT-registered businesses established in France must be able to receive electronic invoices from September 1, 2026. For covered transactions, large and mid-sized companies (GE/ETI) must issue electronic invoices from September 1, 2026, and SMEs and micro-enterprises (PME/TPE) from September 1, 2027. Invoices must pass through a registered <em>plateforme agréée</em> (PA, formerly PDP). ClearInvoice EU maps and verifies Factur-X (EN 16931) hybrid PDF/A-3 invoices and their embedded XML payloads for handover to your chosen PA. PiStack provides mapping and verification and is not a registered <em>plateforme agréée</em>. <a href="https://www.impots.gouv.fr/je-passe-la-facturation-electronique">Read the DGFiP guidance</a>.</p>
+</aside>
 </main><footer><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
 <script>
-document.querySelectorAll("[data-plan]").forEach(link => link.addEventListener("click", event => {
+// The beacon’s document listener uses the checkout URL as context. Send the package context once.
+document.querySelectorAll("[data-ops-upgrade]").forEach(link => link.addEventListener("click", event => {
+  if (typeof window.PiStackOps?.track !== "function") return;
   event.stopPropagation();
-  window.PiStackOps?.track("upgrade_click", "setup:" + link.dataset.plan);
+  window.PiStackOps.track(link.dataset.opsStage, link.dataset.opsContext);
 }));
 const form = document.querySelector("form");
 form.addEventListener("submit", async event => {

@@ -759,6 +759,37 @@ describe("Implementation sales and funnel integrity", () => {
     } finally { mock.mockRestore(); }
   });
 
+  it("explains the French rollout and PA boundary alongside German guidance and validation claims", async () => {
+    const html = await (await exports.default.fetch(origin + "/setup")).text();
+    expect(html).toContain("German domestic B2B transactions");
+    expect(html).toContain('href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Read the BMF guidance');
+    expect(html).toContain("XRechnung 3.0 UBL and CII validated with KoSIT 1.6.3");
+    expect(html).toContain("Factur-X PDF/A-3b validated with veraPDF");
+    expect(html).toContain("French domestic B2B transactions (Factur-X / EN 16931)");
+    expect(html).toContain("all VAT-registered businesses established in France must be able to receive electronic invoices from September 1, 2026");
+    expect(html).toContain("(GE/ETI) must issue electronic invoices from September 1, 2026");
+    expect(html).toContain("(PME/TPE) from September 1, 2027");
+    expect(html).toContain("PA, formerly PDP");
+    expect(html).toContain("Factur-X (EN 16931) hybrid PDF/A-3 invoices and their embedded XML payloads");
+    expect(html).toMatch(/PiStack [^.]*is not a registered <em>plateforme agréée<\/em>/);
+    expect(html).toContain('href="https://www.impots.gouv.fr/je-passe-la-facturation-electronique">Read the DGFiP guidance');
+  });
+
+  it("guards the single package tracker against the beacon’s delegated click handler", async () => {
+    const html = await (await exports.default.fetch(origin + "/setup")).text();
+    const links = html.match(/<a [^>]*href="https:\/\/buy\.polar\.sh\/[^>]+>/g) ?? [];
+    expect(links).toHaveLength(3);
+    for (const [index, slug] of ["starter", "multi-format", "automated"].entries()) {
+      expect(links[index]).toContain("data-ops-upgrade");
+      expect(links[index]).toContain('data-ops-stage="upgrade_click"');
+      expect(links[index]).toContain(`data-ops-context="setup:${slug}"`);
+    }
+    expect(html).not.toContain("data-plan");
+    expect(html.match(/addEventListener\("click"/g)).toHaveLength(1);
+    expect(html.match(/\.track\(/g)).toHaveLength(1);
+    expect(html).toMatch(/event\.stopPropagation\(\);\s*window\.PiStackOps\.track\(link\.dataset\.opsStage, link\.dataset\.opsContext\)/);
+  });
+
   it("serves all Polar links, HEAD and paid intake before packages", async () => {
     const get = (path: string, method = "GET") => exports.default.fetch(origin + path, { method });
     const head = await get("/setup", "HEAD");
