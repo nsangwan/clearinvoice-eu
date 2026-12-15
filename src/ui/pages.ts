@@ -3,7 +3,7 @@
  * (/docs, /privacy, /terms, /support)
  */
 
-import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
+import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } from "../distribution";
 
 function escapeHtml(text: string): string {
   return text
@@ -312,6 +312,7 @@ export function renderDocsPage(origin: string): string {
     }
   }
 }</code></pre>
+      <p><a href="${GLAMA_CONNECTOR_URL}" target="_blank" rel="noopener noreferrer">View the ClearInvoice EU MCP connector listing and live verification score on Glama</a></p>
 
       <h2>5. Deterministic EN 16931 Rule Families Verified</h2>
       <div tabindex="0" role="region" aria-labelledby="rule-matrix-caption" class="table-wrapper">

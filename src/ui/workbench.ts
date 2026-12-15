@@ -3,7 +3,7 @@ import {
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
   SAMPLE_STRIPE_INVOICE_JSON,
 } from "../ai/samples";
-import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
+import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } from "../distribution";
 
 function escapeHtml(text: string): string {
   return text
@@ -725,7 +725,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       font-size: 0.82rem;
       color: var(--muted);
     }
-    footer.site-footer a { color: var(--accent); text-decoration: none; font-weight: 600; margin: 0 0.45rem; }
+    footer.site-footer a { display: inline-block; color: var(--accent); text-decoration: none; font-weight: 600; margin: 0 0.45rem; }
   </style>
 </head>
 <body>
@@ -1115,6 +1115,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       <a href="/de/e-rechnung-generator">E-Rechnung Generator (DE)</a> ·
       <a href="/pricing">Pricing</a> ·
       <a href="/docs">REST &amp; MCP API Reference</a> ·
+      <a href="${GLAMA_CONNECTOR_URL}" target="_blank" rel="noopener noreferrer">Glama MCP connector listing</a> ·
       <a href="/llms.txt">llms.txt</a> ·
       <a href="/privacy">GDPR Privacy Policy</a> ·
       <a href="/terms">B2B Terms of Service</a> ·

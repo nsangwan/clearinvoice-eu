@@ -4,6 +4,7 @@ import { MCP_PROTOCOL_VERSION, MCP_TOOLS_CATALOG } from "./mcp/server";
 import { CLEARINVOICE_ICON_PATH } from "./ui/icon";
 
 export const CLEARINVOICE_CANONICAL_ORIGIN = registry.websiteUrl;
+export const GLAMA_CONNECTOR_URL = "https://glama.ai/mcp/connectors/io.github.nsangwan/clearinvoice-eu";
 export const PISTACK_ORIGIN = "https://pistacks.com";
 export const CLEARINVOICE_INDEXNOW_KEY = "c1ea41a701ce2027e16931f4c704e9a1";
 

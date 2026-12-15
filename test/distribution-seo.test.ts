@@ -15,6 +15,13 @@ function extractJsonLd(html: string): any {
 }
 
 describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & IndexNow", () => {
+  it.each(["/", "/docs"])("GET %s links to the ClearInvoice EU connector on Glama", async (path) => {
+    const res = await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + path);
+    expect(res.status).toBe(200);
+    const url = "https://glama.ai/mcp/connectors/io.github.nsangwan/clearinvoice-eu";
+    expect(await res.text()).toContain(`<a href="${url}" target="_blank" rel="noopener noreferrer">`);
+  });
+
   it("publishes a concise v1.0.3 registry entry", () => {
     expect(registry.version).toBe("1.0.3");
     expect(registry.websiteUrl).toBe("https://clearinvoice.pistacks.com");
