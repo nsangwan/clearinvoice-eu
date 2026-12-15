@@ -453,6 +453,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
       obj.invoiceNumber ?? obj.invoice_number ?? obj.number ?? obj.id ?? ""
     ).trim(),
     issueDate: toIsoDate(obj.issueDate ?? obj.issue_date ?? obj.date),
+    ...(obj.actualDeliveryDate ? { actualDeliveryDate: String(obj.actualDeliveryDate).trim() } : {}),
     ...(obj.dueDate || obj.due_date ? { dueDate: toIsoDate(obj.dueDate ?? obj.due_date) } : {}),
     typeCode: (String(obj.typeCode ?? obj.type_code ?? "380") as InvoiceTypeCode) || "380",
     currencyCode: String(obj.currencyCode ?? obj.currency ?? "EUR").trim().toUpperCase(),

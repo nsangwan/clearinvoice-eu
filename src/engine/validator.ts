@@ -125,6 +125,16 @@ export function validateInvoice(
     });
   }
 
+  const delivery = invoice.actualDeliveryDate;
+  if (delivery !== undefined && (!ISO_DATE_RE.test(delivery) || !Number.isFinite(Date.parse(delivery))
+    || new Date(delivery).toISOString().slice(0, 10) !== delivery)) {
+    recordError({
+      ruleId: "BT-72-DATE", btCode: "BT-72", fieldPath: "actualDeliveryDate", actualValue: delivery,
+      message: "Actual delivery date must be a valid calendar date.",
+      fixSuggestion: "Supply actualDeliveryDate as YYYY-MM-DD.",
+    });
+  }
+
   // BR-05: Invoice currency code (BT-5)
   const currency = (invoice.currencyCode ?? "").trim().toUpperCase();
   if (currency.length === 3 && ISO_4217_CURRENCIES.has(currency)) {

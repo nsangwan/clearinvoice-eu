@@ -248,6 +248,12 @@ export function compileUblXml(invoice: EN16931Invoice): string {
   out.push(`    </cac:Party>`);
   out.push(`  </cac:AccountingCustomerParty>`);
 
+  if (invoice.actualDeliveryDate) {
+    out.push(`  <cac:Delivery>`);
+    out.push(`    <cbc:ActualDeliveryDate>${escapeXml(invoice.actualDeliveryDate)}</cbc:ActualDeliveryDate>`);
+    out.push(`  </cac:Delivery>`);
+  }
+
   // BG-16: PaymentMeans
   if (invoice.payment?.meansCode?.trim()) {
     out.push(`  <cac:PaymentMeans>`);

@@ -568,3 +568,12 @@ describe("PDF/A-3b resources", () => {
     expect(descriptors).toHaveLength(2);
   });
 });
+
+it("preserves BT-72 across UBL and CII and rejects impossible delivery dates", () => {
+  const invoice = { ...makeValidFrenchInvoice(), actualDeliveryDate: "2026-10-12" };
+  for (const compile of [compileUblXml, compileCiiXml]) {
+    expect(validateXmlRoundTrip(compile(invoice)).invoice.actualDeliveryDate).toBe(invoice.actualDeliveryDate);
+  }
+  const invalid = validateInvoice({ ...invoice, actualDeliveryDate: "2026-02-29" });
+  expect(invalid.errors).toContainEqual(expect.objectContaining({ btCode: "BT-72" }));
+});

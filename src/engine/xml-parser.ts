@@ -175,6 +175,8 @@ export function parseXmlToInvoice(xml: string): {
       sourceCustomizationId: customizationId,
       invoiceNumber: textOf(root.ID),
       issueDate: textOf(root.IssueDate),
+      ...(textOf(root.Delivery?.ActualDeliveryDate)
+        ? { actualDeliveryDate: textOf(root.Delivery.ActualDeliveryDate) } : {}),
       ...(textOf(root.DueDate) ? { dueDate: textOf(root.DueDate) } : {}),
       typeCode: (textOf(isCredit ? root.CreditNoteTypeCode : root.InvoiceTypeCode) ||
         (isCredit ? "381" : "380")) as InvoiceTypeCode,
@@ -375,6 +377,7 @@ export function parseXmlToInvoice(xml: string): {
 
     const payMeans = asArray(settlement.SpecifiedTradeSettlementPaymentMeans)[0] ?? {};
     const payTerms = asArray(settlement.SpecifiedTradePaymentTerms)[0] ?? {};
+    const deliveryDate = textOf(tx.ApplicableHeaderTradeDelivery?.ActualDeliverySupplyChainEvent?.OccurrenceDateTime?.DateTimeString);
     const dueDateRaw = textOf(payTerms?.DueDateDateTime?.DateTimeString);
 
     const docAllowancesCharges: DocumentAllowanceCharge[] = asArray(
@@ -450,6 +453,7 @@ export function parseXmlToInvoice(xml: string): {
       sourceCustomizationId: guidelineId,
       invoiceNumber: textOf(exDoc.ID),
       issueDate: parseCiiDate(textOf(exDoc.IssueDateTime?.DateTimeString)),
+      ...(deliveryDate ? { actualDeliveryDate: parseCiiDate(deliveryDate) } : {}),
       ...(dueDateRaw ? { dueDate: parseCiiDate(dueDateRaw) } : {}),
       typeCode: (textOf(exDoc.TypeCode) || "380") as InvoiceTypeCode,
       currencyCode: textOf(settlement.InvoiceCurrencyCode),

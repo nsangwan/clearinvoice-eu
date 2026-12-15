@@ -203,6 +203,8 @@ export interface EN16931Invoice {
   issueDate: string;
   /** BT-9: Payment due date (YYYY-MM-DD) */
   dueDate?: string;
+  /** BT-72: Actual delivery date (YYYY-MM-DD) */
+  actualDeliveryDate?: string;
   /** BT-3: Invoice type code ("380" Commercial invoice, "381" Credit note) */
   typeCode: InvoiceTypeCode;
   /** BT-5: Invoice currency code (ISO 4217) */

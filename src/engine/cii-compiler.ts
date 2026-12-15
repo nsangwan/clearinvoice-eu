@@ -276,8 +276,17 @@ export function compileCiiXml(invoice: EN16931Invoice): string {
   }
   out.push(`    </ram:ApplicableHeaderTradeAgreement>`);
 
-  // ApplicableHeaderTradeDelivery (mandatory empty element container in CII D16B EN 16931)
-  out.push(`    <ram:ApplicableHeaderTradeDelivery/>`);
+  if (invoice.actualDeliveryDate) {
+    out.push(`    <ram:ApplicableHeaderTradeDelivery>`);
+    out.push(`      <ram:ActualDeliverySupplyChainEvent>`);
+    out.push(`        <ram:OccurrenceDateTime>`);
+    out.push(`          <udt:DateTimeString format="102">${escapeXml(toCiiDate102(invoice.actualDeliveryDate))}</udt:DateTimeString>`);
+    out.push(`        </ram:OccurrenceDateTime>`);
+    out.push(`      </ram:ActualDeliverySupplyChainEvent>`);
+    out.push(`    </ram:ApplicableHeaderTradeDelivery>`);
+  } else {
+    out.push(`    <ram:ApplicableHeaderTradeDelivery/>`);
+  }
 
   // ApplicableHeaderTradeSettlement
   out.push(`    <ram:ApplicableHeaderTradeSettlement>`);
