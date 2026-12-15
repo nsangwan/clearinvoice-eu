@@ -3,7 +3,7 @@ import {
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
   SAMPLE_STRIPE_INVOICE_JSON,
 } from "../ai/samples";
-import { CLEARINVOICE_CANONICAL_ORIGIN } from "../distribution";
+import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
 
 function escapeHtml(text: string): string {
   return text
@@ -24,6 +24,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ClearInvoice EU — AI Mapper &amp; Deterministic EN 16931 / Factur-X / XRechnung / Peppol Compiler</title>
   <meta name="description" content="Convert messy Stripe, Shopify, CSV, or ERP invoices into 100% deterministic EN 16931 Factur-X PDF/A-3, KoSIT XRechnung 3.0, and Peppol BIS Billing 3.0 XML with penny-exact BR-CO verification and native MCP tools.">
@@ -889,7 +890,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <div id="pro-next"></div>
         <ul>
           <li>Export CSV, Stripe and Shopify batches as a ZIP or automate delivery through a webhook or ERP pipeline.</li>
-          <li>Run 10,000 checks or compilations per month across REST API and hosted Streamable HTTP MCP (https://clearinvoice.preps.in/mcp) with a dedicated bearer key.</li>
+          <li>Run 10,000 checks or compilations per month across REST API and hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp) with a dedicated bearer key.</li>
           <li>Compile KoSIT XRechnung 3.0, Factur-X 1.0.07 PDF/A-3 and Peppol BIS 3.0 ahead of Germany’s Jan 1, 2027 E-Rechnungspflicht phase.</li>
         </ul>
         <a href="${escapeHtml(polarCheckoutUrl)}" data-upgrade-cta="post-run-result">Open Polar checkout · $49/mo →</a>
@@ -1076,7 +1077,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
   </main>
 
   <footer class="site-footer">
-    <span>ClearInvoice EU by PiStack — Deterministic EN 16931 Compliance Infrastructure on Cloudflare Workers</span>
+    <span>ClearInvoice EU by <a href="${PISTACK_ORIGIN}">PiStack</a> — Deterministic EN 16931 Compliance Infrastructure on Cloudflare Workers</span>
     <nav aria-label="Footer legal and developer links" style="margin-block-start:0.4rem;">
       <a href="/stripe-to-xrechnung">Stripe to XRechnung 3.0</a> ·
       <a href="/shopify-to-zugferd">Shopify to ZUGFeRD PDF/A-3</a> ·
@@ -1235,7 +1236,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         return;
       }
       const body = JSON.stringify({ app: "clearinvoice-eu", kind: "funnel", stage: "upgrade_click", route: location.pathname, context });
-      const endpoint = "https://ops.preps.in/v1/beacon";
+      const endpoint = "https://ops.pistacks.com/v1/beacon";
       if (!navigator.sendBeacon?.(endpoint, body)) {
         fetch(endpoint, { method: "POST", body, keepalive: true }).catch(() => {});
       }
@@ -1738,7 +1739,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       runMapPayload(payloadInput.value, false);
     }
   </script>
-  <script defer src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"></script>
+  <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>
 </body>
 </html>`;
 }

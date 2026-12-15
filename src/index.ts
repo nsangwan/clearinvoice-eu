@@ -32,6 +32,7 @@ import {
 } from "./billing/webhooks";
 import { handleMcpGetDiscovery, handleMcpPostJsonRpc } from "./mcp/server";
 import {
+  CLEARINVOICE_CANONICAL_ORIGIN,
   CLEARINVOICE_INDEXNOW_KEY,
   buildMcpRegistryManifest,
   renderLlmsFullTxt,
@@ -164,6 +165,11 @@ const routes = {
     const { pathname } = url;
     const method = request.method.toUpperCase();
 
+    // Legacy webhooks and MCP clients must still reach their POST handlers directly.
+    if (url.hostname === "clearinvoice.preps.in" && (method === "GET" || method === "HEAD")) {
+      return withCors(Response.redirect(CLEARINVOICE_CANONICAL_ORIGIN + pathname + url.search, 301));
+    }
+
     if (method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -208,7 +214,7 @@ const routes = {
         return htmlResponse(renderTermsPage());
       }
       if (method === "GET" && pathname === "/support") {
-        return htmlResponse(renderSupportPage(env.SUPPORT_EMAIL || "support@preps.in"));
+        return htmlResponse(renderSupportPage(env.SUPPORT_EMAIL || "hello@pistacks.com"));
       }
 
       // 1A. Brand icon (MCP Registry `icons`, directories, favicon)

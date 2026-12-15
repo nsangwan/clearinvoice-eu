@@ -3,7 +3,7 @@
 **2027 AI Schema Mapper + 100% Deterministic EN 16931 / Factur-X 1.0.07 / KoSIT XRechnung 3.0 / Peppol BIS Billing 3.0 Compiler & Streamable HTTP MCP Server on Cloudflare Workers**
 
 Live Production Workbench & API:
-- Primary Custom Domain: `https://clearinvoice.preps.in`
+- Primary Custom Domain: `https://clearinvoice.pistacks.com`
 - Workers.dev Endpoint: `https://clearinvoice-eu.nitin-sngwn.workers.dev`
 
 ## Why ClearInvoice EU

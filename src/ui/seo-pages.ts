@@ -6,7 +6,7 @@ import {
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
   SAMPLE_STRIPE_INVOICE_JSON,
 } from "../ai/samples";
-import { CLEARINVOICE_CANONICAL_ORIGIN } from "../distribution";
+import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
 
 function escapeHtml(text: string): string {
   return text
@@ -62,7 +62,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
         publisher: {
           "@type": "Organization",
           name: "PiStack",
-          url: CLEARINVOICE_CANONICAL_ORIGIN,
+          url: PISTACK_ORIGIN,
           email: opts.supportEmail,
         },
         offers: [
@@ -513,7 +513,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     ${faqSectionHtml}
   </main>
   <footer>
-    <div>ClearInvoice EU by PiStack — Deterministic European B2B E-Invoicing Engine (EN 16931-1 · Factur-X 1.0.07 · KoSIT XRechnung 3.0 · Peppol BIS Billing 3.0)</div>
+    <div>ClearInvoice EU by <a href="${PISTACK_ORIGIN}">PiStack</a> — Deterministic European B2B E-Invoicing Engine (EN 16931-1 · Factur-X 1.0.07 · KoSIT XRechnung 3.0 · Peppol BIS Billing 3.0)</div>
     <nav aria-label="Footer navigation">
       <a href="/">Live Workbench</a>
       <a href="/stripe-to-xrechnung">Stripe to XRechnung</a>
@@ -532,7 +532,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     </nav>
   </footer>
   ${opts.inlineScript ? `<script type="module">${opts.inlineScript}</script>` : ""}
-  ${opts.includeBeacon === false ? "" : '<script defer src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"></script>'}
+  ${opts.includeBeacon === false ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>'}
 </body>
 </html>`;
 }
@@ -541,7 +541,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
   const polarUrl =
     env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const supportEmail = env.SUPPORT_EMAIL || "hello@preps.in";
+  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const sampleJson = safeJsonScript(SAMPLE_STRIPE_INVOICE_JSON);
 
   const bodyHtml = `
@@ -694,7 +694,7 @@ export function renderShopifyToZugferdPage(env: Env): string {
   const polarUrl =
     env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const supportEmail = env.SUPPORT_EMAIL || "hello@preps.in";
+  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const sampleJson = safeJsonScript(SAMPLE_SHOPIFY_B2B_ORDER_JSON);
 
   const bodyHtml = `
@@ -825,7 +825,7 @@ export function renderFacturXValidatorPage(env: Env): string {
   const polarUrl =
     env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const supportEmail = env.SUPPORT_EMAIL || "hello@preps.in";
+  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const brokenXmlJson = safeJsonScript(SAMPLE_BROKEN_XRECHNUNG_XML);
 
   const bodyHtml = `
@@ -955,7 +955,7 @@ export function renderFacturXValidatorPage(env: Env): string {
       {
         question: "Can AI coding agents call this validator via Model Context Protocol (MCP)?",
         answer:
-          "Yes. Point Claude Desktop, Cursor, or any Streamable HTTP MCP client to https://clearinvoice.preps.in/mcp and invoke validate_en16931_invoice or explain_schematron_error directly.",
+          "Yes. Point Claude Desktop, Cursor, or any Streamable HTTP MCP client to https://clearinvoice.pistacks.com/mcp and invoke validate_en16931_invoice or explain_schematron_error directly.",
       },
     ],
     polarCheckoutUrl: polarUrl,
@@ -969,7 +969,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
   const polarUrl =
     env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const supportEmail = env.SUPPORT_EMAIL || "hello@preps.in";
+  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const sampleJson = safeJsonScript(SAMPLE_STRIPE_INVOICE_JSON);
 
   const bodyHtml = `
@@ -1100,7 +1100,7 @@ export function renderPricingPage(env: Env): string {
   const polarUrl =
     env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const supportEmail = env.SUPPORT_EMAIL || "hello@preps.in";
+  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
 
   const bodyHtml = `
     <article class="card">
@@ -1320,7 +1320,7 @@ export function renderDiagnosticPage(path: keyof typeof diagnostics, env: Env): 
     path, title: page.title + " — ClearInvoice EU", description: page.description,
     softwareName: page.title, featureList: [page.action, page.label],
     faqs: [{ question: page.question, answer: page.answer }],
-    polarCheckoutUrl: env.POLAR_CHECKOUT_URL, supportEmail: env.SUPPORT_EMAIL || "hello@preps.in",
+    polarCheckoutUrl: env.POLAR_CHECKOUT_URL, supportEmail: env.SUPPORT_EMAIL || "hello@pistacks.com",
     bodyHtml, inlineScript,
   });
 }
@@ -1367,7 +1367,7 @@ const vendorStyles = `
 export function renderWhiteLabelPage(env: Env, origin: string): string {
   const polarCheckoutUrl = env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const pilot = "mailto:hello@preps.in?subject=White-label%2050-invoice%20pilot";
+  const pilot = "mailto:hello@pistacks.com?subject=White-label%2050-invoice%20pilot";
   const vendors = Object.keys(vendorSamples);
   const bodyHtml = `
     <section class="intro">
@@ -1413,7 +1413,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <h2>White-Label Vendor License</h2>
         <strong>€2,000–€10,000/yr</strong>
         <p>One flat annual fee based on volume. Unlimited merchants under your brand. Test 50 invoices free before you commit.</p>
-        <a href="${pilot}">Request a pilot at hello@preps.in →</a>
+        <a href="${pilot}">Request a pilot at hello@pistacks.com →</a>
       </div>
       <div class="card">
         <h2>Pro API</h2>
@@ -1477,8 +1477,8 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
       { question: "Why does the demo show missing fields?",
         answer: "The demo maps raw sample data. Your integration supplies missing legal details such as seller contact information and buyer references before compilation. The validation results above cover completed samples." },
       { question: "How can we verify the results?",
-        answer: "Download the results above and email hello@preps.in for the matching sample files and validation reports. You can rerun KoSIT on the XML files and Mustang-CLI on the PDFs." },
+        answer: "Download the results above and email hello@pistacks.com for the matching sample files and validation reports. You can rerun KoSIT on the XML files and Mustang-CLI on the PDFs." },
     ],
-    polarCheckoutUrl, supportEmail: "hello@preps.in", bodyHtml, inlineScript,
+    polarCheckoutUrl, supportEmail: "hello@pistacks.com", bodyHtml, inlineScript,
   });
 }

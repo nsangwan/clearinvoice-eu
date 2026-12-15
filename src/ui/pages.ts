@@ -3,7 +3,7 @@
  * (/docs, /privacy, /terms, /support)
  */
 
-import { CLEARINVOICE_CANONICAL_ORIGIN } from "../distribution";
+import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
 
 function escapeHtml(text: string): string {
   return text
@@ -62,6 +62,7 @@ function renderShell(params: {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(params.title)} — ClearInvoice EU</title>
   <meta name="description" content="${escapeHtml(params.description)}">
@@ -238,7 +239,7 @@ function renderShell(params: {
     ${params.bodyHtml}
   </main>
   <footer>
-    <div>ClearInvoice EU by PiStack — Deterministic European E-Invoicing Engine (EN 16931-1 · Factur-X 1.0.07 · KoSIT XRechnung 3.0 · Peppol BIS Billing 3.0).</div>
+    <div>ClearInvoice EU by <a href="${PISTACK_ORIGIN}">PiStack</a> — Deterministic European E-Invoicing Engine (EN 16931-1 · Factur-X 1.0.07 · KoSIT XRechnung 3.0 · Peppol BIS Billing 3.0).</div>
     <div style="margin-block-start:0.45rem;">
       <a href="/stripe-to-xrechnung">Stripe to XRechnung</a> ·
       <a href="/shopify-to-zugferd">Shopify to ZUGFeRD</a> ·
@@ -251,7 +252,7 @@ function renderShell(params: {
       <a href="/llms.txt">llms.txt</a>
     </div>
   </footer>
-  <script defer src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"></script>
+  <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>
 </body>
 </html>`;
 }
@@ -393,7 +394,7 @@ export function renderPrivacyPage(): string {
       </ul>
 
       <h2>4. Your GDPR Rights &amp; Data Deletion</h2>
-      <p>To request immediate revocation and deletion of a workspace ledger or exercise GDPR Articles 15–22 rights, email <a href="mailto:support@preps.in">support@preps.in</a> with your workspace identifier (<code>ws_...</code>).</p>
+      <p>To request immediate revocation and deletion of a workspace ledger or exercise GDPR Articles 15–22 rights, email <a href="mailto:hello@pistacks.com">hello@pistacks.com</a> with your workspace identifier (<code>ws_...</code>).</p>
     </article>
   `;
 

@@ -14,10 +14,48 @@ function extractJsonLd(html: string): any {
 }
 
 describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & IndexNow", () => {
-  it("publishes a concise v1.0.2 registry entry", () => {
-    expect(registry.version).toBe("1.0.2");
+  it("publishes a concise v1.0.3 registry entry", () => {
+    expect(registry.version).toBe("1.0.3");
+    expect(registry.websiteUrl).toBe("https://clearinvoice.pistacks.com");
+    expect(registry.remotes[0].url).toBe("https://clearinvoice.pistacks.com/mcp");
+    expect(registry.icons[0].src).toBe("https://clearinvoice.pistacks.com/icon.svg");
     expect(registry.description.length).toBeLessThanOrEqual(100);
     expect(registry.description).toMatch(/KoSIT.*veraPDF.*6 native vendor mappers/);
+  });
+
+  it.each(["GET", "HEAD"])("redirects legacy %s requests preserving path and query", async (method) => {
+    const path = "/docs/a%20b?ref=a%2Fb&ref=two";
+    const res = await exports.default.fetch("https://clearinvoice.preps.in" + path, {
+      method,
+      redirect: "manual",
+    });
+    expect(res.status).toBe(301);
+    expect(res.headers.get("Location")).toBe("https://clearinvoice.pistacks.com" + path);
+  });
+
+  it.each(["clearinvoice.preps.in", "clearinvoice.pistacks.com"])(
+    "accepts MCP and API posts directly on %s",
+    async (host) => {
+      const post = (path: string, payload: object) =>
+        exports.default.fetch(`https://${host}${path}`, {
+          method: "POST",
+          redirect: "manual",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      const init = await post("/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+      expect(init.status).toBe(200);
+      expect(await init.json()).toMatchObject({ id: 1, result: { serverInfo: { version: "1.0.3" } } });
+      const key = await post("/api/v1/keys", { label: "Domain transition" });
+      expect(key.status).toBe(201);
+    }
+  );
+
+  it.each(["/", "/support", "/pricing"])("links to the publisher from %s", async (path) => {
+    const res = await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + path);
+    const html = await res.text();
+    expect(html).toContain('href="https://pistacks.com"');
+    if (path === "/support") expect(html).toContain("mailto:hello@pistacks.com");
   });
 
   it("links the vendor page and publishes validation evidence and both licenses", async () => {
@@ -44,7 +82,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     const routes = [
       {
         path: "/white-label",
-        expectedSampleHref: "mailto:hello@preps.in",
+        expectedSampleHref: "mailto:hello@pistacks.com",
         keyword: "Test a Vendor Payload Live",
       },
       {
@@ -70,7 +108,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     ];
 
     for (const r of routes) {
-      const res = await exports.default.fetch(`https://clearinvoice.preps.in${r.path}`);
+      const res = await exports.default.fetch(`https://clearinvoice.pistacks.com${r.path}`);
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toContain("text/html");
       const html = await res.text();
@@ -90,7 +128,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
   });
 
   it("41. renders native German /de/e-rechnung-generator with lang=de, SoftwareApplication + FAQPage JSON-LD, and Jan 2027 mandate guidance", async () => {
-    const res = await exports.default.fetch("https://clearinvoice.preps.in/de/e-rechnung-generator");
+    const res = await exports.default.fetch("https://clearinvoice.pistacks.com/de/e-rechnung-generator");
     expect(res.status).toBe(200);
     const html = await res.text();
 
@@ -111,7 +149,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
 
   it("42. includes canonical and OpenGraph metadata on /, /privacy, and /terms", async () => {
     for (const path of ["/", "/privacy", "/terms"]) {
-      const res = await exports.default.fetch(`https://clearinvoice.preps.in${path}`);
+      const res = await exports.default.fetch(`https://clearinvoice.pistacks.com${path}`);
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html).toContain(`<link rel="canonical" href="${CLEARINVOICE_CANONICAL_ORIGIN}${path}">`);
@@ -121,7 +159,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
 
   it("43. serves GET /.well-known/mcp.json and GET /mcp.json with CORS *, PiStack publisher, and Streamable HTTP tools", async () => {
     for (const path of ["/.well-known/mcp.json", "/mcp.json"]) {
-      const res = await exports.default.fetch(`https://clearinvoice.preps.in${path}`);
+      const res = await exports.default.fetch(`https://clearinvoice.pistacks.com${path}`);
       expect(res.status).toBe(200);
       expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
       expect(res.headers.get("Content-Type")).toContain("application/json");
@@ -129,9 +167,14 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(manifest.version).toBe(registry.version);
       expect(manifest.description).toBe(registry.description);
       expect(manifest.name).toBe("clearinvoice-eu");
-      expect(manifest.publisher.name).toBe("PiStack");
+      expect(manifest.publisher).toMatchObject({
+        name: "PiStack",
+        url: "https://pistacks.com",
+        supportEmail: "hello@pistacks.com",
+      });
+      expect(manifest.version).toBe("1.0.3");
       expect(manifest.transport.type).toBe("streamable-http");
-      expect(manifest.transport.url).toBe("https://clearinvoice.preps.in/mcp");
+      expect(manifest.transport.url).toBe("https://clearinvoice.pistacks.com/mcp");
       expect(manifest.authentication.freeTier.monthlyQuota).toBe(25);
       expect(manifest.authentication.proTier.priceMonthlyUsd).toBe(49);
       expect(manifest.authentication.proTier.checkoutUrl).toBe(env.POLAR_CHECKOUT_URL);
@@ -144,19 +187,19 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
   });
 
   it("44. serves GET /llms.txt and GET /llms-full.txt documenting REST endpoints, MCP tools, formats, and 41 deterministic rules", async () => {
-    const llmsRes = await exports.default.fetch("https://clearinvoice.preps.in/llms.txt");
+    const llmsRes = await exports.default.fetch("https://clearinvoice.pistacks.com/llms.txt");
     expect(llmsRes.status).toBe(200);
     expect(llmsRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(llmsRes.headers.get("Content-Type")).toContain("text/plain");
     const llmsTxt = await llmsRes.text();
     expect(llmsTxt).toContain(`${CLEARINVOICE_CANONICAL_ORIGIN}/white-label`);
     expect(llmsTxt).toContain("# ClearInvoice EU");
-    expect(llmsTxt).toContain("https://clearinvoice.preps.in/mcp");
+    expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/mcp");
     expect(llmsTxt).toContain("validate_en16931_invoice");
     expect(llmsTxt).toContain("map_and_compile_einvoice");
     expect(llmsTxt).toContain("January 1, 2027");
 
-    const fullRes = await exports.default.fetch("https://clearinvoice.preps.in/llms-full.txt");
+    const fullRes = await exports.default.fetch("https://clearinvoice.pistacks.com/llms-full.txt");
     expect(fullRes.status).toBe(200);
     const fullTxt = await fullRes.text();
     expect(fullTxt).toContain("Complete 41-Rule Deterministic Verification Catalog");
@@ -167,14 +210,14 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
   });
 
   it("45. serves /robots.txt, /sitemap.xml (with 100% reachable routes), and IndexNow key verification", async () => {
-    const robotsRes = await exports.default.fetch("https://clearinvoice.preps.in/robots.txt");
+    const robotsRes = await exports.default.fetch("https://clearinvoice.pistacks.com/robots.txt");
     expect(robotsRes.status).toBe(200);
     const robotsTxt = await robotsRes.text();
     expect(robotsTxt).toContain("User-agent: OAI-SearchBot");
     expect(robotsTxt).toContain("User-agent: PerplexityBot");
     expect(robotsTxt).toContain(`Sitemap: ${CLEARINVOICE_CANONICAL_ORIGIN}/sitemap.xml`);
 
-    const sitemapRes = await exports.default.fetch("https://clearinvoice.preps.in/sitemap.xml");
+    const sitemapRes = await exports.default.fetch("https://clearinvoice.pistacks.com/sitemap.xml");
     expect(sitemapRes.status).toBe(200);
     expect(sitemapRes.headers.get("Content-Type")).toContain("application/xml");
     const sitemapXml = await sitemapRes.text();
@@ -183,12 +226,12 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
 
     for (const entry of CLEARINVOICE_SITEMAP_ENTRIES) {
       expect(sitemapXml).toContain(`<loc>${CLEARINVOICE_CANONICAL_ORIGIN}${entry.path}</loc>`);
-      const pageCheck = await exports.default.fetch(`https://clearinvoice.preps.in${entry.path}`);
+      const pageCheck = await exports.default.fetch(`https://clearinvoice.pistacks.com${entry.path}`);
       expect(pageCheck.status).toBe(200);
     }
 
     const indexNowRes = await exports.default.fetch(
-      `https://clearinvoice.preps.in/${CLEARINVOICE_INDEXNOW_KEY}.txt`
+      `https://clearinvoice.pistacks.com/${CLEARINVOICE_INDEXNOW_KEY}.txt`
     );
     expect(indexNowRes.status).toBe(200);
     expect(indexNowRes.headers.get("Content-Type")).toContain("text/plain");
@@ -233,6 +276,6 @@ describe("Interactive diagnostics and post-run checkout", () => {
     expect(panel).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-upgrade-cta="post-run-result"`);
     expect(html.match(/data-upgrade-cta="post-run-result"/g)).toHaveLength(1);
     expect(html).toContain('PiStackOps.track("upgrade_click", context)');
-    expect(html).toContain("https://ops.preps.in/v1/beacon");
+    expect(html).toContain("https://ops.pistacks.com/v1/beacon");
   });
 });

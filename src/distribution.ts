@@ -2,7 +2,8 @@ import registry from "../server.json";
 import { MCP_PROTOCOL_VERSION, MCP_TOOLS_CATALOG } from "./mcp/server";
 import { CLEARINVOICE_ICON_PATH } from "./ui/icon";
 
-export const CLEARINVOICE_CANONICAL_ORIGIN = "https://clearinvoice.preps.in";
+export const CLEARINVOICE_CANONICAL_ORIGIN = registry.websiteUrl;
+export const PISTACK_ORIGIN = "https://pistacks.com";
 export const CLEARINVOICE_INDEXNOW_KEY = "c1ea41a701ce2027e16931f4c704e9a1";
 
 export interface SitemapEntry {
@@ -37,7 +38,7 @@ export const CLEARINVOICE_SITEMAP_ENTRIES: ReadonlyArray<SitemapEntry> = [
 
 export function buildMcpRegistryManifest(env: Env) {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
-  const supportEmail = env.SUPPORT_EMAIL || "hello@preps.in";
+  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "25", 10) || 25;
   const polarCheckoutUrl =
     env.POLAR_CHECKOUT_URL ||
@@ -52,7 +53,7 @@ export function buildMcpRegistryManifest(env: Env) {
     protocolVersion: MCP_PROTOCOL_VERSION,
     publisher: {
       name: "PiStack",
-      url: origin,
+      url: PISTACK_ORIGIN,
       supportEmail,
     },
     homepage: origin,
@@ -165,7 +166,7 @@ export function renderLlmsTxt(env: Env): string {
   const polarUrl =
     env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const supportEmail = env.SUPPORT_EMAIL || "hello@preps.in";
+  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
 
   return `# ClearInvoice EU
 
@@ -223,7 +224,7 @@ export function renderLlmsFullTxt(env: Env): string {
   const polarUrl =
     env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const supportEmail = env.SUPPORT_EMAIL || "hello@preps.in";
+  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
 
   return `# ClearInvoice EU — Complete LLM, Agent & Developer Technical Specification
 

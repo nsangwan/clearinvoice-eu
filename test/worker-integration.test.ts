@@ -201,7 +201,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     });
 
     const badWebhook = await worker.fetch(
-      new Request("https://clearinvoice.example/api/webhooks/polar", {
+      new Request("https://clearinvoice.preps.in/api/webhooks/polar", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -226,7 +226,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     );
 
     const okWebhook = await worker.fetch(
-      new Request("https://clearinvoice.example/api/webhooks/polar", {
+      new Request("https://clearinvoice.preps.in/api/webhooks/polar", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -246,7 +246,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
 
     // Duplicate delivery is idempotent
     const dupWebhook = await worker.fetch(
-      new Request("https://clearinvoice.example/api/webhooks/polar", {
+      new Request("https://clearinvoice.pistacks.com/api/webhooks/polar", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -320,7 +320,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       .join("");
 
     const res = await worker.fetch(
-      new Request("https://clearinvoice.example/api/webhooks/dodo", {
+      new Request("https://clearinvoice.pistacks.com/api/webhooks/dodo", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -451,7 +451,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
         deliverables: [
           "10,000 validations/compilations per month",
           "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
-          "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.preps.in/mcp)",
+          "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp)",
         ],
         ...(quota ? { remainingFreeQuota: quota.quotaRemaining } : {}),
       });
@@ -461,10 +461,10 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     }
   });
 
-  it("40. embeds ops.preps.in/beacon.js + 1-click data-ops-report hook and emits funnel/friction/error telemetry", async () => {
+  it("40. embeds ops.pistacks.com/beacon.js + 1-click data-ops-report hook and emits funnel/friction/error telemetry", async () => {
     const htmlRes = await exports.default.fetch("https://clearinvoice.example/");
     const html = await htmlRes.text();
-    expect(html).toContain('src="https://ops.preps.in/beacon.js" data-app="clearinvoice-eu"');
+    expect(html).toContain('src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"');
     expect(html).toContain("data-ops-report");
 
     const captured: any[] = [];
@@ -472,7 +472,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     const origFetch = globalThis.fetch;
     const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (urlStr === "https://ops.preps.in/v1/ingest") {
+      if (urlStr === "https://ops.pistacks.com/v1/ingest") {
         captured.push(JSON.parse(String(init?.body ?? "{}")));
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
@@ -494,7 +494,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
 
       // 1) MCP tools/call
       await worker.fetch(
-        new Request("https://clearinvoice.preps.in/mcp", {
+        new Request("https://clearinvoice.pistacks.com/mcp", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -513,7 +513,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
 
       // 2) Verifier failure on /api/v1/validate
       await worker.fetch(
-        new Request("https://clearinvoice.preps.in/api/v1/validate", {
+        new Request("https://clearinvoice.pistacks.com/api/v1/validate", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

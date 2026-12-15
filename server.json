@@ -3,11 +3,11 @@
   "name": "io.github.nsangwan/clearinvoice-eu",
   "title": "ClearInvoice EU — EN 16931, XRechnung, Factur-X & Peppol Compiler",
   "description": "KoSIT-verified XRechnung, veraPDF-valid Factur-X PDF/A-3b and 6 native vendor mappers.",
-  "version": "1.0.2",
-  "websiteUrl": "https://clearinvoice.preps.in",
+  "version": "1.0.3",
+  "websiteUrl": "https://clearinvoice.pistacks.com",
   "icons": [
     {
-      "src": "https://clearinvoice.preps.in/icon.svg",
+      "src": "https://clearinvoice.pistacks.com/icon.svg",
       "mimeType": "image/svg+xml",
       "sizes": ["any"]
     }
@@ -20,7 +20,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://clearinvoice.preps.in/mcp"
+      "url": "https://clearinvoice.pistacks.com/mcp"
     }
   ]
 }

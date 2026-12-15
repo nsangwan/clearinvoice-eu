@@ -9,6 +9,10 @@
   "workers_dev": true,
   "routes": [
     {
+      "pattern": "clearinvoice.pistacks.com",
+      "custom_domain": true
+    },
+    {
       "pattern": "clearinvoice.preps.in",
       "custom_domain": true
     }
@@ -50,6 +54,6 @@
     "AI_MONTHLY_TOKEN_CAP": "150000",
     "POLAR_CHECKOUT_URL": "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL",
     "DODO_CHECKOUT_URL": "https://checkout.dodopayments.com/buy/clearinvoice-eu-pro",
-    "SUPPORT_EMAIL": "hello@preps.in"
+    "SUPPORT_EMAIL": "hello@pistacks.com"
   }
 }

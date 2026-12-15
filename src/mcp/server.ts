@@ -149,7 +149,7 @@ function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = tr
     deliverables: [
       "10,000 validations/compilations per month",
       "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
-      "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.preps.in/mcp)",
+      "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp)",
     ],
     checkoutUrl: env.POLAR_CHECKOUT_URL,
   } : undefined;
