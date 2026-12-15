@@ -1,0 +1,63 @@
+import { z } from "zod";
+import { sha256Hex } from "./billing/ledger-do";
+
+export const packages = [
+  {
+    slug: "starter", name: "Starter Implementation", usd: "329", eur: "299",
+    id: "ecfda4d3-c93e-4d38-918a-1044c274e287",
+    checkout: "https://buy.polar.sh/polar_cl_h4PTU7Oznpvet58AyscD6tGgZPGPhdchiWlQN3nuIum",
+    goal: "Map one billing export",
+    scope: ["Stripe, Shopify, Harvest, Paddle or CSV/JSON", "XRechnung 3.0 UBL and CII validated with KoSIT 1.6.3", "Factur-X PDF/A-3b validated with veraPDF", "10 sample invoices verified", "Working schema and mapping sheet delivered by email within 48 hours of intake"],
+  },
+  {
+    slug: "multi-format", name: "Multi-Format Implementation", usd: "649", eur: "599",
+    id: "df83faad-e8aa-4746-b062-330d0608d396",
+    checkout: "https://buy.polar.sh/polar_cl_i4GYE70PKIjFQ0RIGSsOLGhHDsTbycU1yFRI64f1DJE",
+    goal: "Cover multiple buyer requirements",
+    scope: ["XRechnung UBL and CII", "Factur-X/ZUGFeRD PDF/A-3b", "Peppol BIS 3.0", "Credit notes and reverse-charge cases", "50-invoice batch check with KoSIT and veraPDF reports"],
+  },
+  {
+    slug: "automated", name: "Automated Integration", usd: "1,089", eur: "999",
+    id: "377bf258-ca4b-4c70-bfe3-d92dfffb1d7f",
+    checkout: "https://buy.polar.sh/polar_cl_UkD5bcWYgNbJNO1fW8Lt12HlQ0xA11MiTLONF3jECp6",
+    goal: "Connect your billing pipeline",
+    scope: ["End-to-end REST, webhook or MCP integration", "Automated error-recovery mapping", "50 live verifications", "Engineering handover documentation", "Optional managed processing"],
+  },
+] as const;
+
+const field = z.string().trim().min(1).max(160);
+const intake = z.object({
+  company: field, email: z.string().trim().max(254).email(), billingSystem: field,
+  targetFormats: field, packageInterest: z.enum(["starter", "multi-format", "automated", "unsure"]),
+  sample: z.string().trim().max(4000).optional(), checkoutId: z.string().trim().max(160).optional(),
+});
+export type SetupIntake = z.infer<typeof intake>;
+
+export async function handleIntake(request: Request, env: Env) {
+  const ledger = env.BILLING_LEDGER.getByName("setup-intake");
+  const client = await sha256Hex(request.headers.get("CF-Connecting-IP") || "local");
+  if (!await ledger.allowIntake(client)) {
+    return Response.json({ error: "Too many requests. Try again in ten minutes." }, { status: 429, headers: { "Retry-After": "600" } });
+  }
+  const tooLarge = () => Response.json({ error: "Shorten your sample." }, { status: 413 });
+  if (Number(request.headers.get("Content-Length")) > 32768) return tooLarge();
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let raw = "", bytes = 0;
+  while (reader) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bytes += value.length;
+    if (bytes > 32768) {
+      await reader.cancel();
+      return tooLarge();
+    }
+    raw += decoder.decode(value, { stream: true });
+  }
+  let input;
+  try { input = JSON.parse(raw + decoder.decode()); } catch { input = null; }
+  const result = intake.safeParse(input);
+  if (!result.success) return Response.json({ error: "Check your email and required fields. Use at most 4,000 characters for the sample." }, { status: 400 });
+  const referenceId = await ledger.saveIntake(result.data);
+  return Response.json({ ok: true, referenceId });
+}

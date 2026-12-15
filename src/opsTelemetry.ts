@@ -15,7 +15,7 @@ export type OpsEventPayload =
   | {
       app: string;
       kind: "funnel";
-      stage: "pageview" | "real_run" | "mcp_call" | "upgrade_click" | "checkout_paid";
+      stage: "pageview" | "sample_run" | "own_data_success" | "real_run" | "mcp_call" | "upgrade_click" | "checkout_paid";
       route: string;
       context?: string;
     }
@@ -235,6 +235,8 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
       "Content-Type": "application/json",
     };
     const ua = request?.headers.get("user-agent");
+    const internal = request?.headers.get("X-PiStack-Internal");
+    if (internal !== null && internal !== undefined) headers["X-PiStack-Internal"] = internal;
     if (ua) headers["User-Agent"] = ua;
     const ref = request?.headers.get("referer");
     if (ref) headers["Referer"] = ref;

@@ -669,7 +669,7 @@ describe("Polar license and shared organization webhooks", () => {
     [secret, { items: [{ product_id: "other" }], metadata: { workspace_id: "ws_wrongprod1" } }, false],
     [decoded, {}, false],
   ] as const)("acknowledges signed checkout events with %s and %j", async (signingKey, data, paid) => {
-    const body = JSON.stringify({ type: "order.paid", data });
+    const body = JSON.stringify({ type: "order.paid", data: { ...data, id: crypto.randomUUID() } });
     const ts = String(Math.floor(Date.now() / 1000));
     const signature = await signStandardWebhook(signingKey, "msg_checkout", ts, body);
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
@@ -686,5 +686,116 @@ describe("Polar license and shared organization webhooks", () => {
       expect(mock.mock.calls.some(([url, init]) => String(url).includes("ops.pistacks.com") &&
         JSON.parse(String(init?.body)).stage === "checkout_paid")).toBe(paid);
     } finally { mock.mockRestore(); }
+  });
+});
+
+describe("Implementation sales and funnel integrity", () => {
+  const origin = "https://app.example";
+  const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+  const post = (path: string, data: unknown, headers = {}) => worker.fetch(new Request(origin + path, {
+    method: "POST", body: JSON.stringify(data),
+    headers: { "x-ops-telemetry-test": "1", "CF-Connecting-IP": "192.0.2.42", ...headers },
+  }), env, ctx);
+
+  it("separates sample and own data across mapping and compilation and preserves internal traffic", async () => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const res = await post("/api/v1/map", { input: SAMPLE_STRIPE_INVOICE_JSON, isSample: true }, { "X-PiStack-Internal": "1" });
+      const { invoice } = await res.json() as any;
+      expect((await post("/api/v1/compile", { invoice, format: "ubl", isSample: true })).status).toBe(200);
+      expect((await post("/api/v1/map", {})).status).toBe(400);
+      await post("/api/v1/compile", { invoice: { ...invoice, invoiceNumber: "OWN-42" }, format: "ubl" });
+      const ops = mock.mock.calls.filter(([url]) => String(url).includes("ops.pistacks.com"));
+      expect(ops.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual([
+        "sample_run", "sample_run", "real_run", "own_data_success",
+      ]);
+      expect(new Headers(ops[0][1]?.headers).get("X-PiStack-Internal")).toBe("1");
+      expect(new Headers(ops[1][1]?.headers).has("X-PiStack-Internal")).toBe(false);
+    } finally { mock.mockRestore(); }
+  });
+
+  it("does not count invalid or unauthorized MCP calls", async () => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const rpc = { jsonrpc: "2.0", id: 1, method: "tools/call" };
+      await post("/mcp", { ...rpc, params: { name: "unknown" } });
+      await post("/mcp", { ...rpc, params: { name: "validate_en16931_invoice" } });
+      await post("/mcp", { ...rpc, params: { name: "explain_schematron_error", arguments: { ruleOrError: "BR-CO-15" } } },
+        { Authorization: "Bearer invalid" });
+      expect(mock.mock.calls.some(([, init]) => String(init?.body).includes("mcp_call"))).toBe(false);
+    } finally { mock.mockRestore(); }
+  });
+
+  it("deduplicates both Polar delivery orders, setup purchases and retries", async () => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    const secret = "test-webhook";
+    const send = async (type: string, data: object) => {
+      const body = JSON.stringify({ type, data });
+      const ts = String(Math.floor(Date.now() / 1000));
+      const id = crypto.randomUUID();
+      const signature = await signStandardWebhook(secret, id, ts, body);
+      const res = await worker.fetch(new Request(origin + "/api/webhooks/polar", {
+        method: "POST", body, headers: {
+          "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": signature, "x-ops-telemetry-test": "1",
+        },
+      }), { ...env, POLAR_WEBHOOK_SECRET: secret }, ctx);
+      expect(res.status).toBe(200);
+    };
+    try {
+      const product_id = "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
+      for (const first of [true, false]) {
+        const subscription_id = crypto.randomUUID();
+        const order = { product_id, id: crypto.randomUUID(), subscription_id };
+        if (first) await send("order.paid", order);
+        await send("subscription.active", { product_id, id: subscription_id });
+        await send("order.paid", order);
+      }
+      for (const id of ["ecfda4d3-c93e-4d38-918a-1044c274e287", "df83faad-e8aa-4746-b062-330d0608d396", "377bf258-ca4b-4c70-bfe3-d92dfffb1d7f"]) {
+        const order = { id: crypto.randomUUID(), product_id: id, metadata: { workspace_id: "ws_setup12345" } };
+        await Promise.all([send("order.paid", order), send("order.paid", order)]);
+      }
+      const paid = mock.mock.calls.filter(([, init]) => String(init?.body).includes("checkout_paid"));
+      expect(paid).toHaveLength(5);
+    } finally { mock.mockRestore(); }
+  });
+
+  it("serves all Polar links, HEAD and paid intake before packages", async () => {
+    const get = (path: string, method = "GET") => exports.default.fetch(origin + path, { method });
+    const head = await get("/setup", "HEAD");
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    const page = await get("/setup");
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    for (const code of ["h4PTU7Oznpvet58AyscD6tGgZPGPhdchiWlQN3nuIum", "i4GYE70PKIjFQ0RIGSsOLGhHDsTbycU1yFRI64f1DJE", "UkD5bcWYgNbJNO1fW8Lt12HlQ0xA11MiTLONF3jECp6"]) {
+      expect(html).toContain("https://buy.polar.sh/polar_cl_" + code);
+    }
+    for (const plan of ["starter", "multi-format", "automated"]) {
+      const paid = await (await get("/setup?paid=" + plan)).text();
+      expect(paid.indexOf("<form")).toBeLessThan(paid.indexOf("<article"));
+      expect(paid).toContain(`value="${plan}" selected`);
+    }
+    for (const path of ["/", "/white-label", "/llms.txt", "/sitemap.xml"]) {
+      expect(await (await get(path)).text()).toContain("/setup");
+    }
+  });
+
+  it("validates, persists and rate limits intake", async () => {
+    const submit = (data: object) => post("/api/v1/setup-intake", data);
+    const data = { company: "Test", email: "a@example.org", billingSystem: "CSV", targetFormats: "UBL",
+      packageInterest: "starter", sample: "id,total\n1,50", checkoutId: "demo" };
+    for (const invalid of [{ email: "invalid" }, { sample: "x".repeat(4001) }, { packageInterest: "other" }, { company: " " }]) {
+      expect((await submit({ ...data, ...invalid })).status).toBe(400);
+    }
+    const response = await submit(data);
+    expect(response.status).toBe(200);
+    const { ok, referenceId } = await response.json() as any;
+    expect(ok).toBe(true);
+    const stub = env.BILLING_LEDGER.getByName("setup-intake");
+    await evictDurableObject(stub);
+    const stored = await runInDurableObject(stub, (_, state) =>
+      state.storage.sql.exec("SELECT details FROM setup_inquiries WHERE reference_id = ?", referenceId).one().details);
+    expect(JSON.parse(String(stored))).toEqual(data);
+    expect((await submit(data)).status).toBe(429);
   });
 });

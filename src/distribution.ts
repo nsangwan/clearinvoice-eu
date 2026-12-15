@@ -27,6 +27,7 @@ export const CLEARINVOICE_SITEMAP_ENTRIES: ReadonlyArray<SitemapEntry> = [
   { path: "/xrechnung-leitweg-id-validator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
   { path: "/peppol-bis-3-validator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
   { path: "/en16931-error-codes", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
+  { path: "/setup", changefreq: "weekly", priority: "0.90", lastmod: "2026-12-15" },
   { path: "/white-label", changefreq: "weekly", priority: "0.90", lastmod: "2026-12-15" },
   { path: "/samples", changefreq: "weekly", priority: "0.85", lastmod: "2026-12-15" },
   ...samplePacks.map((pack): SitemapEntry => ({
@@ -179,8 +180,7 @@ export function renderLlmsTxt(env: Env): string {
 
 ## Why This Matters Right Now (January 1, 2027 German Mandate)
 
-- Germany's mandatory B2B e-invoicing transition exemption (\`E-Rechnungspflicht\` under the *Wachstumschancengesetz* for businesses with prior-year turnover \`<= €800,000\`) expires **January 1, 2027**.
-- Starting January 1, 2027, plain PDF invoices from Stripe, Shopify, or custom SaaS billing pipelines are no longer compliant for German domestic B2B transactions; sellers must issue structured EN 16931 invoices (XRechnung 3.0 or ZUGFeRD / Factur-X 2.1+).
+- German businesses have had to be able to receive e-invoices since January 1, 2025. For domestic B2B transactions, issuance generally becomes mandatory on January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 at or below that threshold. Statutory exemptions and transitional EDI rules apply.
 - ClearInvoice EU enforces **41 deterministic EN 16931, KoSIT \`BR-DE-*\`, \`BR-CO-*\`, \`BR-S-*\`, ISO 13616 IBAN Mod-97, and German \`Leitweg-ID\` Mod-97 rules** with zero LLM arithmetic hallucination.
 
 ## Interactive Tools & Mandate Guides
@@ -192,6 +192,7 @@ ${diagnosticLinks}
 - [Free Factur-X, XRechnung & Peppol 41-Rule Validator](${origin}/factur-x-validator): Validate UBL 2.1 XML, UN/CEFACT CII XML, and EN 16931 JSON against 41 deterministic rules.
 - [E-Rechnung Generator & Validator ab Januar 2027 (Deutsch)](${origin}/de/e-rechnung-generator): Native German B2B XRechnung & ZUGFeRD generator and validator for the Jan 1, 2027 mandate.
 - [Verified invoice samples](${origin}/samples) includes XRechnung UBL and CII, Factur-X PDFs and vendor validation reports.
+- [Done-for-you implementation](${origin}/setup) offers one-time mapping, validation and automated integration from $329.
 - [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Test Harvest, Clockify, Lightspeed, Polar, Lodgify and PrestaShop payloads live.
 - [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, zero signup) and ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl}).
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.

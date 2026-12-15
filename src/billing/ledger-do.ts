@@ -1,3 +1,4 @@
+import type { SetupIntake } from "../setup";
 import { DurableObject } from "cloudflare:workers";
 
 export type BillingPlan = "free" | "pro" | "enterprise";
@@ -150,6 +151,40 @@ export class BillingLedgerDO extends DurableObject<Env> {
         );
       `);
     });
+  }
+
+  // Synchronous SQLite operations cannot interleave across concurrent RPC calls.
+  async claimPayment(keys: string[]): Promise<boolean> {
+    const sql = this.ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS payments (payment_key TEXT PRIMARY KEY)");
+    return this.ctx.storage.transactionSync(() => {
+      let fresh = true;
+      for (const key of keys) {
+        if (!sql.exec("INSERT OR IGNORE INTO payments VALUES (?)", key).rowsWritten) fresh = false;
+      }
+      return fresh;
+    });
+  }
+
+  async allowIntake(client: string): Promise<boolean> {
+    const sql = this.ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS intake_limits (client TEXT PRIMARY KEY, expires INTEGER, attempts INTEGER)");
+    const now = Date.now();
+    sql.exec("DELETE FROM intake_limits WHERE expires <= ?", now);
+    const { attempts } = sql.exec<{ attempts: number }>(
+      `INSERT INTO intake_limits VALUES (?, ?, 1)
+       ON CONFLICT(client) DO UPDATE SET attempts = attempts + 1 RETURNING attempts`,
+      client, now + 600_000
+    ).one();
+    return attempts <= 5;
+  }
+
+  async saveIntake(data: SetupIntake): Promise<string> {
+    const reference = crypto.randomUUID();
+    const sql = this.ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS setup_inquiries (reference_id TEXT PRIMARY KEY, created_at INTEGER, details TEXT)");
+    sql.exec("INSERT INTO setup_inquiries VALUES (?, ?, ?)", reference, Date.now(), JSON.stringify(data));
+    return reference;
   }
 
   private defaultFreeQuota(): number {

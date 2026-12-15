@@ -742,6 +742,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     <div class="topbar-actions">
       <span id="quota-indicator" class="quota-pill" role="status">Sandbox Ledger: 25 / 25 free compiles available</span>
       <a class="nav-btn" href="/de/e-rechnung-generator">DE: E-Rechnung 2027</a>
+      <a class="nav-btn" href="/setup" data-upgrade-cta="setup_click">Implementation</a>
       <a class="nav-btn" href="/white-label">White-label</a>
       <a class="nav-btn" href="/pricing">Pricing ($49/mo Pro)</a>
       <a class="nav-btn" href="/docs">Read REST &amp; MCP API Docs</a>
@@ -1290,7 +1291,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       return (Number.isFinite(n) ? n.toFixed(2) : "0.00") + " " + (ccy || "EUR");
     }
 
-    document.querySelector("[data-upgrade-cta]").addEventListener("click", (event) => {
+    document.querySelectorAll("[data-upgrade-cta]").forEach(link => link.addEventListener("click", (event) => {
       // Skip beacon.js's generic document handler, which uses the checkout URL as context.
       event.stopPropagation();
       const context = event.currentTarget.dataset.upgradeCta;
@@ -1303,7 +1304,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       if (!navigator.sendBeacon?.(endpoint, body)) {
         fetch(endpoint, { method: "POST", body, keepalive: true }).catch(() => {});
       }
-    });
+    }));
 
     function showPro(valid, subject) {
       document.getElementById("pro-next").textContent = valid
@@ -1507,16 +1508,23 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       return next;
     }
 
-    async function runMapPayload(rawText, preserveXmlErrors = false) {
+    let currentIsSample = false;
+    let activeMap;
+    window.addEventListener("pagehide", () => activeMap?.abort());
+    const presets = [JSON.stringify(SAMPLES.stripe, null, 2), JSON.stringify(SAMPLES.shopify, null, 2), SAMPLES.brokenXrechnungXml.trim()];
+    async function runMapPayload(rawText, preserveXmlErrors = false, isSample = presets.includes(rawText.trim())) {
+      activeMap?.abort();
+      const controller = activeMap = new AbortController();
       const btn = document.getElementById("run-map-btn");
       btn.disabled = true;
       try {
         const profile = getSelectedProfile();
         const res = await fetch("/api/v1/map", {
+          signal: controller.signal,
           method: "POST",
           headers: authHeaders(),
           body: JSON.stringify({
-            input: rawText,
+            isSample, input: rawText,
             profile,
             autoRepairXmlMath: !preserveXmlErrors,
           }),
@@ -1527,14 +1535,18 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           alert(data.message || "Mapping request failed.");
           return;
         }
+        if (controller.signal.aborted) return;
+        currentIsSample = isSample;
         renderState(data);
         announce(
           data.validation.valid
             ? \`Verified 0 errors across \${data.validation.rulesChecked} rules.\`
             : \`Detected \${data.validation.errors.length} EN 16931 rule violations.\`
         );
+      } catch {
+        if (!controller.signal.aborted) announce("Mapping failed. Check your connection and try again.");
       } finally {
-        btn.disabled = false;
+        if (activeMap === controller) btn.disabled = false;
       }
     }
 
@@ -1543,19 +1555,19 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     document.getElementById("sample-stripe-btn").addEventListener("click", () => {
       setSelectedProfile("FACTUR-X");
       payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
-      runMapPayload(payloadInput.value, false);
+      runMapPayload(payloadInput.value, false, true);
     });
 
     document.getElementById("sample-shopify-btn").addEventListener("click", () => {
       setSelectedProfile("PEPPOL-BIS-3");
       payloadInput.value = JSON.stringify(SAMPLES.shopify, null, 2);
-      runMapPayload(payloadInput.value, false);
+      runMapPayload(payloadInput.value, false, true);
     });
 
     document.getElementById("sample-broken-xml-btn").addEventListener("click", () => {
       setSelectedProfile("XRECHNUNG");
       payloadInput.value = SAMPLES.brokenXrechnungXml;
-      runMapPayload(payloadInput.value, true);
+      runMapPayload(payloadInput.value, true, true);
     });
 
     // Drag & drop + File Upload
@@ -1611,7 +1623,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           method: "POST",
           headers: authHeaders(),
           body: JSON.stringify({
-            invoice: currentInvoice,
+            isSample: currentIsSample, invoice: currentInvoice,
             instruction: steerInput.value,
             profile: getSelectedProfile(),
           }),
@@ -1637,7 +1649,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
-          invoice: edited,
+          isSample: currentIsSample, invoice: edited,
           profile: getSelectedProfile(),
           recalculateTotals: recalculate,
         }),
@@ -1681,7 +1693,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
-          invoice: edited,
+          isSample: currentIsSample, invoice: edited,
           profile: getSelectedProfile(),
           format,
           allowInvalidDraft: true,
@@ -1792,14 +1804,14 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     if (requestedSample === "shopify") {
       if (!requestedProfile) setSelectedProfile("FACTUR-X");
       payloadInput.value = JSON.stringify(SAMPLES.shopify, null, 2);
-      runMapPayload(payloadInput.value, false);
+      runMapPayload(payloadInput.value, false, true);
     } else if (requestedSample === "broken-xml" || requestedSample === "broken") {
       if (!requestedProfile) setSelectedProfile("XRECHNUNG");
       payloadInput.value = SAMPLES.brokenXrechnungXml;
-      runMapPayload(payloadInput.value, true);
+      runMapPayload(payloadInput.value, true, true);
     } else {
       payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
-      runMapPayload(payloadInput.value, false);
+      runMapPayload(payloadInput.value, false, true);
     }
   </script>
   <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>

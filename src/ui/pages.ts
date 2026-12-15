@@ -373,12 +373,13 @@ export function renderPrivacyPage(): string {
       <p><strong>Effective Date:</strong> December 12, 2026</p>
       <p>ClearInvoice EU processes commercial B2B invoice payloads solely to validate, map, and compile machine-readable European e-invoices (EN 16931, Factur-X 1.0.07, XRechnung 3.0, and Peppol BIS Billing 3.0) at your explicit request.</p>
 
-      <h2>1. Zero Payload Retention &amp; Zero AI Model Training</h2>
+      <h2>1. Workbench and API Processing &amp; Zero AI Model Training</h2>
       <ul>
         <li><strong>Ephemeral Invoice Processing:</strong> Invoice JSON, CSV, XML, and generated Factur-X PDF documents are processed ephemerally in Cloudflare Workers memory during your HTTP or MCP request and are <strong>never</strong> persisted to disk or object storage after the response completes.</li>
         <li><strong>No Training on Customer Data:</strong> Neither ClearInvoice EU nor Cloudflare Workers AI uses your commercial invoice payloads, party names, IBANs, or VAT identifiers to train or fine-tune foundation models.</li>
       </ul>
 
+      <p>Implementation inquiries are stored separately in Cloudflare Durable Object storage for follow-up, including your contact and project details, optional checkout reference and redacted snippet. Send only fictitious sample values.</p>
       <h2>2. Isolated Per-Workspace Billing Ledger</h2>
       <p>To enforce free-tier quotas and paid subscription entitlements, ClearInvoice EU stores minimal operational metadata inside an isolated per-workspace SQLite Durable Object (<code>BillingLedgerDO</code>):</p>
       <ul>

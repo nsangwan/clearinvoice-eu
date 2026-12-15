@@ -233,12 +233,12 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     const toolName = String(body?.params?.name ?? "");
     const args = (body?.params?.arguments ?? {}) as Record<string, any>;
 
-    deps.onOpsEvent?.({
+    const dispatched = () => deps.onOpsEvent?.({
       app: OPS_APP,
       kind: "funnel",
       stage: "mcp_call",
       route: "/mcp",
-      context: toolName || "unknown",
+      context: toolName,
     });
 
     if (toolName === "explain_schematron_error") {
@@ -254,6 +254,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           { status: 401 }
         );
       }
+      if (!check.allowed) return Response.json({ jsonrpc: "2.0", id: rpcId, error: { code: -32002, message: "Quota exhausted." } }, { status: 402 });
       const ruleOrError = String(args.ruleOrError ?? "");
       if (!ruleOrError.trim()) {
         return Response.json({
@@ -263,6 +264,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         });
       }
       const explanation = explainSchematronError(ruleOrError);
+      dispatched();
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
@@ -325,6 +327,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           report = validateInvoice(obj, { profile: profile ?? obj.profile });
         }
 
+        dispatched();
         if (!report.valid && report.errors.length > 0) {
           const first = report.errors[0];
           deps.onOpsEvent?.({
@@ -415,6 +418,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         allowAi: check.allowAi,
       });
 
+      dispatched();
       if (mapped.aiTokensUsed > 0) {
         await deps.recordAiTokens(mapped.aiTokensUsed);
       }

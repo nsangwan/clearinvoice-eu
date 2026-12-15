@@ -59,6 +59,8 @@ import {
   renderDiagnosticPage,
   renderStripeToXrechnungPage,
 } from "./ui/seo-pages";
+import { handleIntake, packages } from "./setup";
+import { renderSetup } from "./ui/setup";
 import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
 import { CLEARINVOICE_ICON_PATH, CLEARINVOICE_ICON_SVG } from "./ui/icon";
 
@@ -67,7 +69,7 @@ export { BillingLedgerDO };
 const CORS_HEADERS: Readonly<Record<string, string>> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Workspace-Id, X-Polar-License-Key, Mcp-Session-Id",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Workspace-Id, X-Polar-License-Key, X-PiStack-Sample, Mcp-Session-Id",
   "Access-Control-Expose-Headers":
     "X-Quota-Limit, X-Quota-Remaining, X-Workspace-Id, Content-Disposition",
 };
@@ -254,6 +256,8 @@ const routes = {
         const page = renderSamplesPage(env, url);
         return page ? htmlResponse(page) : new Response("Sample pack not found", { status: 404 });
       }
+      if (method === "GET" && pathname === "/setup") return htmlResponse(renderSetup(url));
+      if (method === "POST" && pathname === "/api/v1/setup-intake") return withCors(await handleIntake(request, env));
       if (method === "GET" && pathname === "/white-label") {
         return htmlResponse(renderWhiteLabelPage(env, url.origin));
       }
@@ -509,10 +513,29 @@ const routes = {
 
         const data = parsedBody?.data;
         const productId = data?.product_id ?? data?.product?.id ?? data?.items?.[0]?.product_id;
+        const fallbackId = request.headers.get("webhook-id") || crypto.randomUUID();
+        const setup = packages.find(p => p.id === productId);
+        const recordPayment = async (context: string) => {
+          if (provider === "polar") {
+            if (!["order.paid", "subscription.active"].includes(parsedBody.type)) return;
+            const subscription = data?.subscription_id || data?.subscription?.id ||
+              (parsedBody.type === "subscription.active" && data?.id);
+            const order = data?.order_id || (parsedBody.type === "order.paid" && data?.id);
+            const keys = [];
+            if (subscription) keys.push("subscription:" + subscription);
+            if (order) keys.push("order:" + order);
+            if (!keys.length) keys.push("event:" + fallbackId);
+            if (!await env.BILLING_LEDGER.getByName("polar-payments").claimPayment(keys)) return;
+          }
+          emitOps(ctx, request, { app: OPS_APP, kind: "funnel", stage: "checkout_paid", route: pathname, context });
+        };
+        if (provider === "polar" && setup) {
+          if (parsedBody.type === "order.paid") await recordPayment("polar:setup:" + setup.slug);
+          return Response.json({ ok: true, mode: "setup" });
+        }
         if (provider === "polar" && productId != null && productId !== POLAR_PRODUCT_ID) {
           return Response.json({ ok: true, ignored: "other_product" });
         }
-        const fallbackId = request.headers.get("webhook-id") || crypto.randomUUID();
         let entitlement;
         try {
           entitlement = parseWebhookEntitlement(provider, parsedBody, fallbackId);
@@ -527,10 +550,8 @@ const routes = {
         }
 
         if (!entitlement) {
-          if (productId === POLAR_PRODUCT_ID && ["order.paid", "subscription.active"].includes(parsedBody.type)) {
-            emitOps(ctx, request, {
-              app: OPS_APP, kind: "funnel", stage: "checkout_paid", route: pathname, context: "polar:pro",
-            });
+          if (productId === POLAR_PRODUCT_ID) {
+            await recordPayment("polar:pro");
           }
           return Response.json({ ok: true, mode: "license_key_activation" });
         }
@@ -541,13 +562,7 @@ const routes = {
         });
 
         if (!activated.alreadyProcessed && entitlement.plan !== "free") {
-          emitOps(ctx, request, {
-            app: OPS_APP,
-            kind: "funnel",
-            stage: "checkout_paid",
-            route: pathname,
-            context: `${provider}:${entitlement.plan}`,
-          });
+          await recordPayment(`${provider}:${entitlement.plan}`);
         }
 
         console.log(
@@ -650,15 +665,17 @@ const routes = {
           "X-Quota-Remaining": String(check.snapshot.quotaRemaining),
         };
 
+        const recordRun = (sample: boolean | undefined, valid: boolean) => {
+          const isSample = sample === true || request.headers.get("X-PiStack-Sample") === "1";
+          const event = { app: OPS_APP, kind: "funnel", route: pathname } as const;
+          emitOps(ctx, request, { ...event, stage: isSample ? "sample_run" : "real_run" });
+          if (!isSample && valid) emitOps(ctx, request, { ...event, stage: "own_data_success" });
+        };
+
         // 8A. POST /api/v1/validate
         if (pathname === "/api/v1/validate") {
-          emitOps(ctx, request, {
-            app: OPS_APP,
-            kind: "funnel",
-            stage: "real_run",
-            route: pathname,
-          });
           const body = (await request.json().catch(() => null)) as {
+            isSample?: boolean;
             invoice?: EN16931Invoice | string;
             xml?: string;
             profile?: InvoiceProfile;
@@ -702,6 +719,7 @@ const routes = {
             const finalRep = body?.recalculateTotals
               ? validateInvoice(finalInv, { profile: body?.profile ?? finalInv.profile })
               : rt.report;
+            recordRun(body?.isSample, finalRep.valid);
             if (!finalRep.valid && finalRep.errors.length > 0) {
               const first = finalRep.errors[0];
               emitOps(ctx, request, {
@@ -749,6 +767,7 @@ const routes = {
           }
 
           const validation = validateInvoice(inv, { profile: body?.profile ?? inv.profile });
+          recordRun(body?.isSample, validation.valid);
           if (!validation.valid && validation.errors.length > 0) {
             const first = validation.errors[0];
             emitOps(ctx, request, {
@@ -772,20 +791,15 @@ const routes = {
 
         // 8B. POST /api/v1/map
         if (pathname === "/api/v1/map") {
-          emitOps(ctx, request, {
-            app: OPS_APP,
-            kind: "funnel",
-            stage: "real_run",
-            route: pathname,
-          });
           const body = (await request.json().catch(() => null)) as {
+            isSample?: boolean;
             input?: unknown;
             profile?: InvoiceProfile;
             allowAi?: boolean;
             autoRepairXmlMath?: boolean;
           } | null;
 
-          if (!body || body.input === undefined || body.input === null || body.input === "") {
+          if (!body || body.input === undefined || body.input === null || (typeof body.input === "string" && !body.input.trim())) {
             return withCors(
               Response.json(
                 {
@@ -804,6 +818,7 @@ const routes = {
             autoRepairXmlMath: body.autoRepairXmlMath,
           });
 
+          recordRun(body.isSample, mapped.validation.valid);
           if (mapped.aiTokensUsed > 0) {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, mapped.aiTokensUsed));
           }
@@ -845,13 +860,8 @@ const routes = {
 
         // 8C. POST /api/v1/steer
         if (pathname === "/api/v1/steer") {
-          emitOps(ctx, request, {
-            app: OPS_APP,
-            kind: "funnel",
-            stage: "real_run",
-            route: pathname,
-          });
           const body = (await request.json().catch(() => null)) as {
+            isSample?: boolean;
             invoice?: EN16931Invoice;
             instruction?: string;
             profile?: InvoiceProfile;
@@ -875,6 +885,7 @@ const routes = {
             profile: body.profile,
           });
 
+          recordRun(body.isSample, steered.validation.valid);
           if (steered.aiTokensUsed > 0) {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, steered.aiTokensUsed));
           }
@@ -903,13 +914,8 @@ const routes = {
 
         // 8D. POST /api/v1/compile
         if (pathname === "/api/v1/compile") {
-          emitOps(ctx, request, {
-            app: OPS_APP,
-            kind: "funnel",
-            stage: "real_run",
-            route: pathname,
-          });
           const body = (await request.json().catch(() => null)) as {
+            isSample?: boolean;
             invoice?: EN16931Invoice;
             profile?: InvoiceProfile;
             format?: "facturx-pdf" | "ubl" | "cii" | "all";
@@ -947,6 +953,7 @@ const routes = {
             });
           }
           if (!validation.valid && !body.allowInvalidDraft) {
+            recordRun(body.isSample, false);
             return withCors(
               Response.json(
                 {
@@ -965,6 +972,7 @@ const routes = {
 
           if (format === "ubl") {
             const ublXml = compileUblXml(inv);
+            recordRun(body.isSample, validation.valid);
             return withCors(
               new Response(ublXml, {
                 status: 200,
@@ -979,6 +987,7 @@ const routes = {
 
           if (format === "cii") {
             const ciiXml = compileCiiXml(inv);
+            recordRun(body.isSample, validation.valid);
             return withCors(
               new Response(ciiXml, {
                 status: 200,
@@ -993,6 +1002,7 @@ const routes = {
 
           if (format === "facturx-pdf") {
             const pdfOut = await compileFacturXPdf(inv);
+            recordRun(body.isSample, validation.valid);
             return withCors(
               new Response(pdfOut.pdfBytes, {
                 status: 200,
@@ -1008,6 +1018,7 @@ const routes = {
           if (format === "all") {
             const ublXml = compileUblXml(inv);
             const pdfOut = await compileFacturXPdf(inv);
+            recordRun(body.isSample, validation.valid);
             return withCors(
               Response.json(
                 {

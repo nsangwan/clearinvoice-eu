@@ -452,12 +452,12 @@ export function renderSeoShell(opts: SeoShellOptions): string {
 </head>
 <body>
   ${vendorPage ? "" : `<div class="deadline-banner" role="region" aria-label="${
-    lang === "de" ? "Gesetzlicher Frist-Hinweis E-Rechnungspflicht 2027" : "Statutory Mandate Countdown"
+    lang === "de" ? "Gesetzlicher Frist-Hinweis E-Rechnungspflicht 2027" : "German transition dates"
   }">
     <span>${
       lang === "de"
-        ? "<strong>18 Tage bis zum 1. Januar 2027:</strong> Die Übergangsfrist (≤ 800.000 € Vorjahresumsatz) der deutschen B2B E-Rechnungspflicht endet am 01.01.2027 — PDF-Rechnungen ohne EN 16931 XML reichen nicht mehr aus."
-        : "<strong>18 Days Left — Jan 1, 2027 Deadline:</strong> Germany's B2B E-Rechnungspflicht exemption (≤ €800k turnover) expires Jan 1, 2027. Plain Stripe &amp; Shopify PDFs must be replaced with EN 16931 XRechnung or ZUGFeRD / Factur-X."
+        ? "Inländische B2B-Umsätze · Versand in der Regel ab 2027 über 800.000 € Vorjahresumsatz, sonst ab 2028. Ausnahmen gelten."
+        : "German domestic B2B issuance generally starts in 2027 above €800,000 prior-year turnover and in 2028 otherwise. Exemptions apply."
     }</span>
     <a href="${escapeHtml(opts.polarCheckoutUrl)}">${
     lang === "de" ? "ClearInvoice EU Pro freischalten ($49/Monat) →" : "Unlock ClearInvoice EU Pro ($49/mo) →"
@@ -569,8 +569,8 @@ export function renderStripeToXrechnungPage(env: Env): string {
 
       <div id="inline-stripe-result" class="live-output" hidden aria-live="polite"></div>
 
-      <h2>Why Plain Stripe PDFs Fail in Germany Starting January 1, 2027</h2>
-      <p>Until December 31, 2026, German suppliers with prior-year revenue of <code>≤ €800,000</code> could rely on the transition exemption under the <em>Wachstumschancengesetz</em> to send standard Stripe PDF attachments. On <strong>January 1, 2027</strong>, that exemption expires: domestic German B2B SaaS, agency, and hardware invoices must conform to CEN EN 16931. ClearInvoice EU bridges the exact structural gaps between Stripe Billing and KoSIT XRechnung 3.0:</p>
+      <h2>When does a plain Stripe PDF stop being enough?</h2>
+      <p>German businesses have had to be able to receive e-invoices since January 1, 2025. For domestic B2B transactions, issuance generally becomes mandatory on January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 at or below that threshold. Statutory exemptions and transitional EDI rules apply.</p>
 
       <div class="grid-3">
         <div class="feature-box">
@@ -630,7 +630,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
         const res = await fetch("/api/v1/map", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ profile: "XRECHNUNG", input: enriched })
+          body: JSON.stringify({ isSample: true, profile: "XRECHNUNG", input: enriched })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -677,7 +677,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
       {
         question: "What happens on January 1, 2027 for German B2B sellers under €800,000 turnover?",
         answer:
-          "Under Germany's Wachstumschancengesetz, the transition exemption allowing businesses with ≤ €800,000 prior-year turnover to send paper or plain PDF invoices expires on January 1, 2027. From that date forward, German B2B suppliers must issue EN 16931 structured e-invoices such as XRechnung 3.0 or ZUGFeRD 2.1+ / Factur-X.",
+          "German businesses have had to be able to receive e-invoices since January 1, 2025. For domestic B2B transactions, issuance generally becomes mandatory on January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 at or below that threshold. Statutory exemptions and transitional EDI rules apply.",
       },
       {
         question: "How does ClearInvoice EU prevent LLM arithmetic hallucinations on tax totals?",
@@ -734,7 +734,7 @@ export function renderShopifyToZugferdPage(env: Env): string {
         </div>
         <div class="feature-box">
           <h3>3. Ready for DATEV, Lexoffice &amp; Chorus Pro</h3>
-          <p>Because ZUGFeRD 2.1+ and Factur-X 1.0.07 share the exact same EN 16931 CII XML payload and PDF/A-3 container, one file satisfies both German 2027 B2B and French mandates.</p>
+          <p>Check the recipient’s format and delivery requirements before using a hybrid PDF for German or French invoicing.</p>
         </div>
       </div>
 
@@ -765,7 +765,7 @@ curl -X POST ${CLEARINVOICE_CANONICAL_ORIGIN}/api/v1/compile \\
         const res = await fetch("/api/v1/map", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ profile: "FACTUR-X", input: SAMPLE })
+          body: JSON.stringify({ isSample: true, profile: "FACTUR-X", input: SAMPLE })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -908,7 +908,7 @@ export function renderFacturXValidatorPage(env: Env): string {
         const res = await fetch("/api/v1/validate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ xml: BROKEN_XML, profile: "XRECHNUNG" })
+          body: JSON.stringify({ isSample: true, xml: BROKEN_XML, profile: "XRECHNUNG" })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -976,9 +976,9 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
 
   const bodyHtml = `
     <article class="card">
-      <span class="pill pill-urgent">Gesetzliche E-Rechnungspflicht ab 01.01.2027 · EN 16931 · XRechnung 3.0 &amp; ZUGFeRD</span>
+      <span class="pill pill-urgent">Nächste Stufe der E-Rechnungspflicht ab 01.01.2027 · EN 16931 · XRechnung 3.0 &amp; ZUGFeRD</span>
       <h1>E-Rechnung Generator &amp; Validator ab Januar 2027 (XRechnung &amp; ZUGFeRD aus Stripe, Shopify &amp; JSON)</h1>
-      <p class="lead">Am <strong>1. Januar 2027</strong> (in 18 Tagen) endet die Übergangsfrist des Wachstumschancengesetzes für Unternehmen mit bis zu <code>800.000 €</code> Vorjahresumsatz. Ab diesem Stichtag müssen deutsche B2B-Unternehmen strukturierte elektronische Rechnungen nach <strong>CEN EN 16931</strong> ausstellen. ClearInvoice EU wandelt Ihre bestehenden Stripe-Rechnungen, Shopify-Bestellungen, CSV-Exporte oder ERP-JSON-Daten deterministisch in geprüfte <strong>KoSIT XRechnung 3.0 XML</strong> und hybride <strong>ZUGFeRD / Factur-X PDF/A-3</strong> Dateien um.</p>
+      <p class="lead">Seit dem 1. Januar 2025 müssen inländische Unternehmen E-Rechnungen empfangen können. Bei inländischen B2B-Umsätzen gilt die Ausstellungspflicht grundsätzlich ab 1. Januar 2027 bei mehr als 800.000 € Vorjahresumsatz und ab 1. Januar 2028 bei höchstens 800.000 €. Gesetzliche Ausnahmen und EDI-Übergangsregeln bleiben unberührt.</p>
 
       <div class="cta-grid">
         <a class="cta-btn cta-primary" href="/?sample=stripe&amp;profile=XRECHNUNG">
@@ -1038,7 +1038,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
         const res = await fetch("/api/v1/map", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ profile: "XRECHNUNG", input: enriched })
+          body: JSON.stringify({ isSample: true, profile: "XRECHNUNG", input: enriched })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -1078,7 +1078,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
       {
         question: "Für wen gilt die E-Rechnungspflicht ab dem 1. Januar 2027 in Deutschland?",
         answer:
-          "Seit dem 1. Januar 2025 müssen alle deutschen B2B-Unternehmen E-Rechnungen empfangen können. Für den Versand galt bis Ende 2026 eine Übergangsfrist für Unternehmen mit einem Vorjahresumsatz bis 800.000 €. Ab dem 1. Januar 2027 läuft diese Ausnahme aus: Auch kleinere GmbHs, UG, Agenturen und SaaS-Anbieter müssen im inländischen B2B-Geschäft strukturierte E-Rechnungen nach EN 16931 (z. B. XRechnung oder ZUGFeRD ab Version 2.1) versenden.",
+          "Seit dem 1. Januar 2025 müssen inländische Unternehmen E-Rechnungen empfangen können. Bei inländischen B2B-Umsätzen gilt die Ausstellungspflicht grundsätzlich ab 1. Januar 2027 bei mehr als 800.000 € Vorjahresumsatz und ab 1. Januar 2028 bei höchstens 800.000 €. Gesetzliche Ausnahmen und EDI-Übergangsregeln bleiben unberührt.",
       },
       {
         question: "Soll ich XRechnung XML oder ZUGFeRD / Factur-X PDF/A-3 verwenden?",
@@ -1286,6 +1286,7 @@ export function renderDiagnosticPage(path: keyof typeof diagnostics, env: Env): 
         const body = ${explain ? '{ ruleOrError: value }' : peppol
           ? '{ xml: value, profile: "PEPPOL-BIS-3" }'
           : `{ invoice: { ...${safeJsonScript(sample)}, buyerReference: value }, profile: "XRECHNUNG" }`};
+        body.isSample = value === source.defaultValue.trim();
         const issues = [];
         ${peppol ? `
         const xml = new DOMParser().parseFromString(value, "application/xml");
@@ -1380,6 +1381,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <p><a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Germany · Jan 1, 2027</a> brings the next E-Rechnung phase for issuers above €800,000 in prior-year turnover.
         <a href="https://www.impots.gouv.fr/professionnel/questions/partir-de-quand-suis-je-concerne-par-la-reforme-de-la-facturation">France · Sept 1, 2027</a> extends e-invoice issuance to SMEs and microbusinesses.</p>
         <a class="cta-btn cta-primary" href="${pilot}">Start a free 50-invoice pilot →</a>
+        <a class="cta-btn" href="/setup" id="setup-link">Get implementation help →</a>
       </div>
       <aside class="proof">
         <h2>Validation results · 6 completed samples</h2>
@@ -1431,6 +1433,10 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
       </div>
     </section>`;
   const inlineScript = `
+    document.getElementById("setup-link").addEventListener("click", event => {
+      event.stopPropagation();
+      window.PiStackOps?.track("upgrade_click", "setup_click");
+    });
     const samples = ${safeJsonScript(vendorSamples)};
     const byId = id => document.getElementById(id);
     const buttons = document.querySelectorAll(".vendors button");
@@ -1446,7 +1452,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
       try {
         const response = await fetch("/api/v1/map", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ input, profile: "XRECHNUNG", allowAi: false }), signal: request.signal
+          body: JSON.stringify({ isSample: true, input, profile: "XRECHNUNG", allowAi: false }), signal: request.signal
         });
         const data = await response.json();
         if (request !== active) return;
@@ -1524,6 +1530,7 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
         ${pack ? '<p><a href="/samples">← All samples</a></p>' : ""}
         <h1>${escapeHtml(title)}</h1>
         <p>${description}</p>
+        <p>Public demo samples use fictitious company identifiers for reproducibility.</p>
         <strong>${pack ? "Gross total · " + grossTotal(pack) : samplePacks.length + " vendors · 4 files per pack"}</strong>
       </div>
       <aside class="proof">
