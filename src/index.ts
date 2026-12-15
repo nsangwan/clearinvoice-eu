@@ -257,7 +257,7 @@ const routes = {
         return page ? htmlResponse(page) : new Response("Sample pack not found", { status: 404 });
       }
       if (method === "GET" && pathname === "/setup") return htmlResponse(renderSetup(url));
-      if (method === "POST" && pathname === "/api/v1/setup-intake") return withCors(await handleIntake(request, env));
+      if (method === "POST" && pathname === "/api/v1/setup-intake") return withCors(await handleIntake(request, env, ctx));
       if (method === "GET" && pathname === "/white-label") {
         return htmlResponse(renderWhiteLabelPage(env, url.origin));
       }

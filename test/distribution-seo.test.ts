@@ -89,18 +89,21 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
   it("attributes each white-label CTA once through the delegated beacon", async () => {
     const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/white-label")).text();
     expect(html).toContain("https://ops.pistacks.com/beacon.js");
-    const links = html.match(/<a [^>]*data-ops-stage="upgrade_click"[^>]*>[^<]+<\/a>/g) ?? [];
-    expect(links).toHaveLength(4);
-    for (const [context, target, label] of [
-      ["pilot_hero", "mailto:hello@pistacks.com", "Start a free 50-invoice pilot"],
-      ["setup", "/setup", "Get implementation help"],
-      ["pilot_plan", "mailto:hello@pistacks.com", "Request a pilot"],
-      ["polar_pro", "https://buy.polar.sh/", "Subscribe via Polar"],
-    ]) {
-      const link = links.find(tag => tag.includes(`data-ops-context="whitelabel:${context}"`));
-      expect(link).toContain(`href="${target}`);
-      expect(link).toContain(label);
+    const links = html.match(/<a [^>]*>/g) ?? [];
+    const pilots = links.filter(tag => tag.includes('href="mailto:hello@pistacks.com?subject=White-label%2050-invoice%20pilot"'));
+    expect(pilots).toHaveLength(2);
+    for (const [index, context] of ["pilot_hero", "pilot_plan"].entries()) {
+      expect(pilots[index]).toContain('data-ops-stage="lead_intent"');
+      expect(pilots[index]).toContain(`data-ops-context="whitelabel:${context}"`);
+      expect(pilots[index]).not.toMatch(/upgrade_click|data-ops-upgrade/);
     }
+    const setup = links.filter(tag => tag.includes('href="/setup"'));
+    expect(setup.length).toBeGreaterThan(0);
+    for (const tag of setup) expect(tag).not.toMatch(/data-ops-stage|data-ops-upgrade/);
+    const polar = links.filter(tag => tag.includes('href="https://buy.polar.sh/'));
+    expect(polar).toHaveLength(1);
+    expect(polar[0]).toContain('data-ops-context="whitelabel:polar_pro"');
+    expect(links.filter(tag => tag.includes('data-ops-stage="upgrade_click"'))).toEqual(polar);
     expect(html).not.toContain("setup_click");
     expect(html).not.toContain('getElementById("setup-link")');
   });

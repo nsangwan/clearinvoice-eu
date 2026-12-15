@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { emitOps, OPS_APP } from "./opsTelemetry";
 import { sha256Hex } from "./billing/ledger-do";
 
 export const packages = [
@@ -33,7 +34,7 @@ const intake = z.object({
 });
 export type SetupIntake = z.infer<typeof intake>;
 
-export async function handleIntake(request: Request, env: Env) {
+export async function handleIntake(request: Request, env: Env, ctx: ExecutionContext) {
   const ledger = env.BILLING_LEDGER.getByName("setup-intake");
   const client = await sha256Hex(request.headers.get("CF-Connecting-IP") || "local");
   if (!await ledger.allowIntake(client)) {
@@ -58,6 +59,15 @@ export async function handleIntake(request: Request, env: Env) {
   try { input = JSON.parse(raw + decoder.decode()); } catch { input = null; }
   const result = intake.safeParse(input);
   if (!result.success) return Response.json({ error: "Check your email and required fields. Use at most 4,000 characters for the sample." }, { status: 400 });
-  const referenceId = await ledger.saveIntake(result.data);
+  const referenceId = await ledger.saveIntake(result.data).catch(() => {
+    // Keep storage error details out of the worker's error telemetry.
+    throw new Error("Could not save setup intake.");
+  });
+  if (!result.data.checkoutId) {
+    emitOps(ctx, request, {
+      app: OPS_APP, kind: "funnel", stage: "lead_intent",
+      route: "/api/v1/setup-intake", context: "setup:intake_inquiry",
+    });
+  }
   return Response.json({ ok: true, referenceId });
 }

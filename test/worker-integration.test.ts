@@ -811,23 +811,79 @@ describe("Implementation sales and funnel integrity", () => {
     }
   });
 
-  it("validates, persists and rate limits intake", async () => {
-    const submit = (data: object) => post("/api/v1/setup-intake", data);
-    const data = { company: "Test", email: "a@example.org", billingSystem: "CSV", targetFormats: "UBL",
-      packageInterest: "starter", sample: "id,total\n1,50", checkoutId: "demo" };
-    for (const invalid of [{ email: "invalid" }, { sample: "x".repeat(4001) }, { packageInterest: "other" }, { company: " " }]) {
-      expect((await submit({ ...data, ...invalid })).status).toBe(400);
+  it("leaves intake attribution to the server on both setup forms", async () => {
+    for (const path of ["/setup", "/setup?paid=starter"]) {
+      const html = await (await exports.default.fetch(origin + path)).text();
+      const form = html.match(/<form[^>]*>[\s\S]*?<\/form>/)?.[0];
+      expect(form).toContain("<button");
+      expect(form).not.toContain("data-ops-");
+      expect(html).not.toContain("lead_intent");
     }
-    const response = await submit(data);
-    expect(response.status).toBe(200);
-    const { ok, referenceId } = await response.json() as any;
-    expect(ok).toBe(true);
-    const stub = env.BILLING_LEDGER.getByName("setup-intake");
-    await evictDurableObject(stub);
-    const stored = await runInDurableObject(stub, (_, state) =>
-      state.storage.sql.exec("SELECT details FROM setup_inquiries WHERE reference_id = ?", referenceId).one().details);
-    expect(JSON.parse(String(stored))).toEqual(data);
-    expect((await submit(data)).status).toBe(429);
+  });
+
+  const intakePath = "/api/v1/setup-intake";
+  const inquiry = { company: "Private Company", email: "private@example.org", billingSystem: "CSV",
+    targetFormats: "UBL", packageInterest: "starter", sample: "id,total\n1,50" };
+
+  it.each([{}, { checkoutId: "  " }])("reports one private inquiry event after saving %j", async fields => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const response = await post(intakePath, { ...inquiry, ...fields }, {
+        "X-PiStack-Internal": "1", Referer: origin + "/setup?email=" + inquiry.email,
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, referenceId: expect.any(String) });
+      expect(mock).toHaveBeenCalledTimes(1);
+      const [url, init] = mock.mock.calls[0];
+      expect(url).toBe("https://ops.pistacks.com/v1/ingest");
+      expect(new Headers(init?.headers).get("X-PiStack-Internal")).toBe("1");
+      expect(new Headers(init?.headers).has("Referer")).toBe(false);
+      expect(JSON.parse(String(init?.body))).toEqual({
+        app: "clearinvoice-eu", kind: "funnel", stage: "lead_intent",
+        route: intakePath, context: "setup:intake_inquiry",
+      });
+    } finally { mock.mockRestore(); }
+  });
+
+  it("reports no lead or private storage details on a failed intake save", async () => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    const ledger = {
+      allowIntake: async () => true,
+      saveIntake: vi.fn().mockRejectedValue(new Error(inquiry.company)),
+    };
+    try {
+      const response = await worker.fetch(new Request(origin + intakePath, {
+        method: "POST", body: JSON.stringify(inquiry), headers: { "x-ops-telemetry-test": "1" },
+      }), { ...env, BILLING_LEDGER: { getByName: () => ledger } as unknown as Env["BILLING_LEDGER"] }, ctx);
+      expect(response.status).toBe(500);
+      expect(ledger.saveIntake).toHaveBeenCalledOnce();
+      for (const [, init] of mock.mock.calls) {
+        expect(String(init?.body)).not.toContain("lead_intent");
+        expect(String(init?.body)).not.toContain(inquiry.company);
+      }
+    } finally { mock.mockRestore(); }
+  });
+
+  it("validates, persists and rate limits intake without counting rejected or paid submissions", async () => {
+    const submit = (data: object) => post(intakePath, data, { "CF-Connecting-IP": "192.0.2.47" });
+    const data = { ...inquiry, checkoutId: "demo" };
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      for (const invalid of [{ email: "invalid" }, { sample: "x".repeat(4001) }, { packageInterest: "other" }, { company: " " }]) {
+        expect((await submit({ ...inquiry, ...invalid })).status).toBe(400);
+      }
+      const response = await submit(data);
+      expect(response.status).toBe(200);
+      const { ok, referenceId } = await response.json() as any;
+      expect(ok).toBe(true);
+      const stub = env.BILLING_LEDGER.getByName("setup-intake");
+      await evictDurableObject(stub);
+      const stored = await runInDurableObject(stub, (_, state) =>
+        state.storage.sql.exec("SELECT details FROM setup_inquiries WHERE reference_id = ?", referenceId).one().details);
+      expect(JSON.parse(String(stored))).toEqual(data);
+      expect((await submit(inquiry)).status).toBe(429);
+      expect(mock).not.toHaveBeenCalled();
+    } finally { mock.mockRestore(); }
   });
 });
 
