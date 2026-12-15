@@ -191,7 +191,7 @@ ${diagnosticLinks}
 - [Shopify to ZUGFeRD / Factur-X PDF/A-3](${origin}/shopify-to-zugferd): Convert Shopify B2B orders into hybrid ZUGFeRD / Factur-X PDF/A-3 files with embedded \`factur-x.xml\`.
 - [Free Factur-X, XRechnung & Peppol 41-Rule Validator](${origin}/factur-x-validator): Validate UBL 2.1 XML, UN/CEFACT CII XML, and EN 16931 JSON against 41 deterministic rules.
 - [E-Rechnung Generator & Validator ab Januar 2027 (Deutsch)](${origin}/de/e-rechnung-generator): Native German B2B XRechnung & ZUGFeRD generator and validator for the Jan 1, 2027 mandate.
-- [Verified invoice samples](${origin}/samples) includes XRechnung UBL and CII, Factur-X PDFs and vendor validation reports.
+- [Verified invoice samples](${origin}/samples) includes XRechnung UBL and CII, Factur-X PDFs and vendor validation reports. See the [FreshBooks sample](${origin}/samples/freshbooks) for a JSON invoice with supplemental billing details.
 - [Done-for-you implementation](${origin}/setup) offers one-time mapping, validation and automated integration from $329.
 - [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Inspect ${samplePacks.length} verified vendor sample packs covering ${samplePacks.map(pack => pack.vendor).join(", ")}. Try six live JSON mappers. Native mapping also supports Stripe.
 - [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, zero signup) and ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl}).

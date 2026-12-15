@@ -1,6 +1,7 @@
 import chargebee from "../public/samples/chargebee/validation-report.json";
 import clockify from "../public/samples/clockify/validation-report.json";
 import exactOnline from "../public/samples/exact-online/validation-report.json";
+import freshbooks from "../public/samples/freshbooks/validation-report.json";
 import harvest from "../public/samples/harvest/validation-report.json";
 import hostaway from "../public/samples/hostaway/validation-report.json";
 import lightspeed from "../public/samples/lightspeed/validation-report.json";
@@ -24,6 +25,7 @@ export const samplePacks = [
   chargebee,
   clockify,
   exactOnline,
+  freshbooks,
   harvest,
   hostaway,
   lightspeed,

@@ -1,0 +1,281 @@
+{
+  "vendor": "FreshBooks",
+  "slug": "freshbooks",
+  "generatedAt": "2026-12-15T18:14:13.544Z",
+  "engineCommit": "ec554f5",
+  "profile": "XRECHNUNG",
+  "rawRun": {
+    "crashed": false,
+    "sourceKind": "erp-json",
+    "errorCount": 16,
+    "errors": [
+      {
+        "ruleId": "BR-02",
+        "btCode": "BT-1",
+        "fieldPath": "invoiceNumber",
+        "message": "An Invoice shall have an Invoice number (BT-1)."
+      },
+      {
+        "ruleId": "BR-03",
+        "btCode": "BT-2",
+        "fieldPath": "issueDate",
+        "message": "An Invoice shall have a valid ISO 8601 Invoice issue date YYYY-MM-DD (BT-2)."
+      },
+      {
+        "ruleId": "BR-06",
+        "btCode": "BT-27",
+        "fieldPath": "seller.name",
+        "message": "An Invoice shall have a Seller name (BT-27)."
+      },
+      {
+        "ruleId": "BR-07",
+        "btCode": "BT-44",
+        "fieldPath": "buyer.name",
+        "message": "An Invoice shall have a Buyer name (BT-44)."
+      },
+      {
+        "ruleId": "BR-09",
+        "btCode": "BT-40",
+        "fieldPath": "seller.address.countryCode",
+        "message": "The Seller postal address shall have a valid ISO 3166-1 alpha-2 country code (BT-40)."
+      },
+      {
+        "ruleId": "BR-11",
+        "btCode": "BT-55",
+        "fieldPath": "buyer.address.countryCode",
+        "message": "The Buyer postal address shall have a valid ISO 3166-1 alpha-2 country code (BT-55)."
+      },
+      {
+        "ruleId": "BR-16",
+        "btCode": "BG-25",
+        "fieldPath": "lines",
+        "message": "An Invoice shall have at least one Invoice line (BG-25)."
+      },
+      {
+        "ruleId": "BR-CO-26",
+        "btCode": "BT-31",
+        "fieldPath": "seller.vatId",
+        "message": "In order for the buyer to automatically identify a supplier, the Seller VAT identifier (BT-31), Seller legal registration identifier (BT-30), or Seller tax registration identifier (BT-32) shall be present."
+      },
+      {
+        "ruleId": "BR-CO-17",
+        "btCode": "BG-23",
+        "fieldPath": "taxBreakdown",
+        "message": "An Invoice shall contain at least one VAT breakdown group (BG-23)."
+      },
+      {
+        "ruleId": "BR-DE-2",
+        "btCode": "BG-6",
+        "fieldPath": "seller.contact",
+        "message": "XRechnung 3.0 requires Seller contact group (BG-6) with contact name, phone, and email."
+      },
+      {
+        "ruleId": "BR-DE-3",
+        "btCode": "BT-37",
+        "fieldPath": "seller.address.city",
+        "message": "XRechnung BR-DE-3 requires Seller city (BT-37)."
+      },
+      {
+        "ruleId": "BR-DE-4",
+        "btCode": "BT-38",
+        "fieldPath": "seller.address.postalCode",
+        "message": "XRechnung BR-DE-4 requires Seller post code (BT-38)."
+      },
+      {
+        "ruleId": "BR-DE-8",
+        "btCode": "BT-52",
+        "fieldPath": "buyer.address.city",
+        "message": "XRechnung BR-DE-8 requires Buyer city (BT-52)."
+      },
+      {
+        "ruleId": "BR-DE-9",
+        "btCode": "BT-53",
+        "fieldPath": "buyer.address.postalCode",
+        "message": "XRechnung BR-DE-9 requires Buyer post code (BT-53)."
+      },
+      {
+        "ruleId": "BR-DE-15",
+        "btCode": "BT-10",
+        "fieldPath": "buyerReference",
+        "message": "XRechnung BR-DE-15 requires Buyer reference / Leitweg-ID (BT-10)."
+      },
+      {
+        "ruleId": "PEPPOL-EN16931-R010",
+        "btCode": "BT-49",
+        "fieldPath": "buyer.endpointId",
+        "message": "XRECHNUNG requires a buyer electronic address (BT-49) with a valid EAS scheme."
+      }
+    ],
+    "mappedLineCount": 0,
+    "mappedIssueDate": "",
+    "mappedSeller": "(empty)",
+    "mappedBuyer": "(empty)",
+    "mappedGross": 0,
+    "mappedTaxPercents": []
+  },
+  "rawUbl": null,
+  "mapped": {
+    "sourceKind": "erp-json",
+    "valid": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "errors": [],
+    "warnings": [],
+    "rulesPassed": [
+      "BR-01",
+      "BR-02",
+      "BR-03",
+      "BR-04",
+      "BR-05",
+      "BR-06",
+      "BR-07",
+      "BR-08",
+      "BR-09",
+      "BR-10",
+      "BR-11",
+      "BR-12",
+      "BR-13",
+      "BR-14",
+      "BR-15",
+      "BR-16",
+      "BR-21",
+      "BR-22",
+      "BR-23",
+      "BR-24",
+      "BR-25",
+      "BR-27",
+      "BR-49",
+      "BR-61",
+      "BR-CO-09",
+      "BR-CO-10",
+      "BR-CO-11",
+      "BR-CO-12",
+      "BR-CO-13",
+      "BR-CO-14",
+      "BR-CO-15",
+      "BR-CO-16",
+      "BR-CO-17",
+      "BR-CO-25",
+      "BR-CO-26",
+      "BR-DE-15",
+      "BR-DE-17",
+      "BR-DE-2",
+      "BR-DE-3",
+      "BR-DE-4",
+      "BR-DE-5",
+      "BR-DE-6",
+      "BR-DE-7",
+      "BR-DE-8",
+      "BR-DE-9",
+      "BR-IBAN-MOD97",
+      "BR-S-01",
+      "BR-S-02",
+      "BR-S-05",
+      "BR-S-08",
+      "BR-S-09",
+      "PEPPOL-EN16931-R010"
+    ],
+    "turns": [
+      "1:heuristic-parse:0"
+    ],
+    "humanInputGaps": [],
+    "leitwegValid": true
+  },
+  "totals": {
+    "engine": {
+      "sumOfLineNetAmounts": 720,
+      "taxExclusiveAmount": 720,
+      "taxTotalAmount": 122.4,
+      "taxInclusiveAmount": 842.4,
+      "payableAmount": 842.4
+    },
+    "vatBreakdown": [
+      {
+        "cat": "S",
+        "pct": 19,
+        "taxable": 600,
+        "tax": 114
+      },
+      {
+        "cat": "S",
+        "pct": 7,
+        "taxable": 120,
+        "tax": 8.4
+      }
+    ],
+    "vendorGross": 842.4,
+    "vendorNet": 720,
+    "grossMatchesVendor": true
+  },
+  "roundTrip": {
+    "ubl": {
+      "errors": []
+    },
+    "cii": {
+      "errors": []
+    },
+    "pdfEmbeddedXml": {
+      "fileName": "factur-x.xml",
+      "conformanceLevel": "XRECHNUNG",
+      "errors": []
+    }
+  },
+  "docUrls": [
+    "https://www.freshbooks.com/api/invoices"
+  ],
+  "rawLabel": "FreshBooks invoices/invoices API JSON (response.result.invoice)",
+  "adapterNotes": [
+    "ClearInvoice maps a synthetic FreshBooks API invoice for two fictitious German GmbHs. Five hours of design consulting at 19% VAT and a licensed e-book at 7% VAT total EUR 720 net plus EUR 122.40 VAT.",
+    "Supplemental records supply the seller details, buyer email, IBAN, Leitweg-ID and actual delivery date (BT-72) of 11 December 2026.",
+    "All entities and identifiers are fictitious. Deterministic structural and schema checks do not establish tax treatment or provide tax or legal advice."
+  ],
+  "kosit": {
+    "validator": "KoSIT validator 1.6.3 + XRechnung 3.0.2 configuration 2026-08-31",
+    "ubl": {
+      "accepted": true,
+      "exitCode": 0,
+      "summary": "ACCEPTED (EN16931 XRechnung (UBL Invoice))",
+      "messages": []
+    },
+    "cii": {
+      "accepted": true,
+      "exitCode": 0,
+      "summary": "ACCEPTED (EN16931 XRechnung (CII))",
+      "messages": []
+    }
+  },
+  "mustang": {
+    "version": "2.27.0",
+    "exitCode": 0,
+    "pdfA3b": "valid",
+    "embeddedXml": "valid",
+    "failedPdfAClauses": [],
+    "xmlErrors": [],
+    "notices": [],
+    "summary": "embedded XML VALID; PDF/A-3b VALID",
+    "xmlRules": {
+      "fired": 120,
+      "failed": 0
+    }
+  },
+  "veraPDF": {
+    "mode": "embedded in Mustang",
+    "version": "1.30.4",
+    "profile": "PDF/A-3b validation profile",
+    "compliant": true,
+    "passedRules": 146,
+    "failedRules": 0,
+    "passedChecks": 2794,
+    "failedChecks": 0
+  },
+  "files": {
+    "sampleInput": [
+      "test/fixtures/vendor-packs.ts"
+    ],
+    "supplement": "test/fixtures/vendor-packs.ts",
+    "engineInput": "test/fixtures/vendor-packs.ts",
+    "ubl": "invoice-ubl.xml",
+    "cii": "invoice-xrechnung-cii.xml",
+    "pdf": "invoice-facturx.pdf"
+  }
+}

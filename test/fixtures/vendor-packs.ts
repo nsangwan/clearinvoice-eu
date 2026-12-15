@@ -72,6 +72,22 @@ const woo = {
   discount_total: "14.00", total_tax: "19.62", total: "145.62",
 };
 
+const freshbooks = {
+  invoiceid: 4206, invoice_number: "FB-DEMO-4206", po_number: "PO-2026-82",
+  create_date: "2026-12-14", due_date: "2027-01-13", currency_code: "EUR",
+  organization: "Fiktiv Medien GmbH", street: "Beispielweg 6", city: "Musterstadt",
+  code: "00006", country: "Germany", vat_number: "DE000000006",
+  amount: { amount: "842.40", code: "EUR" },
+  lines: [
+    { lineid: 1, name: "Designberatung", description: "Markenstrategie und Konzept pro Stunde", qty: 5,
+      unit_cost: { amount: "120.00", code: "EUR" }, amount: { amount: "600.00", code: "EUR" },
+      taxName1: "USt", taxAmount1: 19 },
+    { lineid: 2, name: "Fachpublikation Typografie", description: "E-Book, Einzellizenz", qty: 1,
+      unit_cost: { amount: "120.00", code: "EUR" }, amount: { amount: "120.00", code: "EUR" },
+      taxName1: "USt", taxAmount1: 7 },
+  ],
+};
+
 // Supplemental billing records supply fields outside the vendor export.
 function supplement(name: string, vatId: string, routing: string) {
   const french = vatId.startsWith("FR");
@@ -104,6 +120,24 @@ export const packs = {
         id: line.LineNumber, name: line.Description + " - " + line.Notes,
         description: "Deellevering " + line.DeliveryDate, quantity: line.Quantity,
         unitPrice: line.NetPrice, taxPercent: line.VATPercentage * 100,
+      })),
+    },
+  },
+  freshbooks: {
+    raw: { response: { result: { invoice: freshbooks } } },
+    gross: Number(freshbooks.amount.amount),
+    net: freshbooks.lines.reduce((sum, line) => sum + Number(line.amount.amount), 0),
+    input: {
+      ...supplement("Fiktiv Kreativstudio GmbH", "DE000000005", "4206"),
+      invoiceNumber: freshbooks.invoice_number, orderReference: freshbooks.po_number,
+      actualDeliveryDate: "2026-12-11", issueDate: freshbooks.create_date,
+      dueDate: freshbooks.due_date, currencyCode: freshbooks.currency_code,
+      buyer: { name: freshbooks.organization, vatId: freshbooks.vat_number, email: "accounts@example.org",
+        address: { line1: freshbooks.street, city: freshbooks.city, postalCode: freshbooks.code, countryCode: "DE" } },
+      lines: freshbooks.lines.map(line => ({
+        id: line.lineid, name: line.name, description: line.description, quantity: line.qty,
+        unitCode: line.lineid === 1 ? "HUR" : "C62", unitPrice: Number(line.unit_cost.amount),
+        taxPercent: line.taxAmount1,
       })),
     },
   },

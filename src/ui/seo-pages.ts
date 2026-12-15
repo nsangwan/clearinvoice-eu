@@ -1391,7 +1391,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
       <div>
         <h1>Ship XRechnung and Factur-X under your own brand</h1>
         <p>Keep your SaaS billing flow. Give every merchant structured B2B invoices through one white-label API.</p>
-        <p>Inspect split deliveries in <a href="/samples/exact-online">Exact Online</a> and mixed VAT rates in <a href="/samples/woocommerce">WooCommerce</a>. Compare <a href="/samples/odoo">Odoo</a> and <a href="/samples/shopify">Shopify</a> or browse <a href="/samples">all ${samplePacks.length} verified vendor sample packs</a>.</p>
+        <p>Inspect a <a href="/samples/freshbooks">FreshBooks</a> consulting invoice, split deliveries in <a href="/samples/exact-online">Exact Online</a> and mixed VAT rates in <a href="/samples/woocommerce">WooCommerce</a>. Compare <a href="/samples/odoo">Odoo</a> and <a href="/samples/shopify">Shopify</a> or browse <a href="/samples">all ${samplePacks.length} verified vendor sample packs</a>.</p>
         <a class="cta-btn cta-primary" href="${pilot}" data-ops-stage="upgrade_click" data-ops-context="whitelabel:pilot_hero">Start a free 50-invoice pilot →</a>
         <a class="cta-btn" href="/setup" id="setup-link" data-ops-stage="upgrade_click" data-ops-context="whitelabel:setup">Get implementation help →</a>
         <p>For covered domestic B2B invoices, <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Germany</a> generally requires e-invoice issuance from Jan 1, 2027 for issuers above €800,000 in prior-year turnover.
@@ -1548,9 +1548,9 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
         ${pack ? '<p><a href="/samples">← All samples</a></p>' : ""}
         <h1>${escapeHtml(title)}</h1>
         <p>${description}</p>
-        ${pack && (pack.slug === "exact-online" || pack.slug === "woocommerce")
+        ${pack && ["exact-online", "freshbooks", "woocommerce"].includes(pack.slug)
           ? `<p>${escapeHtml(pack.adapterNotes.slice(0, 2).join(" "))}</p>` : ""}
-        <p>Public demo samples use fictitious company identifiers for reproducibility.</p>
+        <p>These samples use fictitious companies and identifiers. Validation covers deterministic structural and schema checks.</p>
         <p>ClearInvoice EU is a technical subcontractor. We are neither a French PA nor a certified Peppol Access Point. These checks cover file validation only. We provide no legal or tax advice.</p>
         <strong>${pack ? "Gross total · " + grossTotal(pack) : samplePacks.length + " vendors · 4 files per pack"}</strong>
       </div>

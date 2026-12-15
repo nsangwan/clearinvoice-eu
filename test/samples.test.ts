@@ -128,3 +128,29 @@ it("allocates the WooCommerce basket coupon once across both VAT rates", async (
     { taxPercent: 7, taxableAmount: 36, taxAmount: 2.52 },
   ]);
 });
+
+it("preserves FreshBooks VAT rates and supplemental delivery and payment data in both syntaxes", async () => {
+  const { raw, input } = packs.freshbooks;
+  const source = raw.response.result.invoice;
+  const { invoice } = await mapMessyInputToEn16931(input, { profile: "XRECHNUNG", allowAi: false });
+  expect(invoice.taxBreakdown).toMatchObject([
+    { taxPercent: 19, taxableAmount: 600, taxAmount: 114 },
+    { taxPercent: 7, taxableAmount: 120, taxAmount: 8.4 },
+  ]);
+  const url = origin + "/samples/freshbooks/";
+  for (const [file, date] of [
+    ["invoice-ubl.xml", "<cbc:ActualDeliveryDate>2026-12-11</cbc:ActualDeliveryDate>"],
+    ["invoice-xrechnung-cii.xml", '<udt:DateTimeString format="102">20261211</udt:DateTimeString>'],
+  ]) {
+    const xml = await (await env.ASSETS.fetch(url + file)).text();
+    for (const value of [source.invoice_number, source.po_number, source.organization, input.buyerReference, input.iban, date]) {
+      expect(xml).toContain(value);
+    }
+  }
+  const report = await (await env.ASSETS.fetch(url + "validation-report.json")).json();
+  expect(report).toMatchObject({
+    mapped: { errorCount: 0, warningCount: 0, leitwegValid: true },
+    kosit: { ubl: { messages: [] }, cii: { messages: [] } },
+    mustang: { notices: [], xmlRules: { failed: 0 } },
+  });
+});

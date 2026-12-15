@@ -103,14 +103,14 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     const html = await read("/white-label");
     const app = extractJsonLd(html)["@graph"][0];
     const licensing = (await read("/llms.txt")).split("\n").find(line => line.includes("/white-label)"));
-    expect(samplePacks).toHaveLength(21);
-    expect(app.publisher.hasOfferCatalog.numberOfItems).toBe(21);
+    expect(samplePacks).toHaveLength(22);
+    expect(app.publisher.hasOfferCatalog.numberOfItems).toBe(22);
     expect(app.publisher.hasOfferCatalog.itemListElement).toEqual(samplePacks.map(({ vendor, slug }) =>
       expect.objectContaining({ name: vendor, url: CLEARINVOICE_CANONICAL_ORIGIN + "/samples/" + slug })));
-    expect(app.description).toContain("21 KoSIT/veraPDF-verified vendor sample packs");
+    expect(app.description).toContain("22 KoSIT/veraPDF-verified vendor sample packs");
     expect(app.description).toContain("6 live JSON mappers");
     expect(html).not.toContain("Test six vendor payloads live");
-    expect(licensing).toContain("21 verified vendor sample packs");
+    expect(licensing).toContain("22 verified vendor sample packs");
     expect(licensing).toContain("Stripe");
     for (const { vendor } of samplePacks) {
       expect(app.featureList).toContain(vendor);
@@ -126,7 +126,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/white-label")).text();
     const intro = html.split('<section class="intro">')[1].split("</section>")[0];
     for (const term of [
-      'href="/samples/exact-online"', 'href="/samples/woocommerce"', 'href="/samples/odoo"', 'href="/samples/shopify"', 'href="/samples"', "21 verified vendor sample packs",
+      'href="/samples/freshbooks"', 'href="/samples/exact-online"', 'href="/samples/woocommerce"', 'href="/samples/odoo"', 'href="/samples/shopify"', 'href="/samples"', "22 verified vendor sample packs",
       "JSON report · 6 completed samples", "Germany", "Jan 1, 2027", "€800,000", "France", "Sept 1, 2026",
       "Sept 1, 2027", "Belgium", "einvoice.belgium.be", "Jan 1, 2026", "Peppol BIS Billing 3.0",
       "not a French Plateforme Agréée (PA, formerly PDP)", "not a certified Peppol Access Point",
@@ -249,6 +249,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(llmsRes.headers.get("Content-Type")).toContain("text/plain");
     const llmsTxt = await llmsRes.text();
     expect(llmsTxt).toContain(`${CLEARINVOICE_CANONICAL_ORIGIN}/white-label`);
+    expect(llmsTxt).toContain(`${CLEARINVOICE_CANONICAL_ORIGIN}/samples/freshbooks`);
     expect(llmsTxt).toContain("# ClearInvoice EU");
     expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/mcp");
     expect(llmsTxt).toContain("validate_en16931_invoice");
