@@ -23,6 +23,7 @@ import {
   QuotaCheckResult,
   deriveAnonymousWorkspaceId,
   generateWorkspaceId,
+  sha256Hex,
   parseApiKeyWorkspace,
 } from "./billing/ledger-do";
 import {
@@ -30,6 +31,7 @@ import {
   parseWebhookEntitlement,
   verifyWebhookHmac,
 } from "./billing/webhooks";
+import { POLAR_PRODUCT_ID, validatePolarLicense } from "./billing/polar";
 import { handleMcpGetDiscovery, handleMcpPostJsonRpc } from "./mcp/server";
 import {
   CLEARINVOICE_CANONICAL_ORIGIN,
@@ -64,7 +66,7 @@ export { BillingLedgerDO };
 const CORS_HEADERS: Readonly<Record<string, string>> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, Mcp-Session-Id",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Workspace-Id, X-Polar-License-Key, Mcp-Session-Id",
   "Access-Control-Expose-Headers":
     "X-Quota-Limit, X-Quota-Remaining, X-Workspace-Id, Content-Disposition",
 };
@@ -100,7 +102,7 @@ function extractRawApiKey(request: Request): string | undefined {
   }
   const xKey = request.headers.get("X-API-Key")?.trim();
   if (xKey) return xKey;
-  return undefined;
+  return request.headers.get("Cookie")?.match(/(?:^|;\s*)ci_workspace=([^;]+)/)?.[1];
 }
 
 async function resolveTenantAndStub(request: Request, env: Env): Promise<{
@@ -127,6 +129,14 @@ async function resolveTenantAndStub(request: Request, env: Env): Promise<{
       keyFormatInvalid: false,
       stub: env.BILLING_LEDGER.getByName(parsed.workspaceId),
     };
+  }
+
+  const licenseKey = request.headers.get("X-Polar-License-Key")?.trim();
+  if (licenseKey) {
+    // Stateless clients without a bearer key share a stable workspace across calls.
+    const workspaceId = request.headers.get("X-Workspace-Id") ??
+      "ws_" + (await sha256Hex("polar:" + licenseKey)).slice(0, 24);
+    return { workspaceId, keyFormatInvalid: false, stub: env.BILLING_LEDGER.getByName(workspaceId) };
   }
 
   const clientIp =
@@ -157,6 +167,47 @@ export default {
     return new Response(null, response);
   },
 } satisfies ExportedHandler<Env>;
+
+async function activateLicense(request: Request, env: Env, explicit: boolean, workspaceIdHint?: string): Promise<Response | void> {
+  const body = explicit
+    ? await request.json<{ licenseKey?: unknown; workspaceId?: unknown }>().catch(() => null)
+    : null;
+  const key = body?.licenseKey ?? request.headers.get("X-Polar-License-Key");
+  const licenseKey = typeof key === "string" ? key.trim() : "";
+  const tenant = await resolveTenantAndStub(request, env);
+  const requested = workspaceIdHint ?? body?.workspaceId ?? request.headers.get("X-Workspace-Id") ??
+    (explicit && !tenant.rawApiKey ? request.headers.get("Cookie")?.match(/(?:^|;\s*)workspace_id=([^;]+)/)?.[1] : undefined);
+  if (requested != null && (typeof requested !== "string" || !/^ws_(?:anon_)?[a-z0-9]{8,24}$/.test(requested) ||
+      (tenant.rawApiKey && tenant.workspaceId !== requested))) {
+    return Response.json({ ok: false, error: "BAD_REQUEST", message: "Invalid or conflicting workspace ID." }, { status: 400 });
+  }
+  if (tenant.rawApiKey) {
+    const check = !tenant.keyFormatInvalid && await tenant.stub.verifyAndConsume({
+      workspaceId: tenant.workspaceId, rawApiKey: tenant.rawApiKey, operation: "billing:activate", units: 0,
+    });
+    if (!check || !check.authenticated) {
+      return Response.json({ ok: false, error: "UNAUTHORIZED", message: "Invalid workspace API key." }, { status: 401 });
+    }
+  }
+  const license = await validatePolarLicense(licenseKey, env);
+  if (license instanceof Response) return license;
+
+  const workspaceId = requested ?? (explicit && !tenant.rawApiKey ? generateWorkspaceId() : tenant.workspaceId);
+  const stub = env.BILLING_LEDGER.getByName(workspaceId);
+  const providerEventId = "license:" + licenseKey.slice(-12);
+  const { snapshot: quota } = await stub.activateEntitlement({
+    workspaceId, provider: "polar", eventId: providerEventId, eventType: "license.granted",
+    plan: "pro", quotaLimit: 10000, aiTokenCap: 2000000,
+    license: { subscriptionStatus: "active", providerEventId, expiresAt: license.expiresAt },
+  });
+  if (!explicit) return;
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  if (!tenant.rawApiKey) {
+    const session = await stub.provisionApiKey(workspaceId, "Polar browser session");
+    headers.set("Set-Cookie", "ci_workspace=" + session.apiKey + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000");
+  }
+  return Response.json({ ok: true, workspaceId, plan: quota.plan, quota }, { headers });
+}
 
 const routes = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -308,16 +359,36 @@ const routes = {
         );
       }
 
+      const activate = method === "POST" && pathname === "/api/v1/billing/activate-license";
+      const licenseCall = request.headers.has("X-Polar-License-Key") && (
+        (method === "GET" && pathname === "/api/v1/quota") ||
+        (method === "POST" && (pathname === "/mcp" || /^\/api\/v1\/(validate|compile|map|steer|explain)$/.test(pathname)))
+      );
+      if (activate || licenseCall) {
+        const result = await activateLicense(request, env, activate);
+        if (result) return withCors(result);
+      }
+
       // 3. Self-Serve Sandbox API Key Provisioning
       if (method === "POST" && pathname === "/api/v1/keys") {
         const body = (await request.json().catch(() => ({}))) as {
           label?: string;
           workspaceId?: string;
         };
-        const requestedWs =
-          body.workspaceId && /^ws_[a-z0-9]{8,24}$/.test(body.workspaceId)
-            ? body.workspaceId
-            : generateWorkspaceId();
+        let requestedWs = body.workspaceId && /^ws_[a-z0-9]{8,24}$/.test(body.workspaceId)
+          ? body.workspaceId
+          : generateWorkspaceId();
+        if (request.headers.has("X-Polar-License-Key")) {
+          const result = await activateLicense(request, env, false, body.workspaceId);
+          if (result) return withCors(result);
+          requestedWs = body.workspaceId ?? (await resolveTenantAndStub(request, env)).workspaceId;
+        } else if (!body.workspaceId && request.headers.get("Cookie")?.includes("ci_workspace=")) {
+          // Keep keys generated from the workbench on the activated browser workspace.
+          const tenant = await resolveTenantAndStub(request, env);
+          if (tenant.rawApiKey && !tenant.keyFormatInvalid && (await tenant.stub.verifyAndConsume({
+            workspaceId: tenant.workspaceId, rawApiKey: tenant.rawApiKey, operation: "billing:provision", units: 0,
+          })).authenticated) requestedWs = tenant.workspaceId;
+        }
         const stub = env.BILLING_LEDGER.getByName(requestedWs);
         const created = await stub.provisionApiKey(
           requestedWs,
@@ -431,6 +502,11 @@ const routes = {
           );
         }
 
+        const data = parsedBody?.data;
+        const productId = data?.product_id ?? data?.product?.id ?? data?.items?.[0]?.product_id;
+        if (provider === "polar" && productId != null && productId !== POLAR_PRODUCT_ID) {
+          return Response.json({ ok: true, ignored: "other_product" });
+        }
         const fallbackId = request.headers.get("webhook-id") || crypto.randomUUID();
         let entitlement;
         try {
@@ -445,6 +521,14 @@ const routes = {
           );
         }
 
+        if (!entitlement) {
+          if (productId === POLAR_PRODUCT_ID && ["order.paid", "subscription.active"].includes(parsedBody.type)) {
+            emitOps(ctx, request, {
+              app: OPS_APP, kind: "funnel", stage: "checkout_paid", route: pathname, context: "polar:pro",
+            });
+          }
+          return Response.json({ ok: true, mode: "license_key_activation" });
+        }
         const stub = env.BILLING_LEDGER.getByName(entitlement.workspaceId);
         const activated = await stub.activateEntitlement({
           ...entitlement,

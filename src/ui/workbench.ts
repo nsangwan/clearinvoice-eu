@@ -381,6 +381,20 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
     .chip-btn:hover { background: #dbe8ff; }
 
+    #billing {
+      background: var(--surface);
+      padding: .85rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+    }
+    #billing summary { cursor: pointer; color: var(--accent); font-weight: 700; }
+    #billing p { margin: .5rem 0; }
+    #checkout-success { background: var(--accent-soft); padding: .75rem 1rem; border-radius: .5rem; }
+    #license-form { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; }
+    #license-key {
+      flex: 1 1 16rem; min-width: 0; max-width: 30rem; padding: .75rem;
+      font: inherit; border: 1px solid var(--border-strong); border-radius: .55rem;
+    }
+    #license-status:empty { display: none; }
     #post-run-pro {
       background: #10294a;
       color: #fff;
@@ -737,6 +751,17 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       </button>
     </div>
   </header>
+
+  <details id="billing">
+    <summary>Activate Polar License Key</summary>
+    <p id="checkout-success" role="status" hidden><strong>Checkout complete.</strong> Paste the CLEU-… key from your Polar receipt or customer portal below to unlock Pro.</p>
+    <form id="license-form" method="post">
+      <label for="license-key">ClearInvoice EU Pro license key</label>
+      <input id="license-key" type="password" placeholder="CLEU-…" autocomplete="off" spellcheck="false" required aria-describedby="license-status">
+      <button class="btn btn-dark" type="submit">Activate Pro</button>
+    </form>
+    <p id="license-status" role="status"></p>
+  </details>
 
   <div class="mandate-strip">
     <span><strong>2026–2027 EU Mandate Engine:</strong> France Factur-X 1.0.07 (PDF/A-3 + CII) · Germany KoSIT XRechnung 3.0 (BR-DE + Leitweg-ID) · Peppol BIS Billing 3.0 (UBL 2.1)</span>
@@ -1150,6 +1175,44 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       if (currentApiKey) h["Authorization"] = "Bearer " + currentApiKey;
       return h;
     };
+
+    const billing = document.getElementById("billing");
+    const confirmation = document.getElementById("checkout-success");
+    if (new URLSearchParams(location.search).get("checkout") === "success") {
+      billing.open = true;
+      confirmation.hidden = false;
+    }
+    fetch("/api/v1/quota", { headers: authHeaders() })
+      .then(res => res.ok ? res.json() : null)
+      .then(data => updateQuotaBadge(data?.quota))
+      .catch(() => {});
+    document.getElementById("license-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = document.getElementById("license-key");
+      const button = event.currentTarget.querySelector("button");
+      const status = document.getElementById("license-status");
+      button.disabled = true;
+      status.textContent = "Verifying your key with Polar…";
+      try {
+        const response = await fetch("/api/v1/billing/activate-license", {
+          method: "POST", headers: authHeaders(), body: JSON.stringify({ licenseKey: input.value.trim() }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          status.textContent = data.message || "Activation failed. Please try again.";
+          input.focus();
+          return;
+        }
+        input.value = "";
+        confirmation.hidden = true;
+        updateQuotaBadge(data.quota);
+        status.textContent = "Pro is active. You have " + data.quota.quotaRemaining + " compiles left this month.";
+      } catch {
+        status.textContent = "Could not reach the billing service. Please try again.";
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     // Mandatory Safari light-dismiss fallback for <dialog closedby="any"> (Modern Web Guidance)
     const apiDialog = document.getElementById("api-key-dialog");

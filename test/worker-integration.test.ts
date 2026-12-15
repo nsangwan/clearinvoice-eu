@@ -599,3 +599,92 @@ describe("HEAD routing", () => {
     expect(await get.text()).not.toBe("");
   });
 });
+
+describe("Polar license and shared organization webhooks", () => {
+  const product = "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
+  const benefit_id = "5361d343-95ca-4fbe-adb0-b99692c26c51";
+  const licenseKey = "CLEU-1234567890123456";
+  const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+  const activate = () => worker.fetch(new Request("https://app.example/api/v1/billing/activate-license", {
+    method: "POST", body: JSON.stringify({ licenseKey }),
+  }), env, ctx);
+
+  it("activates a new workspace and authenticates subsequent browser requests", async () => {
+    const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ benefit_id, status: "granted", expires_at: null }));
+    try {
+      const response = await activate();
+      expect(response.status).toBe(200);
+      const [url, init] = mock.mock.calls[0];
+      expect(url).toBe("https://api.polar.sh/v1/customer-portal/license-keys/validate");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        key: licenseKey, benefit_id, organization_id: "2ac2e0b7-0186-4cc8-bf1c-108d1e3171ab",
+      });
+      const data = await response.json<any>();
+      expect(data).toMatchObject({ ok: true, plan: "pro", quota: { quotaLimit: 10000, billingProvider: "polar" } });
+      const cookie = response.headers.get("set-cookie")!.split(";")[0];
+      expect(cookie).not.toContain(licenseKey);
+      const quota = await worker.fetch(new Request("https://app.example/api/v1/quota", { headers: { cookie } }), env, ctx);
+      expect(await quota.json()).toEqual({ quota: data.quota });
+      const provision = await worker.fetch(new Request("https://app.example/api/v1/keys", {
+        method: "POST", headers: { cookie }, body: "{}",
+      }), env, ctx);
+      expect(await provision.json()).toMatchObject({ workspaceId: data.workspaceId, snapshot: { plan: "pro" } });
+    } finally { mock.mockRestore(); }
+  });
+
+  it.each([
+    [404, {}],
+    [200, { status: "revoked", benefit_id }],
+    [200, { status: "granted", benefit_id: "other" }],
+    [200, { status: "granted", benefit_id, expires_at: "2020-01-01T00:00:00Z" }],
+  ] as const)("rejects invalid Polar responses %s %j", async (status, body) => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(body, { status }));
+    try {
+      const response = await activate();
+      expect(response.status).toBe(402);
+      expect(await response.json()).toMatchObject({ ok: false, error: "INVALID_LICENSE_KEY" });
+    } finally { mock.mockRestore(); }
+  });
+
+  it.each(["/api/v1/quota", "/mcp"])("activates via the license header on %s", async path => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ benefit_id, status: "granted" }));
+    const workspaceId = path === "/mcp" ? "ws_polarmcp01" : "ws_polarrest1";
+    try {
+      const response = await worker.fetch(new Request("https://app.example" + path, {
+        headers: { "X-Polar-License-Key": licenseKey, "X-Workspace-Id": workspaceId, "Content-Type": "application/json" },
+        ...(path === "/mcp" ? { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) } : {}),
+      }), env, ctx);
+      expect(response.status).toBe(200);
+      expect((await env.BILLING_LEDGER.getByName(workspaceId).getQuotaSnapshot(workspaceId)).plan).toBe("pro");
+    } finally { mock.mockRestore(); }
+  });
+
+  const decoded = "test-secret";
+  const secret = "whsec_" + btoa(decoded);
+  it.each([
+    [decoded, { product_id: product }, true],
+    [secret, { product: { id: product } }, true],
+    [secret, { items: [{ product_id: "other" }], metadata: { workspace_id: "ws_wrongprod1" } }, false],
+    [decoded, {}, false],
+  ] as const)("acknowledges signed checkout events with %s and %j", async (signingKey, data, paid) => {
+    const body = JSON.stringify({ type: "order.paid", data });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const signature = await signStandardWebhook(signingKey, "msg_checkout", ts, body);
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const response = await worker.fetch(new Request("https://app.example/api/webhooks/polar", {
+        method: "POST", body, headers: {
+          "webhook-id": "msg_checkout", "webhook-timestamp": ts, "webhook-signature": signature,
+          "x-ops-telemetry-test": "1",
+        },
+      }), { ...env, POLAR_WEBHOOK_SECRET: secret }, ctx);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual("items" in data
+        ? { ok: true, ignored: "other_product" } : { ok: true, mode: "license_key_activation" });
+      expect(mock.mock.calls.some(([url, init]) => String(url).includes("ops.pistacks.com") &&
+        JSON.parse(String(init?.body)).stage === "checkout_paid")).toBe(paid);
+    } finally { mock.mockRestore(); }
+  });
+});

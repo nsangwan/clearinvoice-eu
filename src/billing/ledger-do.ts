@@ -43,6 +43,7 @@ export interface EntitlementPayload {
   quotaLimit: number;
   aiTokenCap: number;
   subscriptionId?: string;
+  license?: { subscriptionStatus: "active"; providerEventId: string; expiresAt: string | null };
 }
 
 function currentYearMonth(): string {
@@ -59,7 +60,7 @@ async function sha256Bytes(input: string): Promise<ArrayBuffer> {
   return crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
 }
 
-async function sha256Hex(input: string): Promise<string> {
+export async function sha256Hex(input: string): Promise<string> {
   const buf = await sha256Bytes(input);
   return bytesToHex(new Uint8Array(buf));
 }
@@ -88,7 +89,7 @@ export function generateWorkspaceId(): string {
  */
 export function parseApiKeyWorkspace(rawApiKey: string): { workspaceId: string } | null {
   const trimmed = rawApiKey.trim();
-  const m = /^ci_(?:live|test)_(ws_[a-z0-9]{8,24})_([a-f0-9]{24,64})$/i.exec(trimmed);
+  const m = /^ci_(?:live|test)_(ws_(?:anon_)?[a-z0-9]{8,24})_([a-f0-9]{24,64})$/i.exec(trimmed);
   if (!m) return null;
   return { workspaceId: m[1].toLowerCase() };
 }
@@ -207,6 +208,15 @@ export class BillingLedgerDO extends DurableObject<Env> {
     }
 
     const row = rows[0];
+    const license = this.ctx.storage.kv.get<EntitlementPayload["license"]>("license");
+    if (license?.expiresAt && Date.parse(license.expiresAt) <= Date.now()) {
+      this.ctx.storage.sql.exec(
+        "UPDATE workspace_state SET plan = 'free', quota_limit = ?, ai_token_cap = ?, billing_provider = NULL, updated_at = ? WHERE workspace_id = ?",
+        this.defaultFreeQuota(), this.defaultAiCap(), now, workspaceId
+      );
+      this.ctx.storage.kv.delete("license");
+      return this.ensureWorkspaceState(workspaceId);
+    }
     if (row.period_month !== month) {
       this.ctx.storage.sql.exec(
         `UPDATE workspace_state
@@ -378,7 +388,7 @@ export class BillingLedgerDO extends DurableObject<Env> {
     alreadyProcessed: boolean;
     snapshot: WorkspaceQuotaSnapshot;
   }> {
-    this.ensureWorkspaceState(payload.workspaceId);
+    const current = this.ensureWorkspaceState(payload.workspaceId);
     const existing = this.ctx.storage.sql
       .exec<{ event_id: string }>(
         "SELECT event_id FROM webhook_events WHERE event_id = ?",
@@ -386,16 +396,19 @@ export class BillingLedgerDO extends DurableObject<Env> {
       )
       .toArray();
 
-    if (existing.length > 0) {
-      return {
-        alreadyProcessed: true,
-        snapshot: this.ensureWorkspaceState(payload.workspaceId),
-      };
+    if (payload.license) {
+      const active = this.ctx.storage.kv.get<EntitlementPayload["license"]>("license");
+      if (current.plan === "enterprise" ||
+          (active?.providerEventId === payload.license.providerEventId && active.expiresAt === payload.license.expiresAt)) {
+        return { alreadyProcessed: true, snapshot: current };
+      }
+    } else if (existing.length > 0) {
+      return { alreadyProcessed: true, snapshot: current };
     }
 
     const now = new Date().toISOString();
     this.ctx.storage.sql.exec(
-      `INSERT INTO webhook_events (event_id, provider, event_type, processed_at)
+      `INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, processed_at)
        VALUES (?, ?, ?, ?)`,
       payload.eventId,
       payload.provider,
@@ -403,6 +416,8 @@ export class BillingLedgerDO extends DurableObject<Env> {
       now
     );
 
+    if (payload.license) this.ctx.storage.kv.put("license", payload.license);
+    else this.ctx.storage.kv.delete("license");
     this.ctx.storage.sql.exec(
       `UPDATE workspace_state
        SET plan = ?, quota_limit = ?, ai_token_cap = ?, billing_provider = ?, external_subscription_id = ?, updated_at = ?

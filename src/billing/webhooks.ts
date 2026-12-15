@@ -55,7 +55,15 @@ export async function verifyWebhookHmac(params: {
   const { rawBody, secret, headers, directHeaderName } = params;
   if (!secret || !secret.trim()) return false;
 
-  const keyBytes = decodeWebhookSecret(secret);
+  const decoded = decodeWebhookSecret(secret);
+  if (await verifyWithKey(decoded, rawBody, headers, directHeaderName)) return true;
+  return secret.trim().startsWith("whsec_") &&
+    verifyWithKey(new TextEncoder().encode(secret.trim()), rawBody, headers, directHeaderName);
+}
+
+async function verifyWithKey(
+  keyBytes: Uint8Array, rawBody: string, headers: Headers, directHeaderName: string
+): Promise<boolean> {
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
     keyBytes,
@@ -130,7 +138,7 @@ export function parseWebhookEntitlement(
   quotaLimit: number;
   aiTokenCap: number;
   subscriptionId?: string;
-} {
+} | null {
   const data = body.data ?? body.payload ?? body;
   const metadata =
     data.metadata ??
@@ -139,6 +147,7 @@ export function parseWebhookEntitlement(
     body.metadata ??
     {};
 
+  if (provider === "polar" && !metadata.workspace_id && !metadata.workspaceId) return null;
   const workspaceId = String(
     metadata.workspace_id ??
       metadata.workspaceId ??
