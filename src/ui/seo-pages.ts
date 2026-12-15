@@ -1334,6 +1334,8 @@ const vendorStyles = `
   .intro h1 { text-wrap:balance; font-size:clamp(2rem,4vw,3rem); letter-spacing:-.04em; line-height:1.08 }
   .intro p { color:var(--ink-secondary) }
   .intro > div a:not(.cta-btn), .plans a:not(.cta-btn) { color:var(--accent) }
+  .intro .scope { grid-column:1/-1; border-left:3px solid var(--accent); padding-left:1rem; font-size:.92rem }
+  .scope p { margin:.25rem 0 }
   .proof { background:var(--ink); color:white; padding:1.5rem; border-radius:.85rem }
   .proof h2, .card h2 { margin:0; border:0 }
   .proof h2 { color:#88edc4; font-size:.82rem; letter-spacing:.09em; text-transform:uppercase }
@@ -1378,13 +1380,15 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
       <div>
         <h1>Ship XRechnung and Factur-X under your own brand</h1>
         <p>Keep your SaaS billing flow. Give every merchant structured B2B invoices through one white-label API.</p>
-        <p><a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Germany · Jan 1, 2027</a> brings the next E-Rechnung phase for issuers above €800,000 in prior-year turnover.
-        <a href="https://www.impots.gouv.fr/professionnel/questions/partir-de-quand-suis-je-concerne-par-la-reforme-de-la-facturation">France · Sept 1, 2027</a> extends e-invoice issuance to SMEs and microbusinesses.</p>
-        <a class="cta-btn cta-primary" href="${pilot}">Start a free 50-invoice pilot →</a>
-        <a class="cta-btn" href="/setup" id="setup-link">Get implementation help →</a>
+        <p>Inspect <a href="/samples/odoo">Odoo</a> and <a href="/samples/shopify">Shopify</a> invoices or browse <a href="/samples">all ${samplePacks.length} verified vendor sample packs</a>.</p>
+        <a class="cta-btn cta-primary" href="${pilot}" data-ops-stage="upgrade_click" data-ops-context="whitelabel:pilot_hero">Start a free 50-invoice pilot →</a>
+        <a class="cta-btn" href="/setup" id="setup-link" data-ops-stage="upgrade_click" data-ops-context="whitelabel:setup">Get implementation help →</a>
+        <p>For covered domestic B2B invoices, <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Germany</a> generally requires e-invoice issuance from Jan 1, 2027 for issuers above €800,000 in prior-year turnover.
+        <a href="https://www.impots.gouv.fr/je-passe-la-facturation-electronique">France</a> requires receipt from Sept 1, 2026 and issuance by SMEs and microbusinesses from Sept 1, 2027.
+        <a href="https://einvoice.belgium.be/en/FAQ/general-questions-electronic-facturation">Belgium</a> has required structured B2B e-invoicing since Jan 1, 2026, with Peppol BIS Billing 3.0 as the default.</p>
       </div>
       <aside class="proof">
-        <h2>Validation results · 6 completed samples</h2>
+        <h2>Separate JSON report · ${Object.keys(validationResults.completedSamples).length} completed samples</h2>
         <h3>12 of 12 XML files accepted</h3>
         <p>KoSIT 1.6.3 validated XRechnung 3.0.2 in both UBL 2.1 and UN/CEFACT CII.</p>
         <hr>
@@ -1395,6 +1399,10 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <h3>One MCP call or two REST requests</h3>
         <p><code>map_and_compile_einvoice</code><br>POST /api/v1/map → POST /api/v1/compile</p>
       </aside>
+      <div class="scope">
+        <p>ClearInvoice EU maps upstream invoice data, generates XML and PDF/A-3b files, and runs deterministic EN 16931 structural checks. We verify sample outputs with KoSIT, Mustang-CLI and veraPDF.</p>
+        <p>ClearInvoice EU is not a French Plateforme Agréée (PA, formerly PDP) and is not a certified Peppol Access Point. This is not legal or tax advice. Public demo samples use fictitious company identifiers for reproducibility.</p>
+      </div>
     </section>
     <section class="card">
       <h2><a href="/samples">Verified invoice samples</a></h2>
@@ -1423,20 +1431,16 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <h2>White-Label Vendor License</h2>
         <strong>€2,000–€10,000/yr</strong>
         <p>One flat annual fee based on volume. Unlimited merchants under your brand. Test 50 invoices free before you commit.</p>
-        <a href="${pilot}">Request a pilot at hello@pistacks.com →</a>
+        <a href="${pilot}" data-ops-stage="upgrade_click" data-ops-context="whitelabel:pilot_plan">Request a pilot at hello@pistacks.com →</a>
       </div>
       <div class="card">
         <h2>Pro API</h2>
         <strong>$49/mo</strong>
         <p>Self-serve access for one workspace with 10,000 validations or compilations per month across REST and MCP.</p>
-        <a class="cta-btn cta-dark" href="${escapeHtml(polarCheckoutUrl)}">Subscribe via Polar →</a>
+        <a class="cta-btn cta-dark" href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="whitelabel:polar_pro">Subscribe via Polar →</a>
       </div>
     </section>`;
   const inlineScript = `
-    document.getElementById("setup-link").addEventListener("click", event => {
-      event.stopPropagation();
-      window.PiStackOps?.track("upgrade_click", "setup_click");
-    });
     const samples = ${safeJsonScript(vendorSamples)};
     const byId = id => document.getElementById(id);
     const buttons = document.querySelectorAll(".vendors button");
@@ -1484,9 +1488,12 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
     path: "/white-label",
     includeBeacon: origin === CLEARINVOICE_CANONICAL_ORIGIN,
     title: "White-Label E-Invoicing API for SaaS | ClearInvoice EU",
-    description: "Embed XRechnung and Factur-X in your billing product. Test six vendor payloads live and start a free 50-invoice pilot.",
+    description: `Embed XRechnung, Factur-X and Peppol BIS Billing 3.0 in your billing product. Inspect ${samplePacks.length} KoSIT/veraPDF-verified vendor sample packs, test ${vendors.length} live JSON mappers and start a free 50-invoice pilot.`,
     softwareName: "ClearInvoice EU White-Label Engine",
-    featureList: ["XRechnung UBL and CII", "Factur-X PDF/A-3b", ...vendors],
+    featureList: [
+      "XRechnung 3.0.2 (UBL & CII)", "Factur-X / ZUGFeRD PDF/A-3b", "Peppol BIS Billing 3.0",
+      ...new Set([...samplePacks.map(pack => pack.vendor), ...vendors]),
+    ],
     faqs: [
       { question: "Why does the demo show missing fields?",
         answer: "The demo maps raw sample data. Your integration supplies missing legal details such as seller contact information and buyer references before compilation. The validation results above cover completed samples." },

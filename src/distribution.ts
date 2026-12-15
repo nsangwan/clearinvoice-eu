@@ -193,7 +193,7 @@ ${diagnosticLinks}
 - [E-Rechnung Generator & Validator ab Januar 2027 (Deutsch)](${origin}/de/e-rechnung-generator): Native German B2B XRechnung & ZUGFeRD generator and validator for the Jan 1, 2027 mandate.
 - [Verified invoice samples](${origin}/samples) includes XRechnung UBL and CII, Factur-X PDFs and vendor validation reports.
 - [Done-for-you implementation](${origin}/setup) offers one-time mapping, validation and automated integration from $329.
-- [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Test Harvest, Clockify, Lightspeed, Polar, Lodgify and PrestaShop payloads live.
+- [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Inspect ${samplePacks.length} verified vendor sample packs covering ${samplePacks.map(pack => pack.vendor).join(", ")}. Try six live JSON mappers. Native mapping also supports Stripe.
 - [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, zero signup) and ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl}).
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.
 - [Full Technical LLM & Agent Specification](${origin}/llms-full.txt): Complete schemas, 41-rule catalog, and JSON-RPC 2.0 MCP payloads.

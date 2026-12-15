@@ -1,3 +1,4 @@
+import { samplePacks } from "../src/sample-packs";
 import registry from "../server.json";
 import { describe, expect, it } from "vitest";
 import { env, exports } from "cloudflare:workers";
@@ -76,6 +77,58 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
         "Factur-X PDF/A-3b": { failedRules: 0, failedChecks: 0 },
       });
     }
+  });
+
+  it("attributes each white-label CTA once through the delegated beacon", async () => {
+    const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/white-label")).text();
+    expect(html).toContain("https://ops.pistacks.com/beacon.js");
+    const links = html.match(/<a [^>]*data-ops-stage="upgrade_click"[^>]*>[^<]+<\/a>/g) ?? [];
+    expect(links).toHaveLength(4);
+    for (const [context, target, label] of [
+      ["pilot_hero", "mailto:hello@pistacks.com", "Start a free 50-invoice pilot"],
+      ["setup", "/setup", "Get implementation help"],
+      ["pilot_plan", "mailto:hello@pistacks.com", "Request a pilot"],
+      ["polar_pro", "https://buy.polar.sh/", "Subscribe via Polar"],
+    ]) {
+      const link = links.find(tag => tag.includes(`data-ops-context="whitelabel:${context}"`));
+      expect(link).toContain(`href="${target}`);
+      expect(link).toContain(label);
+    }
+    expect(html).not.toContain("setup_click");
+    expect(html).not.toContain('getElementById("setup-link")');
+  });
+
+  it("distinguishes verified packs from live demos in white-label discovery metadata", async () => {
+    const read = async (path: string) => (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + path)).text();
+    const html = await read("/white-label");
+    const app = extractJsonLd(html)["@graph"][0];
+    const licensing = (await read("/llms.txt")).split("\n").find(line => line.includes("/white-label)"));
+    expect(samplePacks).toHaveLength(19);
+    expect(app.description).toContain("19 KoSIT/veraPDF-verified vendor sample packs");
+    expect(app.description).toContain("6 live JSON mappers");
+    expect(html).not.toContain("Test six vendor payloads live");
+    expect(licensing).toContain("19 verified vendor sample packs");
+    expect(licensing).toContain("Stripe");
+    for (const { vendor } of samplePacks) {
+      expect(app.featureList).toContain(vendor);
+      expect(licensing).toContain(vendor);
+    }
+    expect(app.featureList).toEqual(expect.arrayContaining([
+      "XRechnung 3.0.2 (UBL & CII)", "Factur-X / ZUGFeRD PDF/A-3b", "Peppol BIS Billing 3.0",
+    ]));
+    expect(new Set(app.featureList).size).toBe(app.featureList.length);
+  });
+
+  it("shows agency samples, mandate dates and service limits in the white-label intro", async () => {
+    const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/white-label")).text();
+    const intro = html.split('<section class="intro">')[1].split("</section>")[0];
+    for (const term of [
+      'href="/samples/odoo"', 'href="/samples/shopify"', 'href="/samples"', "19 verified vendor sample packs",
+      "JSON report · 6 completed samples", "Germany", "Jan 1, 2027", "€800,000", "France", "Sept 1, 2026",
+      "Sept 1, 2027", "Belgium", "einvoice.belgium.be", "Jan 1, 2026", "Peppol BIS Billing 3.0",
+      "not a French Plateforme Agréée (PA, formerly PDP)", "not a certified Peppol Access Point",
+      "not legal or tax advice", "Public demo samples use fictitious company identifiers for reproducibility.",
+    ]) expect(intro).toContain(term);
   });
 
   it("40. renders /stripe-to-xrechnung, /shopify-to-zugferd, /factur-x-validator, and /pricing with canonicals, JSON-LD, 1-click samples & Polar CTA", async () => {
