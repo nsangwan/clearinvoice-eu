@@ -2,6 +2,7 @@ import registry from "../../server.json";
 import {
   EN16931Invoice,
   InvoiceProfile,
+  ValidationIssue,
   compileCiiXml,
   compileFacturXPdf,
   compileUblXml,
@@ -15,20 +16,27 @@ import { OPS_APP, OpsEventPayload, sanitizeOpsMessage } from "../opsTelemetry";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 
+const sampleProperty = {
+  type: "boolean",
+  default: false,
+  description: "Set true for example or demo data to count this as a sample run.",
+};
+
 export const MCP_TOOLS_CATALOG = [
   {
     name: "validate_en16931_invoice",
     title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
     description:
-      "Deterministically verifies an EN 16931 JSON object, OASIS UBL 2.1 XML, or UN/CEFACT CII XML against EN 16931, Factur-X 1.0.07, KoSIT XRechnung 3.0 (BR-DE-* + Leitweg-ID Mod-97), or Peppol BIS Billing 3.0. Checks penny-exact BR-CO-10..17 math, BR-S-01..09 VAT buckets, and ISO 13616 IBAN Mod-97 checksums.",
+      "Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Returns a rule report and a repairHint on failure.",
     inputSchema: {
       type: "object",
       properties: {
         invoice: {
           description:
-            "Canonical EN16931Invoice JSON object OR raw UBL 2.1 / UN/CEFACT CII XML string.",
+            "Canonical EN16931Invoice JSON object or raw UBL 2.1 / CII XML starting with <. For messy data use map_and_compile_einvoice.",
           oneOf: [{ type: "object" }, { type: "string" }],
         },
+        isSample: sampleProperty,
         profile: {
           type: "string",
           enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
@@ -50,7 +58,7 @@ export const MCP_TOOLS_CATALOG = [
     name: "map_and_compile_einvoice",
     title: "Map messy invoice data and compile UBL, CII or Factur-X PDF",
     description:
-      "Auto-maps messy ERP/Stripe/Shopify JSON, CSV rows, or plain-English invoice text into a verified EN 16931 semantic invoice using a 3-turn deterministic verifier loop, and compiles Factur-X CII XML, Peppol/XRechnung UBL 2.1 XML, or base64 Factur-X PDF/A-3 with embedded factur-x.xml.",
+      "Map Stripe, Shopify or ERP JSON, CSV or invoice text to EN 16931 and compile UBL, CII or Factur-X PDF/A-3. Check validation.valid before using artifacts and review humanInputGaps for missing fields.",
     inputSchema: {
       type: "object",
       properties: {
@@ -59,6 +67,7 @@ export const MCP_TOOLS_CATALOG = [
             "Source invoice data to map: a Stripe invoice object, Shopify order object, custom ERP JSON object, a CSV string (header row plus line rows), or plain-English invoice text. Pass JSON as an object, not a stringified blob.",
           oneOf: [{ type: "object" }, { type: "string" }],
         },
+        isSample: sampleProperty,
         profile: {
           type: "string",
           enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
@@ -109,6 +118,19 @@ export const MCP_TOOLS_CATALOG = [
     },
   },
 ];
+
+function repairHint(errors: ValidationIssue[], recommendedAction: string) {
+  const missingOrInvalidFields = [];
+  const seen = new Set<string>();
+  for (const { ruleId, btCode, message } of errors) {
+    const key = `${ruleId}:${btCode}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    missingOrInvalidFields.push({ ruleId, btCode, message });
+    if (missingOrInvalidFields.length === 5) break;
+  }
+  return { missingOrInvalidFields, recommendedAction };
+}
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -233,10 +255,10 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     const toolName = String(body?.params?.name ?? "");
     const args = (body?.params?.arguments ?? {}) as Record<string, any>;
 
-    const dispatched = () => deps.onOpsEvent?.({
+    const funnel = (stage: "mcp_call" | "sample_run" | "own_data_success") => deps.onOpsEvent?.({
       app: OPS_APP,
       kind: "funnel",
-      stage: "mcp_call",
+      stage,
       route: "/mcp",
       context: toolName,
     });
@@ -264,7 +286,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         });
       }
       const explanation = explainSchematronError(ruleOrError);
-      dispatched();
+      funnel("mcp_call");
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
@@ -314,6 +336,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         });
       }
 
+      if (args.isSample === true) funnel("sample_run");
       try {
         let report;
         let detectedFormat = "EN16931-JSON";
@@ -324,10 +347,13 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         } else {
           const obj: EN16931Invoice =
             typeof raw === "string" ? (JSON.parse(raw) as EN16931Invoice) : raw;
+          if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+            throw new Error("Expected an invoice object.");
+          }
           report = validateInvoice(obj, { profile: profile ?? obj.profile });
         }
 
-        dispatched();
+        funnel("mcp_call");
         if (!report.valid && report.errors.length > 0) {
           const first = report.errors[0];
           deps.onOpsEvent?.({
@@ -342,7 +368,20 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           });
         }
 
-        const out = { format: detectedFormat, report, quota: check.snapshot };
+        if (report.valid === true && args.isSample !== true) funnel("own_data_success");
+        const out = {
+          format: detectedFormat,
+          report,
+          ...(!report.valid && {
+            repairHint: repairHint(
+              report.errors,
+              detectedFormat === "EN16931-JSON" && report.errors.some(e => ["BR-02", "BR-05", "BR-06"].includes(e.ruleId))
+                ? "Fill the listed fields or pass messy Stripe, Shopify or ERP JSON to map_and_compile_einvoice for the exact humanInputGaps."
+                : "Apply the fixSuggestion for each report error and resubmit the corrected invoice."
+            ),
+          }),
+          quota: check.snapshot,
+        };
         return Response.json({
           jsonrpc: "2.0",
           id: rpcId,
@@ -358,11 +397,13 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           rule: "XML_OR_JSON_PARSE_ERROR",
           message: sanitizeOpsMessage(msg),
         });
+        const recommendedAction = "Provide invoice as a valid EN 16931 JSON object or a UBL/CII XML string starting with '<', or use map_and_compile_einvoice for messy inputs.";
         return Response.json({
           jsonrpc: "2.0",
           id: rpcId,
           result: {
-            content: [{ type: "text", text: `Validation parse error: ${msg}` }],
+            content: [{ type: "text", text: `Validation parse error: ${msg} ${recommendedAction}` }],
+            structuredContent: { repairHint: repairHint([], recommendedAction) },
             isError: true,
           },
         });
@@ -412,13 +453,14 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       const profile: InvoiceProfile = (args.profile as InvoiceProfile) ?? "FACTUR-X";
       const outputFormat: string = args.outputFormat ?? "all";
 
+      if (args.isSample === true) funnel("sample_run");
       const mapped = await mapMessyInputToEn16931(args.input, {
         profile,
         ai: deps.env.AI,
         allowAi: check.allowAi,
       });
 
-      dispatched();
+      funnel("mcp_call");
       if (mapped.aiTokensUsed > 0) {
         await deps.recordAiTokens(mapped.aiTokensUsed);
       }
@@ -450,7 +492,15 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         artifacts.facturXPdfFileName = pdf.fileName;
       }
 
+      if (mapped.validation.valid === true && args.isSample !== true) funnel("own_data_success");
       const out = {
+        ...(!mapped.validation.valid && {
+          repairHint: repairHint(
+            mapped.validation.errors,
+            mapped.humanInputGaps.find(gap => gap.ruleId === "UNSUPPORTED-XML")?.howToProvide ??
+            "Use humanInputGaps to correct the source fields for the failed rules and retry map_and_compile_einvoice."
+          ),
+        }),
         sourceKind: mapped.sourceKind,
         turnsExecuted: mapped.turnsExecuted,
         verificationTurns: mapped.verificationTurns,
