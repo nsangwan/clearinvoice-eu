@@ -906,6 +906,15 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
       </div>
 
+      <aside class="result-offer" id="action-error-banner" role="alert" hidden aria-live="assertive">
+        <strong id="action-error-title">Request could not be completed</strong>
+        <p id="action-error-msg"></p>
+        <div id="action-error-cta" hidden style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-block-start:0.5rem;">
+          <a id="action-error-upgrade" href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="quota-exhausted-inline">Upgrade to ClearInvoice EU Pro ($49/mo) →</a>
+          <button type="button" class="chip-btn" id="action-error-activate-btn">Activate Polar License Key</button>
+        </div>
+      </aside>
+
       <div id="handoff" hidden>
         <button type="button" class="chip-btn" id="copy-handoff" data-ops-stage="proof_click" data-ops-context="workbench_client_handoff">Copy client handoff summary</button>
         <span class="hint" id="handoff-status" role="status"></span>
@@ -1171,6 +1180,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <span class="btn-title">Generate Live Bearer API Key Now</span>
           <span class="btn-desc">Creates a SHA-256 hashed key in your isolated BillingLedgerDO and reveals the secret once</span>
         </button>
+        <p id="key-error-msg" class="hint" role="alert" hidden style="color:#b91c1c;margin-block-start:0.5rem;"></p>
       </form>
 
       <div id="provisioned-key-output" hidden style="margin-block-start:1rem;">
@@ -1408,7 +1418,49 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       setTimeout(() => target.classList.remove("field-highlight"), 1600);
     });
 
+    const actionErrorBanner = document.getElementById("action-error-banner");
+    const actionErrorTitle = document.getElementById("action-error-title");
+    const actionErrorMsg = document.getElementById("action-error-msg");
+    const actionErrorCta = document.getElementById("action-error-cta");
+    document.getElementById("action-error-activate-btn")?.addEventListener("click", () => {
+      const billing = document.getElementById("billing");
+      if (billing) {
+        billing.open = true;
+        billing.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      document.getElementById("license-key")?.focus();
+    });
+
+    function hideActionError() {
+      if (actionErrorBanner) actionErrorBanner.hidden = true;
+      if (actionErrorCta) actionErrorCta.hidden = true;
+    }
+
+    function showActionError(data, fallbackMsg, status = 0) {
+      const msg = (data && data.message) || fallbackMsg;
+      const isQuota = status === 402 || (data && data.error === "QUOTA_EXCEEDED");
+      if (data && data.quota) updateQuotaBadge(data.quota);
+      if (actionErrorTitle) {
+        actionErrorTitle.textContent = isQuota
+          ? "Monthly free own-data quota reached (25 / 25 used)"
+          : "Request could not be completed";
+      }
+      if (actionErrorMsg) actionErrorMsg.textContent = msg;
+      if (actionErrorCta) actionErrorCta.hidden = !isQuota;
+      if (actionErrorBanner) actionErrorBanner.hidden = false;
+      if (!currentInvoice) {
+        const banner = document.getElementById("verification-banner");
+        if (banner) banner.className = "verification-banner is-invalid";
+        document.getElementById("badge-headline").textContent = isQuota
+          ? "Upgrade to verify more own-data invoices"
+          : "Verification paused";
+        document.getElementById("badge-sub").textContent = msg;
+      }
+      announce(msg);
+    }
+
     function hideOffers() {
+      hideActionError();
       handoff.hidden = true;
       document.getElementById("sample-offer").hidden = true;
       document.getElementById("error-offer").hidden = true;
@@ -1694,8 +1746,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         });
         const data = await res.json();
         if (!res.ok) {
-          announce(data.message || "Mapping failed");
-          alert(data.message || "Mapping request failed.");
+          showActionError(data, "Mapping request failed.", res.status);
           return;
         }
         if (controller.signal.aborted) return;
@@ -1801,7 +1852,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         });
         const data = await res.json();
         if (!res.ok) {
-          alert(data.message || "Steering failed.");
+          showActionError(data, "Steering failed.", res.status);
           return;
         }
         if (data.invoice?.profile) setSelectedProfile(data.invoice.profile);
@@ -1827,7 +1878,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.message || "Validation failed.");
+        showActionError(data, "Validation failed.", res.status);
         return;
       }
       renderState(data);
@@ -1872,7 +1923,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        alert(err.message || "Compilation failed.");
+        showActionError(err, "Compilation failed.", res.status);
         return;
       }
       showPro(res.headers.get("X-Invoice-Valid") === "true", format === "facturx-pdf" ? "Factur-X PDF" : format.toUpperCase() + " XML");
@@ -1945,10 +1996,16 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           body: JSON.stringify({ label }),
         });
         const data = await res.json();
+        const keyErr = document.getElementById("key-error-msg");
         if (!res.ok) {
-          alert(data.message || "Could not provision API key.");
+          if (keyErr) {
+            keyErr.textContent = data.message || "Could not provision API key.";
+            keyErr.hidden = false;
+          }
+          announce(data.message || "Could not provision API key.");
           return;
         }
+        if (keyErr) keyErr.hidden = true;
         currentApiKey = data.apiKey;
         localStorage.setItem("clearinvoice_api_key", currentApiKey);
         updateQuotaBadge(data.snapshot);

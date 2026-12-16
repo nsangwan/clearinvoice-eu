@@ -164,6 +164,68 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function canonicalJsonValue(value: unknown): string {
+  return JSON.stringify(value, (_k, item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(
+      Object.keys(item as Record<string, unknown>)
+        .sort()
+        .map((key) => [key, (item as Record<string, unknown>)[key]])
+    );
+  });
+}
+
+const BUILTIN_SAMPLE_JSON_CANONICAL = new Set<string>([
+  canonicalJsonValue(SAMPLE_STRIPE_INVOICE_JSON),
+  canonicalJsonValue(SAMPLE_SHOPIFY_B2B_ORDER_JSON),
+]);
+const BUILTIN_SAMPLE_XML_TRIMMED = SAMPLE_BROKEN_XRECHNUNG_XML.trim();
+const BUILTIN_SAMPLE_INVOICE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["FA-2026-0842", "Atelier Cloud Lumiere SAS"],
+  ["#B2B-2026-419", "RheinWerk Industrietechnik GmbH"],
+  ["B2B-2026-419", "RheinWerk Industrietechnik GmbH"],
+  ["XR-2026-BROKEN-07", "Spreebogen Digital Solutions GmbH"],
+];
+
+function isVerifiedBuiltinSample(
+  pathname: string,
+  body: Record<string, unknown> | null
+): boolean {
+  if (!body || body.isSample !== true) return false;
+
+  if (pathname === "/api/v1/map") {
+    const raw = body.input;
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed === BUILTIN_SAMPLE_XML_TRIMMED) return true;
+      try {
+        return BUILTIN_SAMPLE_JSON_CANONICAL.has(canonicalJsonValue(JSON.parse(trimmed)));
+      } catch {
+        return false;
+      }
+    }
+    if (raw && typeof raw === "object") {
+      try {
+        return BUILTIN_SAMPLE_JSON_CANONICAL.has(canonicalJsonValue(raw));
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  const candidate = (body.xml ?? body.invoice) as Record<string, any> | string | undefined;
+  if (typeof candidate === "string") {
+    return candidate.trim() === BUILTIN_SAMPLE_XML_TRIMMED;
+  }
+  if (!candidate || typeof candidate !== "object") return false;
+  const invNum = String(candidate.invoiceNumber ?? candidate.id ?? "").trim();
+  const sellerName = String(candidate.seller?.name ?? "").trim();
+  return BUILTIN_SAMPLE_INVOICE_PAIRS.some(
+    ([id, seller]) => invNum === id && sellerName === seller
+  );
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.method !== "HEAD") return routes.fetch(request, env, ctx);
@@ -644,12 +706,36 @@ const routes = {
           );
         }
 
-        const check = await tenant.stub.verifyAndConsume({
-          workspaceId: tenant.workspaceId,
-          rawApiKey: tenant.rawApiKey,
-          operation: `rest:${pathname}`,
-          units: 1,
-        });
+        const parsedBody = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+        const builtinSample = isVerifiedBuiltinSample(pathname, parsedBody);
+
+        let check: QuotaCheckResult;
+        if (builtinSample) {
+          if (tenant.rawApiKey) {
+            const authCheck = await tenant.stub.verifyAndConsume({
+              workspaceId: tenant.workspaceId,
+              rawApiKey: tenant.rawApiKey,
+              operation: `rest:sample:${pathname}`,
+              units: 0,
+            });
+            check = { ...authCheck, allowed: authCheck.authenticated, allowAi: false };
+          } else {
+            const snapshot = await tenant.stub.getQuotaSnapshot(tenant.workspaceId);
+            check = {
+              authenticated: true,
+              allowed: true,
+              allowAi: false,
+              snapshot,
+            };
+          }
+        } else {
+          check = await tenant.stub.verifyAndConsume({
+            workspaceId: tenant.workspaceId,
+            rawApiKey: tenant.rawApiKey,
+            operation: `rest:${pathname}`,
+            units: 1,
+          });
+        }
 
         if (!check.authenticated) {
           return withCors(
@@ -679,7 +765,7 @@ const routes = {
 
         // 8A. POST /api/v1/validate
         if (pathname === "/api/v1/validate") {
-          const body = (await request.json().catch(() => null)) as {
+          const body = parsedBody as {
             isSample?: boolean;
             invoice?: EN16931Invoice | string;
             xml?: string;
@@ -793,7 +879,7 @@ const routes = {
 
         // 8B. POST /api/v1/map
         if (pathname === "/api/v1/map") {
-          const body = (await request.json().catch(() => null)) as {
+          const body = parsedBody as {
             isSample?: boolean;
             input?: unknown;
             initialPreview?: boolean;
@@ -865,7 +951,7 @@ const routes = {
 
         // 8C. POST /api/v1/steer
         if (pathname === "/api/v1/steer") {
-          const body = (await request.json().catch(() => null)) as {
+          const body = parsedBody as {
             isSample?: boolean;
             invoice?: EN16931Invoice;
             instruction?: string;
@@ -919,7 +1005,7 @@ const routes = {
 
         // 8D. POST /api/v1/compile
         if (pathname === "/api/v1/compile") {
-          const body = (await request.json().catch(() => null)) as {
+          const body = parsedBody as {
             isSample?: boolean;
             invoice?: EN16931Invoice;
             profile?: InvoiceProfile;

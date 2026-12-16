@@ -843,7 +843,7 @@ describe("Implementation sales and funnel integrity", () => {
     expect(html).toContain('href="/setup#intake" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup"');
     expect(html).toContain('if (currentIsSample) {\n        document.getElementById("sample-offer").hidden = false;');
     const upgrades = html.match(/<a [^>]*data-ops-stage="upgrade_click"[^>]*>/g) ?? [];
-    expect(upgrades).toHaveLength(2);
+    expect(upgrades).toHaveLength(3);
     for (const link of upgrades) expect(link).toContain(`href="${env.POLAR_CHECKOUT_URL}"`);
     expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"]')`);
     expect(html).toContain("if (count > 0)");
@@ -1024,4 +1024,63 @@ it("renders the client handoff in the workbench results", async () => {
   const html = await (await exports.default.fetch("https://clearinvoice.pistacks.com/")).text();
   expect(html).toMatch(/<button [^>]*id="copy-handoff"[^>]*data-ops-stage="proof_click"[^>]*>Copy client handoff summary<\/button>/);
   expect(html).toContain("Get setup help at https://clearinvoice.pistacks.com/setup");
+  expect(html).toContain('id="action-error-banner"');
+  expect(html).not.toMatch(/\balert\(/);
+});
+
+it("does not consume quota or return 402 for verified built-in samples, while still gating spoofed isSample payloads", async () => {
+  const keyRes = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/keys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workspaceId: "ws_sample001a", label: "Sample Quota Regression" }),
+  });
+  expect(keyRes.status).toBe(201);
+  const { apiKey } = (await keyRes.json()) as any;
+
+  // Built-in Stripe sample with isSample:true must consume 0 quota
+  const sampleRes1 = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/map", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      isSample: true,
+      initialPreview: true,
+      input: JSON.stringify(SAMPLE_STRIPE_INVOICE_JSON, null, 2),
+      profile: "FACTUR-X",
+    }),
+  });
+  expect(sampleRes1.status).toBe(200);
+  const sampleData1 = (await sampleRes1.json()) as any;
+  expect(sampleData1.quota.quotaRemaining).toBe(25);
+  expect(sampleData1.usedWorkersAi).toBe(false);
+
+  // Exhaust all 25 own-data compiles on the workspace
+  const stub = env.BILLING_LEDGER.getByName("ws_sample001a");
+  await runInDurableObject(stub, (_instance, state) => {
+    state.storage.sql.exec("UPDATE workspace_state SET quota_used = 25 WHERE workspace_id = 'ws_sample001a'");
+  });
+
+  // Built-in sample preview must STILL succeed (200 OK) with 0 remaining quota
+  const sampleAfterExhaust = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/map", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      isSample: true,
+      initialPreview: true,
+      input: JSON.stringify(SAMPLE_STRIPE_INVOICE_JSON, null, 2),
+      profile: "FACTUR-X",
+    }),
+  });
+  expect(sampleAfterExhaust.status).toBe(200);
+
+  // Spoofed isSample:true on a non-sample custom payload MUST still be gated with 402
+  const spoofed = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/map", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      isSample: true,
+      input: JSON.stringify({ ...SAMPLE_STRIPE_INVOICE_JSON, number: "REAL-CUSTOMER-999" }),
+      profile: "FACTUR-X",
+    }),
+  });
+  expect(spoofed.status).toBe(402);
 });
