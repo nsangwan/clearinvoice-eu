@@ -1,3 +1,4 @@
+import { invoiceNumberOf, issueDateOf, unixDate, unwrapInvoice } from "../engine/normalize";
 import {
   buyerEndpoint,
   DocumentAllowanceCharge,
@@ -59,11 +60,7 @@ export interface MapInvoiceOptions {
 }
 
 function toIsoDate(raw: unknown): string {
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    // Unix seconds (Stripe) vs milliseconds
-    const ms = raw < 1e11 ? raw * 1000 : raw;
-    return Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString().slice(0, 10) : "";
-  }
+  if (typeof raw === "number") return unixDate(raw);
   if (typeof raw === "string" && raw.trim()) {
     const s = raw.trim();
     if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
@@ -86,7 +83,7 @@ const sellerKeys = [
   "seller", "supplier", "vendor", "from",
   "sellerName", "seller_name", "supplierName", "supplier_name", "vendorName", "vendor_name",
   "merchantName", "merchant_name", "issuerName", "issuer_name", "issuer", "account_name",
-  "fromName", "from_name", "companyName", "company_name",
+  "fromName", "from_name", "companyName", "company_name", "company",
 ];
 const buyerKeys = [
   "buyer", "customer", "client", "to",
@@ -196,8 +193,8 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
 
   const base: EN16931Invoice = {
     profile,
-    invoiceNumber: String(obj.number ?? obj.id ?? "").trim(),
-    issueDate: toIsoDate(obj.created ?? obj.date ?? obj.issue_date),
+    invoiceNumber: invoiceNumberOf(obj),
+    issueDate: toIsoDate(obj.created ?? issueDateOf(obj)),
     ...(obj.due_date ? { dueDate: toIsoDate(obj.due_date) } : {}),
     typeCode: "380",
     currencyCode,
@@ -347,10 +344,10 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
 
   const base: EN16931Invoice = {
     profile,
-    invoiceNumber: String(obj.name ?? obj.order_number ?? obj.id ?? "")
+    invoiceNumber: String(obj.name ?? obj.order_number ?? invoiceNumberOf(obj))
       .replace(/^#/, "SHOP-")
       .trim(),
-    issueDate: toIsoDate(obj.created_at ?? obj.processed_at),
+    issueDate: toIsoDate(obj.created_at ?? obj.processed_at ?? issueDateOf(obj)),
     ...(obj.payment_terms?.payment_schedules?.[0]?.due_at
       ? { dueDate: toIsoDate(obj.payment_terms.payment_schedules[0].due_at) }
       : {}),
@@ -427,8 +424,8 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
  * Deterministic mapper for generic/custom ERP JSON or partial canonical EN16931Invoice JSON.
  */
 function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): EN16931Invoice {
-  const sellerSrc = obj.seller ?? obj.supplier ?? obj.vendor ?? obj.from ?? {};
-  const buyerSrc = obj.buyer ?? obj.customer ?? obj.client ?? obj.to ?? {};
+  const sellerSrc = obj.seller ?? obj.supplier ?? obj.vendor ?? obj.from ?? obj.issuer ?? obj.company ?? {};
+  const buyerSrc = obj.buyer ?? obj.customer ?? obj.client ?? obj.to ?? obj.recipient ?? obj.bill_to ?? {};
   const sellerAddr = sellerSrc.address ?? {};
   const buyerAddr = buyerSrc.address ?? {};
   const endpoint = buyerEndpoint(buyerSrc);
@@ -481,10 +478,8 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
   const candidate: EN16931Invoice = {
     profile: (obj.profile as InvoiceProfile) ?? profile,
     ...(typeof obj.sourceCustomizationId === "string" ? { sourceCustomizationId: obj.sourceCustomizationId } : {}),
-    invoiceNumber: String(
-      obj.invoiceNumber ?? obj.invoice_number ?? obj.invoice_id ?? obj.number ?? obj.id ?? ""
-    ).trim(),
-    issueDate: toIsoDate(obj.issueDate ?? obj.issue_date ?? obj.date),
+    invoiceNumber: invoiceNumberOf(obj),
+    issueDate: toIsoDate(issueDateOf(obj)),
     ...(obj.actualDeliveryDate ? { actualDeliveryDate: String(obj.actualDeliveryDate).trim() } : {}),
     ...(obj.dueDate || obj.due_date ? { dueDate: toIsoDate(obj.dueDate ?? obj.due_date) } : {}),
     typeCode: (String(obj.typeCode ?? obj.type_code ?? "380") as InvoiceTypeCode) || "380",
@@ -1083,6 +1078,7 @@ export async function mapMessyInputToEn16931(
       };
     }
   } else if (parsedJson) {
+    parsedJson = unwrapInvoice(parsedJson);
     const vendor = vendorInput(parsedJson);
     const isStripe =
       parsedJson.object === "invoice" ||

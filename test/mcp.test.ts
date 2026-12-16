@@ -95,6 +95,7 @@ describe.each([validate, map])("%s", name => {
     expect(missingOrInvalidFields).toHaveLength(5);
     expect(missingOrInvalidFields).toContainEqual({ ruleId: "BR-02", btCode: "BT-1", message: expect.any(String) });
     expect(missingOrInvalidFields).toContainEqual({ ruleId: "BR-06", btCode: "BT-27", message: expect.any(String) });
+    expect(recommendedAction).toContain('{"invoiceNumber":"INV-1","seller":{"name":"Example SAS"}}');
     expect(recommendedAction).toContain(map);
     expect(recommendedAction).toContain("humanInputGaps");
   });
@@ -218,5 +219,56 @@ describe("validation aliases", () => {
     expect(data.normalizedKeys).toContain("lines[].unitPrice");
     expect(data.normalizedKeys).not.toContain("seller.name");
     expect(data.normalizedKeys).not.toContain("currencyCode");
+  });
+});
+
+describe("external invoice shapes", () => {
+  async function check(input: object | string) {
+    const { data } = await call(validate, { invoice: input });
+    const { data: mapped } = await call(map, { input, outputFormat: "ubl", profile: "EN16931" });
+    for (const report of [data.report, mapped.validation]) {
+      const errors = report.errors.map((e: { ruleId: string }) => e.ruleId);
+      for (const rule of ["BR-02", "BR-03", "BR-06", "BR-07"]) expect(errors).not.toContain(rule);
+    }
+    expect(mapped.invoice).toMatchObject({
+      invoiceNumber: "0009", issueDate: "2026-01-01", seller: { name: "Seller" }, buyer: { name: "Buyer" },
+    });
+    return data;
+  }
+
+  it.each(["id", "invoiceNo", "invoice_no", "inv_no", "inv_number", "documentNumber", "document_number",
+    "doc_number", "docNumber", "billNumber", "bill_number", "reference"])("accepts %s in both tools", async key => {
+    await check({ [key]: "0009", invoiceDate: "2026-01-01", seller_name: "Seller", buyer: "Buyer" });
+  });
+
+  it.each([
+    ["from", "to", "invoiceDate"], ["issuer", "recipient", "invoice_date"],
+    ["company", "customer", "issuedAt"], ["company_name", "client", "issued_at"],
+    ["vendor", "bill_to", "created"], ["vendor_name", "buyer_name", "created"],
+  ])("reads %s, %s and %s", async (seller, buyer, date) => {
+    for (const nested of [true, false]) {
+      await check({ invoiceNumber: " ", invoice_no: "0009", id: 42,
+        [date]: date === "created" ? 1767225600 : "2026-01-01T10:00:00Z",
+        [seller]: nested ? { name: "Seller" } : "Seller", [buyer]: nested ? { name: "Buyer" } : "Buyer" });
+    }
+  });
+
+  it.each(["invoice", "data", "payload"])("unwraps %s in JSON strings and objects", async key => {
+    const { invoiceNumber, seller, buyer, ...fields } = MCP_TOOLS_CATALOG[0].inputSchema.examples![0].invoice;
+    const wrapped = { id: "envelope", [key]: { ...fields, document_number: "0009",
+      from: { ...seller, name: "Seller" }, to: { ...buyer, name: "Buyer" } } };
+    for (const input of [wrapped, JSON.stringify(wrapped)]) {
+      expect((await check(input)).report.valid).toBe(true);
+    }
+    await check({ ...fields, invoiceNumber: "0009", seller: "Seller", buyer: "Buyer", [key]: { id: "other" } });
+  });
+
+  it("does not infer identifiers or names from blank fields, invalid values or a second wrapper", async () => {
+    const input = { data: { invoice: { id: 23, from: "Ignored" }, invoiceNo: " ", id: {}, from: { name: " " } } };
+    for (const [name, args] of [[validate, { invoice: input }], [map, { input, outputFormat: "ubl" }]] as const) {
+      const { data } = await call(name, args);
+      expect((data.report ?? data.validation).errors.map((e: { ruleId: string }) => e.ruleId))
+        .toEqual(expect.arrayContaining(["BR-02", "BR-06"]));
+    }
   });
 });

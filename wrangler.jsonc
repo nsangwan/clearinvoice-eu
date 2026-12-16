@@ -33,6 +33,9 @@
     "binding": "AI",
     "remote": true
   },
+  "send_email": [
+    { "name": "INTAKE_EMAIL", "destination_address": "nitin.sngwn@gmail.com" }
+  ],
   "durable_objects": {
     "bindings": [
       {

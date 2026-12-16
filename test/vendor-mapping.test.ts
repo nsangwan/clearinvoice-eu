@@ -115,6 +115,13 @@ describe("Deterministic vendor adapters", () => {
     expect(invoice.invoiceNumber).toBe("");
   });
 
+  it("keeps a wrapped Lodgify booking ID separate from the supplied invoice number", async () => {
+    const invoice = await mapVendor({
+      payload: { id: 123, invoiceNo: "INV-9", departure: "2026-11-27", quote: { lines: [] } },
+    }, "lodgify-json");
+    expect(invoice).toMatchObject({ invoiceNumber: "INV-9", orderReference: "LODGIFY-123" });
+  });
+
   it("reads PrestaShop CDATA, a singleton row and shipping without guessing currency IDs", async () => {
     const invoice = await mapVendor(
       `<prestashop><order>

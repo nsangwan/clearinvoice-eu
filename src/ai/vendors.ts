@@ -155,7 +155,7 @@ export function vendorInput(o: Json): VendorInput | undefined {
     return {
       kind: "lodgify-json",
       fields: {
-        invoiceNumber: o.invoice_number ?? o.invoiceNumber ?? "",
+        id: undefined, // The booking ID belongs only in the order reference.
         orderReference: o.id != null ? `LODGIFY-${o.id}` : undefined,
         issueDate: o.issue_date ?? o.departure,
         currency: o.currency_code,

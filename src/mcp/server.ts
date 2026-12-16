@@ -34,7 +34,7 @@ export const MCP_TOOLS_CATALOG = [
       properties: {
         invoice: {
           description:
-            "EN16931Invoice JSON object (common flat aliases are accepted and reported in normalizedKeys) or raw UBL 2.1 / CII XML starting with <. For messy data use map_and_compile_einvoice.",
+            "EN16931Invoice object or JSON string (one invoice, payload or data wrapper is accepted) or raw UBL 2.1 / CII XML starting with <. For messy data use map_and_compile_einvoice.",
           oneOf: [{ type: "object" }, { type: "string" }],
         },
         isSample: sampleProperty,
@@ -66,7 +66,7 @@ export const MCP_TOOLS_CATALOG = [
       properties: {
         input: {
           description:
-            "Source invoice data to map: a Stripe invoice object, Shopify order object, custom ERP JSON object, a CSV string (header row plus line rows), or plain-English invoice text. Pass JSON as an object, not a stringified blob.",
+            "Source invoice data to map: a Stripe invoice object, Shopify order object, custom ERP JSON object, a CSV string (header row plus line rows), or plain-English invoice text. JSON objects may also be stringified or wrapped once in invoice, payload or data.",
           oneOf: [{ type: "object" }, { type: "string" }],
         },
         isSample: sampleProperty,
@@ -130,6 +130,9 @@ function repairHint(errors: ValidationIssue[], recommendedAction: string) {
     seen.add(key);
     missingOrInvalidFields.push({ ruleId, btCode, message });
     if (missingOrInvalidFields.length === 5) break;
+  }
+  if (errors.some(e => e.ruleId === "BR-02" || e.ruleId === "BR-06")) {
+    recommendedAction += ' Use the actual invoice number (BT-1) and seller name (BT-27). Example fields for these rules only: {"invoiceNumber":"INV-1","seller":{"name":"Example SAS"}}.';
   }
   return { missingOrInvalidFields, recommendedAction };
 }

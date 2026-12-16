@@ -1,3 +1,4 @@
+import { escapeHtml } from "./ui/html";
 import { z } from "zod";
 import { emitOps, OPS_APP } from "./opsTelemetry";
 import { sha256Hex } from "./billing/ledger-do";
@@ -31,6 +32,25 @@ const intake = z.object({
 });
 export type SetupIntake = z.infer<typeof intake>;
 
+async function notifyIntake(binding: SendEmail, lead: SetupIntake, referenceId: string) {
+  const header = (value: string) => value.replace(/[\r\n]+/g, " ");
+  const text = [
+    `Company: ${lead.company}`, `Email: ${lead.email}`, `Package: ${lead.packageInterest}`,
+    `Billing system: ${lead.billingSystem}`, `Target formats: ${lead.targetFormats}`,
+    `Intake reference: ${referenceId}`,
+    ...(lead.checkoutId ? [`PO or reference: ${lead.checkoutId}`] : []),
+    ...(lead.sample ? ["", "Notes or sample", lead.sample] : []),
+  ].join("\n");
+  await binding.send({
+    from: "intake@pistacks.com",
+    to: "nitin.sngwn@gmail.com",
+    replyTo: header(lead.email),
+    subject: `ClearInvoice EU setup (${lead.packageInterest}) — ${header(lead.company)}`,
+    text,
+    html: `<h2>ClearInvoice EU setup inquiry</h2><pre style="white-space:pre-wrap">${escapeHtml(text)}</pre>`,
+  });
+}
+
 export async function handleIntake(request: Request, env: Env, ctx: ExecutionContext) {
   const ledger = env.BILLING_LEDGER.getByName("setup-intake");
   const client = await sha256Hex(request.headers.get("CF-Connecting-IP") || "local");
@@ -60,6 +80,9 @@ export async function handleIntake(request: Request, env: Env, ctx: ExecutionCon
     // Keep storage error details out of the worker's error telemetry.
     throw new Error("Could not save setup intake.");
   });
+  if (env.INTAKE_EMAIL && request.headers.get("X-PiStack-Internal") !== "1") {
+    ctx.waitUntil(notifyIntake(env.INTAKE_EMAIL, result.data, referenceId).catch(() => {}));
+  }
   if (!result.data.checkoutId) {
     emitOps(ctx, request, {
       app: OPS_APP, kind: "funnel", stage: "lead_intent",
