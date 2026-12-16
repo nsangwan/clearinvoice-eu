@@ -4,6 +4,7 @@
  */
 
 import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } from "../distribution";
+import { validationExample } from "../mcp/example";
 import { GENERIC_JSON_EXAMPLE } from "../ai/samples";
 import { escapeHtml, setupCheckLink } from "./html";
 
@@ -313,6 +314,10 @@ export function renderDocsPage(origin: string): string {
   }
 }</code></pre>
       <p><a href="${GLAMA_CONNECTOR_URL}" target="_blank" rel="noopener noreferrer">View the ClearInvoice EU MCP connector listing and live verification score on Glama</a></p>
+
+      <h3>Validate a sample invoice</h3>
+      <p>Use these arguments for <code>validate_en16931_invoice</code>. For XML, replace the <code>invoice</code> object with the full UBL 2.1 or CII XML string starting with <code>&lt;</code>. Omit <code>isSample</code> for your own data.</p>
+      <pre><code>${escapeHtml(JSON.stringify(validationExample, null, 2))}</code></pre>
 
       <h2>5. Deterministic EN 16931 Rule Families Verified</h2>
       <div tabindex="0" role="region" aria-labelledby="rule-matrix-caption" class="table-wrapper">

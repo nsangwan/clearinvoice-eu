@@ -1386,7 +1386,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <p>Keep your SaaS billing flow. Give every merchant structured B2B invoices through one white-label API.</p>
         <p>Inspect a <a href="/samples/freshbooks">FreshBooks</a> consulting invoice, split deliveries in <a href="/samples/exact-online">Exact Online</a> and mixed VAT rates in <a href="/samples/woocommerce">WooCommerce</a>. Compare <a href="/samples/odoo">Odoo</a> and <a href="/samples/shopify">Shopify</a> or browse <a href="/samples">all ${samplePacks.length} verified vendor sample packs</a>.</p>
         <a class="cta-btn cta-primary" href="${pilot}" data-ops-stage="lead_intent" data-ops-context="whitelabel:pilot_hero">Start a free 50-invoice pilot →</a>
-        <a class="cta-btn" href="/setup" id="setup-link">Get implementation help →</a>
+        <a class="cta-btn" href="/setup#intake" id="setup-link" data-ops-stage="lead_intent" data-ops-context="whitelabel:setup_intake">Get implementation help →</a>
         <p>For covered domestic B2B invoices, <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Germany</a> generally requires e-invoice issuance from Jan 1, 2027 for issuers above €800,000 in prior-year turnover.
         <a href="https://www.impots.gouv.fr/je-passe-la-facturation-electronique">France</a> requires receipt from Sept 1, 2026 and issuance by SMEs and microbusinesses from Sept 1, 2027.
         <a href="https://einvoice.belgium.be/en/FAQ/general-questions-electronic-facturation">Belgium</a> has required structured B2B e-invoicing since Jan 1, 2026, with Peppol BIS Billing 3.0 as the default.</p>
@@ -1569,7 +1569,7 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
       <h2>Generate these formats from your billing data</h2>
       <div class="plans">
         <a class="cta-btn" href="/white-label">Explore the white-label API →</a>
-        <a class="cta-btn cta-primary" href="${escapeHtml(env.POLAR_CHECKOUT_URL)}" data-ops-upgrade="samples_pro_cta">Get Pro on Polar · $49/mo →</a>
+        <a class="cta-btn cta-primary" href="${escapeHtml(env.POLAR_CHECKOUT_URL)}" data-ops-upgrade="samples_pro_cta" data-ops-stage="upgrade_click">Get Pro on Polar · $49/mo →</a>
       </div>
     </section>`;
   return renderSeoShell({

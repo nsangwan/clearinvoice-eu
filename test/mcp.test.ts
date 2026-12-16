@@ -5,35 +5,66 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { mapMessyInputToEn16931, SAMPLE_STRIPE_INVOICE_JSON } from "../src/ai";
 import { handleMcpPostJsonRpc, MCP_TOOLS_CATALOG } from "../src/mcp/server";
+import { compileUblXml } from "../src/engine";
 import type { OpsEventPayload } from "../src/opsTelemetry";
 
 async function call(name: string, args: object) {
   const events: OpsEventPayload[] = [];
+  let meterCalls = 0;
   const request = new Request("https://clearinvoice.example/mcp", {
     method: "POST",
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   });
   const response = await handleMcpPostJsonRpc(request, {
     env,
-    meterOperation: async () => ({
-      authenticated: true, allowed: true, allowAi: false,
-      snapshot: {
-        workspaceId: "test", plan: "free", periodMonth: "2026-12",
-        quotaLimit: 25, quotaUsed: 1, quotaRemaining: 24,
-        aiTokenCap: 0, aiTokensUsed: 0, aiTokensRemaining: 0,
-        billingProvider: null, externalSubscriptionId: null,
-      },
-    }),
+    meterOperation: async () => {
+      meterCalls++;
+      return {
+        authenticated: true, allowed: true, allowAi: false,
+        snapshot: {
+          workspaceId: "test", plan: "free", periodMonth: "2026-12",
+          quotaLimit: 25, quotaUsed: 1, quotaRemaining: 24,
+          aiTokenCap: 0, aiTokensUsed: 0, aiTokensRemaining: 0,
+          billingProvider: null, externalSubscriptionId: null,
+        },
+      };
+    },
     recordAiTokens: async () => {},
     onOpsEvent: event => events.push(event),
   });
-  const { result } = await response.json() as any;
+  const { result, error } = await response.json() as any;
   const stages = events.flatMap(event => event.kind === "funnel" ? [event.stage] : []);
-  return { result, data: result.structuredContent, events, stages };
+  return { result, error, meterCalls, data: result?.structuredContent, events, stages };
 }
 
 const validate = "validate_en16931_invoice";
 const map = "map_and_compile_einvoice";
+
+describe.each([[validate, "invoice"], [map, "input"]])("%s envelope", (name, key) => {
+  it.each([undefined, null, false, 42, [], "  "])("rejects %j before metering or telemetry", async value => {
+    const response = await call(name, { id: "demo", isSample: true, [key]: value });
+    expect(response.error).toMatchObject({ code: -32602, message: expect.stringContaining(key) });
+    expect(response.meterCalls).toBe(0);
+    expect(response.events).toEqual([]);
+  });
+});
+
+it("validates the advertised example as JSON and UBL XML", async () => {
+  const example = MCP_TOOLS_CATALOG[0].inputSchema.examples![0];
+  for (const invoice of [example.invoice, compileUblXml(example.invoice)]) {
+    const { data, meterCalls } = await call(validate, { ...example, invoice });
+    expect(data.report.errors).toEqual([]);
+    expect(data.report.valid).toBe(true);
+    expect(meterCalls).toBe(1);
+  }
+});
+
+it("returns a rule report for a partial invoice", async () => {
+  const { data, meterCalls } = await call(validate, { invoice: { invoiceNumber: "INV-1" } });
+  expect(meterCalls).toBe(1);
+  expect(data.report.valid).toBe(false);
+  expect(data.report.errors.map((error: { ruleId: string }) => error.ruleId)).toContain("BR-03");
+});
 
 describe.each([validate, map])("%s", name => {
   it("advertises an optional sample flag", () => {

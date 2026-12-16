@@ -905,10 +905,14 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
       </div>
 
+      <p class="hint" id="sample-offer" hidden>
+        Want to check your team’s export? <a href="/setup#intake" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup">Send a redacted real export</a> for a fixed $329 setup check.
+      </p>
+
       <aside class="result-offer" id="error-offer" hidden aria-labelledby="error-summary">
         <strong id="error-summary"></strong>
         <p>Fix the fields below and validate again, or ask us to map your export. The setup form carries over the rule IDs without sending your invoice.</p>
-        <a id="error-setup" data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_error_to_setup">Request a free setup check →</a>
+        <a id="error-setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_error_to_setup">Request a free setup check →</a>
       </aside>
 
       <!-- Rule Error / Warning Cards -->
@@ -922,7 +926,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <li>Run 10,000 checks or compilations per month across REST API and hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp) with a dedicated bearer key.</li>
           <li>Compile KoSIT XRechnung 3.0, Factur-X 1.0.07 PDF/A-3 and Peppol BIS 3.0 ahead of Germany’s Jan 1, 2027 E-Rechnungspflicht phase.</li>
         </ul>
-        <a href="${escapeHtml(polarCheckoutUrl)}" data-upgrade-cta="post-run-result">Open Polar checkout · $49/mo →</a>
+        <a href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="post-run-result">Open Polar checkout · $49/mo →</a>
       </aside>
 
       <!-- Totals Summary Strip -->
@@ -1116,7 +1120,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <strong id="pass-summary">0 EN 16931 errors verified. Ready to automate this in production?</strong>
         <p>Request Starter mapping for one export or open Polar checkout for API access. Custom automation is priced separately.</p>
         <div class="offer-links">
-          <a id="pass-setup" data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_pass_to_setup">Fixed $329 DFY Integration →</a>
+          <a id="pass-setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Fixed $329 DFY Integration →</a>
           <a href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_pass_to_api">Self-Serve API ($49/mo) →</a>
         </div>
       </aside>
@@ -1318,11 +1322,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       return (Number.isFinite(n) ? n.toFixed(2) : "0.00") + " " + (ccy || "EUR");
     }
 
-    document.querySelectorAll('[data-upgrade-cta], [data-ops-stage="upgrade_click"]').forEach(link => link.addEventListener("click", (event) => {
-      // Skip beacon.js's generic document handler, which uses the checkout URL as context.
+    document.querySelectorAll('[data-ops-stage="upgrade_click"]').forEach(link => link.addEventListener("click", (event) => {
+      // This checkout reports directly, so skip beacon.js's delegated click handler.
       event.stopPropagation();
-      const { opsContext, upgradeCta } = event.currentTarget.dataset;
-      const context = opsContext || upgradeCta;
+      const context = event.currentTarget.dataset.opsContext;
       if (typeof window.PiStackOps?.track === "function") {
         window.PiStackOps.track("upgrade_click", context);
         return;
@@ -1374,6 +1377,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     });
 
     function hideOffers() {
+      document.getElementById("sample-offer").hidden = true;
       document.getElementById("error-offer").hidden = true;
       document.getElementById("pass-offer").hidden = true;
       document.getElementById("post-run-pro").hidden = true;
@@ -1381,7 +1385,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
     function renderOffers(rep) {
       hideOffers();
-      if (currentIsSample) return;
+      if (currentIsSample) {
+        document.getElementById("sample-offer").hidden = false;
+        return;
+      }
       const profile = encodeURIComponent(rep.profile);
       const count = rep.errors.length;
       if (count > 0) {

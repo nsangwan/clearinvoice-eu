@@ -61,7 +61,9 @@ it.each(vendors)("serves four nonempty verified assets for %s", async vendor => 
   const html = await (await exports.default.fetch(url)).text();
   const intake = html.match(/<a [^>]+>/g)?.find(tag => tag.includes(`href="/setup?vendor=${vendor}#intake"`));
   expect(intake).toBeDefined();
-  expect(intake).not.toMatch(/upgrade|data-ops-stage/);
+  expect(intake).toContain(`data-ops-stage="lead_intent" data-ops-context="samples:${vendor}:setup_intake"`);
+  expect(intake).not.toContain("upgrade");
+  expect(html).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-ops-upgrade="samples_pro_cta" data-ops-stage="upgrade_click"`);
   expect(html).toContain("Request a free redacted-sample setup check");
   expect(html).toContain("within one business day");
   for (const [file, mime] of Object.entries(files)) {

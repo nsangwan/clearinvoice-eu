@@ -365,6 +365,10 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       "explain_schematron_error",
     ]);
 
+    const validator = listJson.result.tools[0];
+    expect(validator.description).toMatch(/invoiceNumber.*issueDate.*XML string/);
+    expect(validator.inputSchema.examples[0].invoice).toMatchObject({ invoiceNumber: "INV-1", currencyCode: "EUR" });
+
     // Every argument is documented and every tool carries MCP annotations (agents rank tools by these).
     for (const tool of listJson.result.tools) {
       expect(tool.annotations?.readOnlyHint).toBe(true);
@@ -833,12 +837,15 @@ describe("Implementation sales and funnel integrity", () => {
   it("gates contextual setup and API links on own-data results", async () => {
     const html = await (await exports.default.fetch(origin + "/")).text();
     expect(html).toMatch(/<a [^>]*href="\/setup"[^>]*>Implementation<\/a>/);
-    for (const context of ["error_to_setup", "pass_to_setup", "pass_to_api"]) {
-      expect(html).toContain(`data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_${context}"`);
+    for (const context of ["error_to_setup", "pass_to_setup"]) {
+      expect(html).toContain(`data-ops-stage="lead_intent" data-ops-context="workbench_own_data_${context}"`);
     }
-    expect(html).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-ops-stage="upgrade_click"`);
-    expect(html).toContain("const context = opsContext || upgradeCta;");
-    expect(html).toMatch(/function renderOffers\(rep\) \{\s*hideOffers\(\);\s*if \(currentIsSample\) return;/);
+    expect(html).toContain('href="/setup#intake" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup"');
+    expect(html).toContain('if (currentIsSample) {\n        document.getElementById("sample-offer").hidden = false;');
+    const upgrades = html.match(/<a [^>]*data-ops-stage="upgrade_click"[^>]*>/g) ?? [];
+    expect(upgrades).toHaveLength(2);
+    for (const link of upgrades) expect(link).toContain(`href="${env.POLAR_CHECKOUT_URL}"`);
+    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"]')`);
     expect(html).toContain("if (count > 0)");
     expect(html).toContain("else if (rep.valid === true)");
     expect(html).toContain('"/setup?source=workbench&profile=" + profile + "&errors=" + rules.map(encodeURIComponent).join(",") + "#intake"');

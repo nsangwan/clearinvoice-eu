@@ -105,9 +105,9 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(pilots[index]).toContain(`data-ops-context="whitelabel:${context}"`);
       expect(pilots[index]).not.toMatch(/upgrade_click|data-ops-upgrade/);
     }
-    const setup = links.filter(tag => tag.includes('href="/setup"'));
-    expect(setup.length).toBeGreaterThan(0);
-    for (const tag of setup) expect(tag).not.toMatch(/data-ops-stage|data-ops-upgrade/);
+    const setup = links.filter(tag => tag.includes('href="/setup#intake"'));
+    expect(setup).toHaveLength(1);
+    expect(setup[0]).toContain('data-ops-stage="lead_intent" data-ops-context="whitelabel:setup_intake"');
     const polar = links.filter(tag => tag.includes('href="https://buy.polar.sh/'));
     expect(polar).toHaveLength(1);
     expect(polar[0]).toContain('data-ops-context="whitelabel:polar_pro"');
@@ -377,8 +377,8 @@ describe("Interactive diagnostics and post-run checkout", () => {
     const panel = html.slice(html.indexOf('id="verification-banner"'), html.indexOf('class="totals-box"'));
     expect(panel).toContain('id="post-run-pro" hidden');
     expect(panel).toContain("ClearInvoice EU Pro ($49/mo)");
-    expect(panel).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-upgrade-cta="post-run-result"`);
-    expect(html.match(/data-upgrade-cta="post-run-result"/g)).toHaveLength(1);
+    expect(panel).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-ops-stage="upgrade_click" data-ops-context="post-run-result"`);
+    expect(html.match(/data-ops-stage="upgrade_click" data-ops-context="post-run-result"/g)).toHaveLength(1);
     expect(html).toContain('PiStackOps.track("upgrade_click", context)');
     expect(html).toContain("https://ops.pistacks.com/v1/beacon");
   });

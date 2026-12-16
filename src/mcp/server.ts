@@ -1,3 +1,4 @@
+import { validationExample } from "./example";
 import registry from "../../server.json";
 import {
   EN16931Invoice,
@@ -27,7 +28,7 @@ export const MCP_TOOLS_CATALOG = [
     name: "validate_en16931_invoice",
     title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
     description:
-      "Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Returns a rule report and a repairHint on failure.",
+      `Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Returns a rule report and a repairHint on failure. Example arguments: ${JSON.stringify(validationExample)}. For XML, set invoice to the full UBL or CII XML string starting with <.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -45,6 +46,7 @@ export const MCP_TOOLS_CATALOG = [
         },
       },
       required: ["invoice"],
+      examples: [validationExample],
     },
     annotations: {
       title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
@@ -164,6 +166,12 @@ export interface McpDeps {
   onOpsEvent?: (event: OpsEventPayload) => void;
 }
 
+function isToolPayload(value: unknown): boolean {
+  return typeof value === "string"
+    ? value.trim().length > 0
+    : value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = true) {
   const proUpgrade = check.snapshot.plan === "free" ? {
     plan: "ClearInvoice EU Pro ($49/mo)",
@@ -255,6 +263,9 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     const toolName = String(body?.params?.name ?? "");
     const args = (body?.params?.arguments ?? {}) as Record<string, any>;
 
+    const invalidParams = (message: string) => Response.json({
+      jsonrpc: "2.0", id: rpcId, error: { code: -32602, message },
+    });
     const funnel = (stage: "mcp_call" | "sample_run" | "own_data_success") => deps.onOpsEvent?.({
       app: OPS_APP,
       kind: "funnel",
@@ -264,6 +275,11 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     });
 
     if (toolName === "explain_schematron_error") {
+      const ruleOrError = args.ruleOrError;
+      if (typeof ruleOrError !== "string" || !ruleOrError.trim()) {
+        return invalidParams("Expected 'ruleOrError' to be a non-empty string.");
+      }
+
       // 0 quota units for rule lookups — verify key validity if supplied
       const check = await deps.meterOperation("mcp:explain_schematron_error", 0);
       if (!check.authenticated) {
@@ -277,14 +293,6 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         );
       }
       if (!check.allowed) return Response.json({ jsonrpc: "2.0", id: rpcId, error: { code: -32002, message: "Quota exhausted." } }, { status: 402 });
-      const ruleOrError = String(args.ruleOrError ?? "");
-      if (!ruleOrError.trim()) {
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpcId,
-          error: { code: -32602, message: "Missing required parameter 'ruleOrError'." },
-        });
-      }
       const explanation = explainSchematronError(ruleOrError);
       funnel("mcp_call");
       return Response.json({
@@ -295,6 +303,12 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     }
 
     if (toolName === "validate_en16931_invoice") {
+      const raw = args.invoice;
+      if (!isToolPayload(raw)) {
+        return invalidParams("Expected 'invoice' to be an EN 16931 object or a UBL/CII XML string.");
+      }
+      const profile = (args.profile as InvoiceProfile | undefined) ?? undefined;
+
       const check = await deps.meterOperation("mcp:validate_en16931_invoice", 1);
       if (!check.authenticated) {
         return Response.json(
@@ -324,16 +338,6 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           },
           { status: 402 }
         );
-      }
-
-      const raw = args.invoice;
-      const profile = (args.profile as InvoiceProfile | undefined) ?? undefined;
-      if (!raw) {
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpcId,
-          error: { code: -32602, message: "Missing required parameter 'invoice'." },
-        });
       }
 
       if (args.isSample === true) funnel("sample_run");
@@ -411,6 +415,10 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     }
 
     if (toolName === "map_and_compile_einvoice") {
+      if (!isToolPayload(args.input)) {
+        return invalidParams("Expected 'input' to be an object or non-empty string.");
+      }
+
       const check = await deps.meterOperation("mcp:map_and_compile_einvoice", 1);
       if (!check.authenticated) {
         return Response.json(
@@ -440,14 +448,6 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           },
           { status: 402 }
         );
-      }
-
-      if (args.input === undefined || args.input === null) {
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpcId,
-          error: { code: -32602, message: "Missing required parameter 'input'." },
-        });
       }
 
       const profile: InvoiceProfile = (args.profile as InvoiceProfile) ?? "FACTUR-X";
