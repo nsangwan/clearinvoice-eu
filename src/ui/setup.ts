@@ -7,6 +7,14 @@ export function renderSetup(url: URL): string {
   const pack = samplePacks.find(item => item.slug === slug);
   const billingSystem = pack?.slug === "lightspeed" ? "Lightspeed" : pack?.vendor ?? "";
   const paid = packages.find(p => p.slug === url.searchParams.get("paid"));
+  const source = url.searchParams.get("source");
+  const requestedProfile = url.searchParams.get("profile") ?? "";
+  const profile = ["XRECHNUNG", "FACTUR-X", "PEPPOL-BIS-3"].includes(requestedProfile) ? requestedProfile : "";
+  const rules = [...new Set((url.searchParams.get("errors") ?? "").split(",")
+    .filter(code => /^[A-Z0-9-]{2,24}$/.test(code)))].slice(0, 5);
+  const context = rules.length ? "Workbench • EN 16931 errors: " + rules.join(", ")
+    : source === "workbench_pass" ? "Workbench • 0 EN 16931 errors"
+    : source === "workbench" ? "Workbench • Mapping help requested" : "";
   const intake = `
     <section id="intake">
       <div>
@@ -19,13 +27,13 @@ export function renderSetup(url: URL): string {
         <label>Company or agency<input required name="company" autocomplete="organization" maxlength="160"></label>
         <label>Contact email<input required type="email" name="email" autocomplete="email" maxlength="254"></label>
         <label>Billing system<input required name="billingSystem" value="${escapeHtml(billingSystem)}" placeholder="e.g. Stripe" maxlength="160"></label>
-        <label>Target formats<input required name="targetFormats" placeholder="e.g. UBL, Factur-X" maxlength="160"></label>
+        <label>Target formats<input required name="targetFormats" value="${escapeHtml(profile)}" placeholder="e.g. UBL, Factur-X" maxlength="160"></label>
         <label>Package<select name="packageInterest">
           <option value="unsure">Help me choose</option>
           ${packages.map(p => `<option value="${p.slug}" ${p === paid ? "selected" : ""}>${p.name}</option>`).join("")}
         </select></label>
         <label>Checkout ID (optional)<input name="checkoutId" maxlength="160"></label>
-        <label class="wide">Redacted JSON or CSV snippet (optional)<textarea name="sample" maxlength="4000" rows="4" spellcheck="false" placeholder="invoice_id,currency,total&#10;DEMO-01,EUR,120.00"></textarea></label>
+        <label class="wide">Notes or redacted JSON/CSV (optional)<textarea name="sample" maxlength="4000" rows="4" spellcheck="false" placeholder="invoice_id,currency,total&#10;DEMO-01,EUR,120.00">${escapeHtml(context)}</textarea></label>
         <button class="wide">Send project details →</button>
         <output class="wide" role="status"></output>
       </form>

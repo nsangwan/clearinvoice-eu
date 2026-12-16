@@ -700,6 +700,8 @@ describe("Implementation sales and funnel integrity", () => {
   it("separates sample and own data across mapping and compilation and preserves internal traffic", async () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     try {
+      const preview = await post("/api/v1/map", { input: SAMPLE_STRIPE_INVOICE_JSON, isSample: true, initialPreview: true });
+      expect(preview.status).toBe(200);
       const res = await post("/api/v1/map", { input: SAMPLE_STRIPE_INVOICE_JSON, isSample: true }, { "X-PiStack-Internal": "1" });
       const { invoice } = await res.json() as any;
       expect((await post("/api/v1/compile", { invoice, format: "ubl", isSample: true })).status).toBe(200);
@@ -797,19 +799,34 @@ describe("Implementation sales and funnel integrity", () => {
     expect(html).toMatch(/event\.stopPropagation\(\);\s*window\.PiStackOps\.track\(link\.dataset\.opsStage, link\.dataset\.opsContext\)/);
   });
 
-  it("offers setup for either validation result without recording upgrades", async () => {
+  it("prefills intake with only supported profiles and up to five safe rule IDs", async () => {
+    const get = async (query: string) => (await exports.default.fetch(origin + "/setup?" + query)).text();
+    const html = await get("source=workbench&profile=XRECHNUNG&errors=BR-06,BR-CO-15");
+    expect(html).toContain('name="targetFormats" value="XRECHNUNG"');
+    expect(html).toContain(">Workbench • EN 16931 errors: BR-06, BR-CO-15</textarea>");
+    const attack = encodeURIComponent('</textarea><script>alert("unsafe")</script>');
+    const dirty = await get("profile=" + attack + "&source=" + attack + "&errors=BR-06," + attack +
+      ",abc,A,1234567890123456789012345,BR-05,BR-02,BR-06,BR-CO-15,BR-07,BR-08");
+    expect(dirty).not.toContain("unsafe");
+    expect(dirty).toContain('name="targetFormats" value=""');
+    expect(dirty).toContain("errors: BR-06, BR-05, BR-02, BR-CO-15, BR-07</textarea>");
+    expect(await get("source=workbench_pass&profile=FACTUR-X")).toContain(">Workbench • 0 EN 16931 errors</textarea>");
+  });
+
+  it("gates contextual setup and API links on own-data results", async () => {
     const html = await (await exports.default.fetch(origin + "/")).text();
     expect(html).toMatch(/<a [^>]*href="\/setup"[^>]*>Implementation<\/a>/);
-    expect(html).not.toContain("setup_click");
-    const setupLinks = html.match(/<a [^>]*href="\/setup(?:#intake)?"[^>]*>/g) ?? [];
-    expect(setupLinks).toHaveLength(2);
-    for (const link of setupLinks) expect(link).not.toMatch(/upgrade|data-ops-stage/);
-    const offer = html.match(/<p id="mapping-setup"[^>]*>[\s\S]*?<\/p>/)?.[0];
-    expect(offer).toContain('href="/setup#intake"');
-    expect(html).toMatch(/textContent = rep.valid\s+\? "Your invoice passed[^"]+"\s+: "Need help fixing[^"]+"/);
-    expect(html.match(/document\.getElementById\("mapping-setup"\)\.hidden = [^;]+;/g)).toEqual([
-      'document.getElementById("mapping-setup").hidden = false;',
-    ]);
+    for (const context of ["error_to_setup", "pass_to_setup", "pass_to_api"]) {
+      expect(html).toContain(`data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_${context}"`);
+    }
+    expect(html).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-ops-stage="upgrade_click"`);
+    expect(html).toContain("const context = opsContext || upgradeCta;");
+    expect(html).toMatch(/function renderOffers\(rep\) \{\s*hideOffers\(\);\s*if \(currentIsSample\) return;/);
+    expect(html).toContain("if (count > 0)");
+    expect(html).toContain("else if (rep.valid === true)");
+    expect(html).toContain('"/setup?source=workbench&profile=" + profile + "&errors=" + rules.map(encodeURIComponent).join(",") + "#intake"');
+    expect(html).toContain('"/setup?source=workbench_pass&profile=" + profile + "#intake"');
+    expect(html.indexOf('id="pass-offer"')).toBeGreaterThan(html.indexOf('id="dl-cii-btn"'));
   });
 
   it("puts paste and upload before all three demo presets", async () => {

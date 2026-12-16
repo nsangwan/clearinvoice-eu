@@ -794,6 +794,7 @@ const routes = {
           const body = (await request.json().catch(() => null)) as {
             isSample?: boolean;
             input?: unknown;
+            initialPreview?: boolean;
             profile?: InvoiceProfile;
             allowAi?: boolean;
             autoRepairXmlMath?: boolean;
@@ -818,7 +819,9 @@ const routes = {
             autoRepairXmlMath: body.autoRepairXmlMath,
           });
 
-          recordRun(body.isSample, mapped.validation.valid);
+          if (!(body.isSample === true && body.initialPreview === true)) {
+            recordRun(body.isSample, mapped.validation.valid);
+          }
           if (mapped.aiTokensUsed > 0) {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, mapped.aiTokensUsed));
           }

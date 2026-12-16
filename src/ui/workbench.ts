@@ -391,7 +391,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       font: inherit; border: 1px solid var(--border-strong); border-radius: .55rem;
     }
     #license-status:empty { display: none; }
-    #post-run-pro {
+    .result-offer {
       background: #10294a;
       color: #fff;
       padding: 1rem 1.1rem;
@@ -399,14 +399,18 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       border-radius: .65rem;
       overflow-wrap: anywhere;
     }
-    #post-run-pro ul {
+    .result-offer { font-size: .92rem; line-height: 1.5; }
+    .result-offer p { margin: .3rem 0 .75rem; color: #e2eeff; }
+    .offer-links { display: flex; flex-wrap: wrap; gap: .65rem; }
+    #pass-offer { margin-block: 1rem 0; }
+    .result-offer ul {
       font-size: .88rem;
       color: #e2eeff;
       padding-inline-start: 1.15rem;
       margin-block: .6rem .9rem;
     }
-    #post-run-pro li + li { margin-block-start: .4rem; }
-    #post-run-pro a {
+    .result-offer li + li { margin-block-start: .4rem; }
+    .result-offer a {
       display: inline-block;
       padding: .75rem 1rem;
       background: #aeffdf;
@@ -415,8 +419,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       font-weight: 700;
       text-decoration: none;
     }
-    #post-run-pro a:hover { text-decoration: underline; }
-    #post-run-pro a:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+    .result-offer a:hover { text-decoration: underline; }
+    .result-offer a:focus-visible { outline: 3px solid white; outline-offset: 3px; }
 
     /* Live Verification Badge */
     .verification-banner {
@@ -901,15 +905,16 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
       </div>
 
-      <p id="mapping-setup" hidden>
-        <span id="mapping-setup-message"></span>
-        <a href="/setup#intake">Send a redacted sample for a free setup check →</a>
-      </p>
+      <aside class="result-offer" id="error-offer" hidden aria-labelledby="error-summary">
+        <strong id="error-summary"></strong>
+        <p>Fix the fields below and validate again, or ask us to map your export. The setup form carries over the rule IDs without sending your invoice.</p>
+        <a id="error-setup" data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_error_to_setup">Request a free setup check →</a>
+      </aside>
 
       <!-- Rule Error / Warning Cards -->
       <div id="rule-cards-container" class="rule-list" aria-live="polite"></div>
 
-      <aside id="post-run-pro" hidden aria-labelledby="pro-title">
+      <aside class="result-offer" id="post-run-pro" hidden aria-labelledby="pro-title">
         <strong id="pro-title">ClearInvoice EU Pro ($49/mo)</strong>
         <div id="pro-next"></div>
         <ul>
@@ -1107,6 +1112,14 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <span class="btn-desc">UN/CEFACT D16B CrossIndustryInvoice XML for Factur-X &amp; ZRE</span>
         </button>
       </div>
+      <aside class="result-offer" id="pass-offer" hidden aria-labelledby="pass-summary">
+        <strong id="pass-summary">0 EN 16931 errors verified. Ready to automate this in production?</strong>
+        <p>Request Starter mapping for one export or open Polar checkout for API access. Custom automation is priced separately.</p>
+        <div class="offer-links">
+          <a id="pass-setup" data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_pass_to_setup">Fixed $329 DFY Integration →</a>
+          <a href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_pass_to_api">Self-Serve API ($49/mo) →</a>
+        </div>
+      </aside>
     </section>
   </main>
 
@@ -1305,11 +1318,12 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       return (Number.isFinite(n) ? n.toFixed(2) : "0.00") + " " + (ccy || "EUR");
     }
 
-    document.querySelectorAll("[data-upgrade-cta]").forEach(link => link.addEventListener("click", (event) => {
+    document.querySelectorAll('[data-upgrade-cta], [data-ops-stage="upgrade_click"]').forEach(link => link.addEventListener("click", (event) => {
       // Skip beacon.js's generic document handler, which uses the checkout URL as context.
       event.stopPropagation();
-      const context = event.currentTarget.dataset.upgradeCta;
-      if (window.PiStackOps) {
+      const { opsContext, upgradeCta } = event.currentTarget.dataset;
+      const context = opsContext || upgradeCta;
+      if (typeof window.PiStackOps?.track === "function") {
         window.PiStackOps.track("upgrade_click", context);
         return;
       }
@@ -1321,6 +1335,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }));
 
     function showPro(valid, subject) {
+      if (currentIsSample) return;
       document.getElementById("pro-next").textContent = valid
         ? subject + " passed. Run the same checks on your next batch."
         : "Fix the flagged fields in " + subject + " before sending. Check every invoice in your next batch.";
@@ -1358,6 +1373,30 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       setTimeout(() => target.classList.remove("field-highlight"), 1600);
     });
 
+    function hideOffers() {
+      document.getElementById("error-offer").hidden = true;
+      document.getElementById("pass-offer").hidden = true;
+      document.getElementById("post-run-pro").hidden = true;
+    }
+
+    function renderOffers(rep) {
+      hideOffers();
+      if (currentIsSample) return;
+      const profile = encodeURIComponent(rep.profile);
+      const count = rep.errors.length;
+      if (count > 0) {
+        const rules = [...new Set(rep.errors.map(error => error.ruleId))].slice(0, 5);
+        document.getElementById("error-summary").textContent =
+          "Your export hit " + count + " EN 16931 error" + (count === 1 ? "" : "s") + " (" + rules.join(", ") + ").";
+        document.getElementById("error-setup").href =
+          "/setup?source=workbench&profile=" + profile + "&errors=" + rules.map(encodeURIComponent).join(",") + "#intake";
+        document.getElementById("error-offer").hidden = false;
+      } else if (rep.valid === true) {
+        document.getElementById("pass-setup").href = "/setup?source=workbench_pass&profile=" + profile + "#intake";
+        document.getElementById("pass-offer").hidden = false;
+      }
+    }
+
     function renderState(data) {
       if (data.invoice) currentInvoice = data.invoice;
       if (data.validation) currentValidation = data.validation;
@@ -1386,11 +1425,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         repairBtn.hidden = false;
       }
 
-      document.getElementById("mapping-setup-message").textContent = rep.valid
-        ? "Your invoice passed. Want us to connect your billing system to this workflow or Peppol?"
-        : "Need help fixing these errors and mapping your billing export?";
-      document.getElementById("mapping-setup").hidden = false;
-      showPro(rep.valid, rep.profile);
+      renderOffers(rep);
 
       // Rule Cards
       const cardsEl = document.getElementById("rule-cards-container");
@@ -1572,6 +1607,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     // Input and change bubble from dynamically rendered line items too.
     function markEdited() {
       currentIsSample = false;
+      hideOffers();
     }
     editorForm.addEventListener("input", markEdited);
     editorForm.addEventListener("change", markEdited);
@@ -1595,7 +1631,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       }
     }
 
-    async function runMapPayload(rawText, preserveXmlErrors = false, isSample = matchesSample(rawText)) {
+    async function runMapPayload(rawText, preserveXmlErrors = false, isSample = matchesSample(rawText), initialPreview = false) {
+      hideOffers();
       clearSample.hidden = !isSample;
       activeMap?.abort();
       const controller = activeMap = new AbortController();
@@ -1608,7 +1645,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           method: "POST",
           headers: authHeaders(),
           body: JSON.stringify({
-            isSample, input: rawText,
+            isSample, initialPreview, input: rawText,
             profile,
             autoRepairXmlMath: !preserveXmlErrors,
           }),
@@ -1895,15 +1932,13 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     if (requestedSample === "shopify") {
       if (!requestedProfile) setSelectedProfile("FACTUR-X");
       payloadInput.value = JSON.stringify(SAMPLES.shopify, null, 2);
-      runMapPayload(payloadInput.value, false, true);
     } else if (requestedSample === "broken-xml" || requestedSample === "broken") {
       if (!requestedProfile) setSelectedProfile("XRECHNUNG");
       payloadInput.value = SAMPLES.brokenXrechnungXml;
-      runMapPayload(payloadInput.value, true, true);
     } else {
       payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
-      runMapPayload(payloadInput.value, false, true);
     }
+    runMapPayload(payloadInput.value, requestedSample === "broken-xml" || requestedSample === "broken", true, true);
   </script>
   <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>
 </body>
