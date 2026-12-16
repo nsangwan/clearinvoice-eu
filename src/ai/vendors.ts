@@ -84,6 +84,8 @@ export function vendorInput(o: Json): VendorInput | undefined {
     return {
       kind: "lightspeed-json",
       fields: {
+        // A flat Lightspeed order uses companyName for the billing customer.
+        ...(order === o ? { companyName: undefined } : {}),
         invoiceNumber: order.number,
         issueDate: order.createdAt,
         currency: order.currency?.code ?? order.currency ?? o.currency ?? "",

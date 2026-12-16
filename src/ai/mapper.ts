@@ -82,6 +82,38 @@ function shopifyRate(value: unknown) {
   return rate === undefined ? undefined : round2(rate <= 1 ? rate * 100 : rate);
 }
 
+const sellerKeys = [
+  "seller", "supplier", "vendor", "from",
+  "sellerName", "seller_name", "supplierName", "supplier_name", "vendorName", "vendor_name",
+  "merchantName", "merchant_name", "issuerName", "issuer_name", "issuer", "account_name",
+  "fromName", "from_name", "companyName", "company_name",
+];
+const buyerKeys = [
+  "buyer", "customer", "client", "to",
+  "buyerName", "buyer_name", "customerName", "customer_name", "clientName", "client_name",
+  "recipientName", "recipient_name", "recipient", "billTo", "bill_to", "toName", "to_name",
+];
+
+function firstNonBlank(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+function partyName(source: Record<string, any>, keys: string[]): string {
+  for (const key of keys) {
+    const party = source[key];
+    const name = firstNonBlank(
+      party, party?.name, party?.legalName, party?.legal_name, party?.companyName,
+      party?.company_name, party?.registrationName, party?.tradingName,
+      party?.businessName, party?.business_name
+    );
+    if (name) return name;
+  }
+  return "";
+}
+
 /**
  * Deterministic mapper for messy Stripe Invoice JSON objects (`object: "invoice"` or Stripe-shaped fields).
  */
@@ -174,7 +206,8 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
       : {}),
     ...(obj.metadata?.po_number ? { orderReference: String(obj.metadata.po_number) } : {}),
     seller: {
-      name: String(obj.account_name ?? obj.seller_name ?? obj.merchant_name ?? "").trim(),
+      name: firstNonBlank(obj.account_name, obj.seller_name, obj.merchant_name) ||
+        partyName(obj, [...sellerKeys, "merchant"]),
       ...(sellerVatId ? { vatId: String(sellerVatId).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.metadata?.seller_siret
         ? { legalRegistrationId: String(obj.metadata.seller_siret), legalRegistrationScheme: "0002" }
@@ -201,7 +234,9 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
         : {}),
     },
     buyer: {
-      name: String(obj.customer_name ?? obj.customer_email ?? "").trim(),
+      name: firstNonBlank(obj.customer_name) ||
+        // An unexpanded Stripe customer is an ID, not a party name.
+        partyName({ ...obj, customer: typeof obj.customer === "string" ? undefined : obj.customer }, buyerKeys),
       ...(buyerVatId ? { vatId: String(buyerVatId).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.metadata?.buyer_siret
         ? { legalRegistrationId: String(obj.metadata.buyer_siret), legalRegistrationScheme: "0002" }
@@ -330,7 +365,8 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
       : {}),
     ...(obj.po_number ? { orderReference: String(obj.po_number) } : {}),
     seller: {
-      name: String(sellerObj.legal_name ?? sellerObj.name ?? "").trim(),
+      name: firstNonBlank(sellerObj.legal_name) ||
+        partyName(obj, ["shop", "seller", "vendor_details", ...sellerKeys]),
       ...(sellerObj.vat_id
         ? { vatId: String(sellerObj.vat_id).replace(/\s+/g, "").toUpperCase() }
         : {}),
@@ -355,13 +391,9 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
         : {}),
     },
     buyer: {
-      name: String(
-        billing.company ||
-          obj.company?.name ||
-          `${billing.first_name ?? ""} ${billing.last_name ?? ""}`.trim() ||
-          obj.email ||
-          ""
-      ).trim(),
+      name: firstNonBlank(billing.company, obj.company?.name) ||
+        partyName(obj, buyerKeys) ||
+        [firstNonBlank(billing.first_name), firstNonBlank(billing.last_name)].filter(Boolean).join(" "),
       ...(buyerVat ? { vatId: String(buyerVat).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.email ? { endpointId: String(obj.email), endpointScheme: "EM" } : {}),
       address: {
@@ -468,7 +500,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
       ? { orderReference: String(obj.orderReference ?? obj.poNumber ?? obj.po_number).trim() }
       : {}),
     seller: {
-      name: String(sellerSrc.name ?? obj.sellerName ?? obj.seller_name ?? "").trim(),
+      name: partyName(obj, sellerKeys),
       ...(sellerSrc.tradingName ? { tradingName: String(sellerSrc.tradingName) } : {}),
       ...(sellerSrc.legalRegistrationId ?? sellerSrc.siret ?? sellerSrc.siren
         ? {
@@ -532,7 +564,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
         : {}),
     },
     buyer: {
-      name: String(buyerSrc.name ?? obj.buyerName ?? obj.buyer_name ?? "").trim(),
+      name: partyName(obj, buyerKeys),
       ...(buyerSrc.legalRegistrationId ?? buyerSrc.siret ?? buyerSrc.siren
         ? {
             legalRegistrationId: String(
@@ -607,6 +639,19 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
   return candidate;
 }
 
+function normalizeHeader(label: string): string {
+  return label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+}
+
+// Flat inputs have no nested party objects. Prefer explicit name columns over
+// short labels such as "from" and "to", which can also describe a date range.
+function flatKeys(keys: string[]): string[] {
+  const names = keys.filter(key => /name$/i.test(key));
+  return [...new Set([...names, ...keys].map(normalizeHeader))];
+}
+const sellerHeaders = flatKeys(sellerKeys);
+const buyerHeaders = flatKeys(buyerKeys);
+
 /**
  * Deterministic CSV invoice mapper (header + line rows).
  */
@@ -638,7 +683,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
     return res;
   };
 
-  const headers = splitCsv(rows[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+  const headers = splitCsv(rows[0]).map(normalizeHeader);
   const records = rows.slice(1).map((line) => {
     const cols = splitCsv(line);
     const rec: Record<string, string> = {};
@@ -680,7 +725,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
       ? { buyerReference: first.buyer_reference || first.leitweg_id }
       : {}),
     seller: {
-      name: first.seller_name || "",
+      name: partyName(first, sellerHeaders),
       ...(first.seller_vat ? { vatId: first.seller_vat.replace(/\s+/g, "").toUpperCase() } : {}),
       address: {
         ...(first.seller_street ? { line1: first.seller_street } : {}),
@@ -690,7 +735,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
       },
     },
     buyer: {
-      name: first.buyer_name || "",
+      name: partyName(first, buyerHeaders),
       ...(first.buyer_vat ? { vatId: first.buyer_vat.replace(/\s+/g, "").toUpperCase() } : {}),
       address: {
         ...(first.buyer_street ? { line1: first.buyer_street } : {}),
@@ -732,8 +777,12 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
   const ibanCandidate = ibanMatch ? ibanMatch[1].replace(/\s+/g, "").toUpperCase() : undefined;
   const validIban = ibanCandidate && validateIban(ibanCandidate).valid ? ibanCandidate : undefined;
 
-  const sellerMatch = /(?:from|seller|vendor|supplier)\s*:\s*([^\n,;]+)/i.exec(text);
-  const buyerMatch = /(?:to|buyer|bill to|customer|client)\s*:\s*([^\n,;]+)/i.exec(text);
+  // Keep empty labels from consuming the next line or another party's name.
+  const parties: Record<string, string> = Object.create(null);
+  for (const match of text.matchAll(/(?:^|[,;\r\n])([\w \t-]+):([^,;\r\n]*)/g)) {
+    const key = normalizeHeader(match[1]);
+    if (match[2].trim()) parties[key] ||= match[2].trim();
+  }
   const vatPctMatch = /(\d{1,2}(?:\.\d+)?)\s*%\s*(?:vat|tva|mwst|ust|tax)/i.exec(text);
   const vatPct = numeric(vatPctMatch?.[1]);
 
@@ -786,12 +835,12 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
     typeCode: "380",
     currencyCode: ccyMatch ? ccyMatch[1].toUpperCase() : "EUR",
     seller: {
-      name: sellerMatch ? sellerMatch[1].trim() : "",
+      name: partyName(parties, sellerHeaders),
       ...(vatMatches[0] ? { vatId: vatMatches[0] } : {}),
       address: { countryCode: sellerCC },
     },
     buyer: {
-      name: buyerMatch ? buyerMatch[1].trim() : "",
+      name: partyName(parties, buyerHeaders),
       ...(vatMatches[1] ? { vatId: vatMatches[1] } : {}),
       address: { countryCode: buyerCC },
     },
@@ -1061,7 +1110,7 @@ export async function mapMessyInputToEn16931(
     }
   } else if (
     rawString.includes("\n") &&
-    /^[\w" -]+[,;][\w" -]+[,;]/.test(rawString.split(/\r?\n/)[0] ?? "")
+    /^[\w" -]+[,;][\w" -]+(?:[,;]|$)/.test(rawString.split(/\r?\n/)[0] ?? "")
   ) {
     sourceKind = "csv";
     candidate = mapCsvRows(rawString, profile);
