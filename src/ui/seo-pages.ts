@@ -1377,7 +1377,7 @@ const vendorStyles = `
 export function renderWhiteLabelPage(env: Env, origin: string): string {
   const polarCheckoutUrl = env.POLAR_CHECKOUT_URL ||
     "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
-  const pilot = "mailto:hello@pistacks.com?subject=White-label%2050-invoice%20pilot";
+  const pilot = "/setup?package=white-label-pilot#intake";
   const vendors = Object.keys(vendorSamples);
   const bodyHtml = `
     <section class="intro">
@@ -1435,7 +1435,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <h2>White-Label Vendor License</h2>
         <strong>€2,000–€10,000/yr</strong>
         <p>One flat annual fee based on volume. Unlimited merchants under your brand. Test 50 invoices free before you commit.</p>
-        <a href="${pilot}" data-ops-stage="lead_intent" data-ops-context="whitelabel:pilot_plan">Request a pilot at hello@pistacks.com →</a>
+        <a href="${pilot}" data-ops-stage="lead_intent" data-ops-context="whitelabel:pilot_plan">Request a free 50-invoice pilot →</a>
       </div>
       <div class="card">
         <h2>Pro API</h2>

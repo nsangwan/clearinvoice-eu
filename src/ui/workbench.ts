@@ -1354,7 +1354,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       }
     }
 
-    document.querySelectorAll('[data-ops-stage="upgrade_click"]').forEach(link => link.addEventListener("click", trackAction));
+    document.querySelectorAll('[data-ops-stage="upgrade_click"], [data-ops-stage="lead_intent"]').forEach(link => link.addEventListener("click", trackAction));
 
     const handoff = document.getElementById("handoff");
     const copyHandoff = document.getElementById("copy-handoff");

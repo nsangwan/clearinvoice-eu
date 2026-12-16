@@ -845,7 +845,7 @@ describe("Implementation sales and funnel integrity", () => {
     const upgrades = html.match(/<a [^>]*data-ops-stage="upgrade_click"[^>]*>/g) ?? [];
     expect(upgrades).toHaveLength(3);
     for (const link of upgrades) expect(link).toContain(`href="${env.POLAR_CHECKOUT_URL}"`);
-    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"]')`);
+    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"], [data-ops-stage="lead_intent"]')`);
     expect(html).toContain("if (count > 0)");
     expect(html).toContain("else if (rep.valid === true)");
     expect(html).toContain('"/setup?source=workbench&profile=" + profile + "&errors=" + rules.map(encodeURIComponent).join(",") + "#intake"');
@@ -908,6 +908,17 @@ describe("Implementation sales and funnel integrity", () => {
     }
   });
 
+  it("offers the free white-label pilot without adding a paid card or checkout", async () => {
+    const option = 'value="white-label-pilot"';
+    const label = "White-Label 50-Invoice Pilot (Free)";
+    const page = await (await exports.default.fetch(origin + "/setup")).text();
+    expect(page).toContain(`<option ${option}>${label}</option>`);
+    const pilot = await (await exports.default.fetch(origin + "/setup?package=white-label-pilot")).text();
+    expect(pilot).toContain(`<option ${option} selected>${label}</option>`);
+    expect(pilot.match(/data-select-package="/g)).toHaveLength(3);
+    expect(pilot).not.toContain("polar.sh");
+  });
+
   it("leaves intake attribution to the server on form submission", async () => {
     for (const path of ["/setup", "/setup?package=starter"]) {
       const html = await (await exports.default.fetch(origin + path)).text();
@@ -921,7 +932,7 @@ describe("Implementation sales and funnel integrity", () => {
   const inquiry = { company: "Private Company", email: "private@example.org", billingSystem: "CSV",
     targetFormats: "UBL", packageInterest: "starter", sample: "id,total\n1,50" };
 
-  it.each([{}, { checkoutId: "  " }])("reports one private inquiry event after saving %j", async fields => {
+  it.each([{}, { checkoutId: "  " }, { packageInterest: "white-label-pilot" }])("reports one private inquiry event after saving %j", async fields => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     try {
       const response = await post(intakePath, { ...inquiry, ...fields }, {

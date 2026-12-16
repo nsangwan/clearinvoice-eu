@@ -40,6 +40,17 @@ describe("setup intake alerts", () => {
     expect(message.html).not.toContain("<script>");
   });
 
+  it("persists the free pilot and identifies it in the intake email", async () => {
+    const send = vi.fn().mockResolvedValue({});
+    const save = vi.fn().mockResolvedValue("ref-pilot");
+    const response = await submit(send, false, { packageInterest: "white-label-pilot" }, save);
+    expect(await response.json()).toEqual({ ok: true, referenceId: "ref-pilot" });
+    expect(save).toHaveBeenCalledWith({ ...inquiry, packageInterest: "white-label-pilot" });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringContaining("Package: white-label-pilot"),
+    }));
+  });
+
   it("skips internal, rejected and unsaved submissions", async () => {
     const send = vi.fn();
     expect((await submit(send, true)).status).toBe(200);

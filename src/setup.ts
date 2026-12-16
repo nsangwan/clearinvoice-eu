@@ -24,10 +24,14 @@ export const packages = [
   },
 ] as const;
 
+export const whiteLabelPilot = {
+  slug: "white-label-pilot", name: "White-Label 50-Invoice Pilot (Free)",
+} as const;
+
 const field = z.string().trim().min(1).max(160);
 const intake = z.object({
   company: field, email: z.string().trim().max(254).email(), billingSystem: field,
-  targetFormats: field, packageInterest: z.enum(["starter", "multi-format", "automated", "unsure"]),
+  targetFormats: field, packageInterest: z.enum(["starter", "multi-format", "automated", whiteLabelPilot.slug, "unsure"]),
   sample: z.string().trim().max(4000).optional(), checkoutId: z.string().trim().max(160).optional(),
 });
 export type SetupIntake = z.infer<typeof intake>;

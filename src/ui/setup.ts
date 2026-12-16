@@ -1,12 +1,12 @@
 import { samplePacks } from "../sample-packs";
 import { escapeHtml } from "./html";
-import { packages } from "../setup";
+import { packages, whiteLabelPilot } from "../setup";
 
 export function renderSetup(url: URL): string {
   const slug = url.searchParams.get("vendor");
   const pack = samplePacks.find(item => item.slug === slug);
   const billingSystem = pack?.slug === "lightspeed" ? "Lightspeed" : pack?.vendor ?? "";
-  const selectedPackage = packages.find(p => p.slug === url.searchParams.get("package"));
+  const selectedPackage = url.searchParams.get("package");
   const source = url.searchParams.get("source");
   const requestedProfile = url.searchParams.get("profile") ?? "";
   const profile = ["XRECHNUNG", "FACTUR-X", "PEPPOL-BIS-3", "EN16931"].includes(requestedProfile) ? requestedProfile : "";
@@ -20,7 +20,7 @@ export function renderSetup(url: URL): string {
       <div>
         <small>Free redacted-sample setup check</small>
         <h2>Tell us about your export</h2>
-        <p>We’ll review your requirements and confirm the scope and price by email before sending an invoice.</p>
+        <p>We’ll follow up by email. The 50-invoice white-label pilot is free. For paid work, we’ll confirm the scope and price before sending an invoice.</p>
         <p>We store this inquiry for follow-up. Replace names, addresses, tax IDs and bank details with fictitious values. Never include keys or passwords. <a href="/privacy">Privacy</a></p>
       </div>
       <form action="/api/v1/setup-intake" method="post">
@@ -30,7 +30,7 @@ export function renderSetup(url: URL): string {
         <label>Target formats<input required name="targetFormats" value="${escapeHtml(profile)}" placeholder="e.g. UBL, Factur-X" maxlength="160"></label>
         <label>Package<select name="packageInterest">
           <option value="unsure">Help me choose</option>
-          ${packages.map(p => `<option value="${p.slug}" ${p === selectedPackage ? "selected" : ""}>${p.name}</option>`).join("")}
+          ${[...packages, whiteLabelPilot].map(p => `<option value="${p.slug}"${p.slug === selectedPackage ? " selected" : ""}>${p.name}</option>`).join("")}
         </select></label>
         <label>PO or reference number (optional)<input name="checkoutId" maxlength="160"></label>
         <label class="wide">Notes or redacted JSON/CSV (optional)<textarea name="sample" maxlength="4000" rows="4" spellcheck="false" placeholder="invoice_id,currency,total&#10;DEMO-01,EUR,120.00">${escapeHtml(context)}</textarea></label>

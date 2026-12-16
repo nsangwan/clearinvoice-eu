@@ -98,8 +98,11 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/white-label")).text();
     expect(html).toContain("https://ops.pistacks.com/beacon.js");
     const links = html.match(/<a [^>]*>/g) ?? [];
-    const pilots = links.filter(tag => tag.includes('href="mailto:hello@pistacks.com?subject=White-label%2050-invoice%20pilot"'));
+    const pilots = links.filter(tag => tag.includes('href="/setup?package=white-label-pilot#intake"'));
     expect(pilots).toHaveLength(2);
+    expect(html).toContain(pilots[0] + "Start a free 50-invoice pilot →</a>");
+    expect(html).toContain(pilots[1] + "Request a free 50-invoice pilot →</a>");
+    expect(html).not.toMatch(/<a [^>]*class="cta-btn[^"]*"[^>]*href="mailto:/);
     for (const [index, context] of ["pilot_hero", "pilot_plan"].entries()) {
       expect(pilots[index]).toContain('data-ops-stage="lead_intent"');
       expect(pilots[index]).toContain(`data-ops-context="whitelabel:${context}"`);
@@ -156,7 +159,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     const routes = [
       {
         path: "/white-label",
-        expectedSampleHref: "mailto:hello@pistacks.com",
+        expectedSampleHref: "/setup?package=white-label-pilot#intake",
         keyword: "Test a Vendor Payload Live",
       },
       {
@@ -379,7 +382,7 @@ describe("Interactive diagnostics and post-run checkout", () => {
     expect(panel).toContain("ClearInvoice EU Pro ($49/mo)");
     expect(panel).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-ops-stage="upgrade_click" data-ops-context="post-run-result"`);
     expect(html.match(/data-ops-stage="upgrade_click" data-ops-context="post-run-result"/g)).toHaveLength(1);
-    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"]').forEach(link => link.addEventListener("click", trackAction))`);
+    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"], [data-ops-stage="lead_intent"]').forEach(link => link.addEventListener("click", trackAction))`);
     expect(html).toContain("const stage = event.currentTarget.dataset.opsStage");
     expect(html).toContain("PiStackOps.track(stage, context)");
     expect(html).toContain("https://ops.pistacks.com/v1/beacon");
