@@ -1,7 +1,7 @@
+import { normalizeInvoiceAliases } from "../engine/normalize";
 import { validationExample } from "./example";
 import registry from "../../server.json";
 import {
-  EN16931Invoice,
   InvoiceProfile,
   ValidationIssue,
   compileCiiXml,
@@ -34,7 +34,7 @@ export const MCP_TOOLS_CATALOG = [
       properties: {
         invoice: {
           description:
-            "Canonical EN16931Invoice JSON object or raw UBL 2.1 / CII XML starting with <. For messy data use map_and_compile_einvoice.",
+            "EN16931Invoice JSON object (common flat aliases are accepted and reported in normalizedKeys) or raw UBL 2.1 / CII XML starting with <. For messy data use map_and_compile_einvoice.",
           oneOf: [{ type: "object" }, { type: "string" }],
         },
         isSample: sampleProperty,
@@ -343,18 +343,16 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       if (args.isSample === true) funnel("sample_run");
       try {
         let report;
+        let normalizedKeys: string[] = [];
         let detectedFormat = "EN16931-JSON";
         if (typeof raw === "string" && raw.trim().startsWith("<")) {
           const rt = validateXmlRoundTrip(raw, profile);
           detectedFormat = `${rt.format}-XML`;
           report = rt.report;
         } else {
-          const obj: EN16931Invoice =
-            typeof raw === "string" ? (JSON.parse(raw) as EN16931Invoice) : raw;
-          if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-            throw new Error("Expected an invoice object.");
-          }
-          report = validateInvoice(obj, { profile: profile ?? obj.profile });
+          const normalized = normalizeInvoiceAliases(raw);
+          normalizedKeys = normalized.normalizedKeys;
+          report = validateInvoice(normalized.invoice, { profile });
         }
 
         funnel("mcp_call");
@@ -375,6 +373,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         if (report.valid === true && args.isSample !== true) funnel("own_data_success");
         const out = {
           format: detectedFormat,
+          ...(normalizedKeys.length && { normalizedKeys }),
           report,
           ...(!report.valid && {
             repairHint: repairHint(

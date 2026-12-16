@@ -379,7 +379,9 @@ describe("Interactive diagnostics and post-run checkout", () => {
     expect(panel).toContain("ClearInvoice EU Pro ($49/mo)");
     expect(panel).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-ops-stage="upgrade_click" data-ops-context="post-run-result"`);
     expect(html.match(/data-ops-stage="upgrade_click" data-ops-context="post-run-result"/g)).toHaveLength(1);
-    expect(html).toContain('PiStackOps.track("upgrade_click", context)');
+    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"]').forEach(link => link.addEventListener("click", trackAction))`);
+    expect(html).toContain("const stage = event.currentTarget.dataset.opsStage");
+    expect(html).toContain("PiStackOps.track(stage, context)");
     expect(html).toContain("https://ops.pistacks.com/v1/beacon");
   });
 });

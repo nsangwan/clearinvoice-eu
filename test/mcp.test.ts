@@ -184,3 +184,39 @@ describe("hosted MCP installation", () => {
     expect(await rejected.json()).toMatchObject({ error: { code: -32001 } });
   });
 });
+
+describe("validation aliases", () => {
+  it.each([
+    { invoice_id: "A", seller_name: "Acme", buyer_name: "Kunde", currency_code: "eur", issue_date: "2026-12-01" },
+    { invoice_number: "B", seller: "Acme", buyer: "Kunde", currency: "EUR", date: "2026-12-01" },
+    { number: "C", account_name: "Acme", customer_name: "Kunde", currency: "eur", date: "2026-12-01" },
+  ])("recognizes supplied header and party fields in %j", async invoice => {
+    const { data, result } = await call(validate, { invoice });
+    expect(data.normalizedKeys).toEqual(["invoiceNumber", "issueDate", "currencyCode", "seller.name", "buyer.name"]);
+    expect(JSON.parse(result.content[0].text).normalizedKeys).toEqual(data.normalizedKeys);
+    const failures = data.report.errors.map((issue: { ruleId: string }) => issue.ruleId);
+    for (const rule of ["BR-02", "BR-03", "BR-05", "BR-06", "BR-07"]) expect(failures).not.toContain(rule);
+    expect(failures).toContain("BR-04");
+    expect(failures).toContain("BR-16");
+  });
+
+  it("keeps missing and blank fields invalid even with a Stripe object ID", async () => {
+    const { data } = await call(validate, { invoice: { id: "in_123", seller_name: " ", customer: "cus_123" } });
+    expect(data.normalizedKeys).toBeUndefined();
+    expect(data.report.errors.map((issue: { ruleId: string }) => issue.ruleId))
+      .toEqual(expect.arrayContaining(["BR-02", "BR-03", "BR-05", "BR-06", "BR-07"]));
+  });
+
+  it("validates JSON text with snake_case lines without overwriting canonical fields", async () => {
+    const invoice = { ...MCP_TOOLS_CATALOG[0].inputSchema.examples![0].invoice, lines: undefined };
+    const { data } = await call(validate, { invoice: JSON.stringify({
+      ...invoice, currency_code: "bad", seller_name: "Other",
+      line_items: [{ line_id: 1, description: "Consulting", qty: "1", unit_code: "HUR",
+        unit_price: "100", line_net_amount: 100, tax_category: "S", tax_percent: 20 }],
+    }) });
+    expect(data.report.errors).toEqual([]);
+    expect(data.normalizedKeys).toContain("lines[].unitPrice");
+    expect(data.normalizedKeys).not.toContain("seller.name");
+    expect(data.normalizedKeys).not.toContain("currencyCode");
+  });
+});

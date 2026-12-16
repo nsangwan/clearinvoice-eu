@@ -1,3 +1,4 @@
+import { normalizeInvoiceAliases } from "./engine/normalize";
 import {
   EN16931Invoice,
   InvoiceProfile,
@@ -750,11 +751,8 @@ const routes = {
             );
           }
 
-          let inv: EN16931Invoice =
-            typeof rawTarget === "string"
-              ? (JSON.parse(rawTarget) as EN16931Invoice)
-              : structuredClone(rawTarget);
-
+          const { invoice, normalizedKeys } = normalizeInvoiceAliases(rawTarget);
+          let inv = invoice;
           if (body?.profile) inv.profile = body.profile;
           if (body?.recalculateTotals) {
             if (inv.seller?.address?.countryCode) {
@@ -787,7 +785,7 @@ const routes = {
           }
           return withCors(
             Response.json(
-              { invoice: inv, validation, quota: check.snapshot },
+              { invoice: inv, validation, ...(normalizedKeys.length && { normalizedKeys }), quota: check.snapshot },
               { headers: quotaHeaders }
             )
           );

@@ -1005,3 +1005,23 @@ it.each(["/api/v1/map", "/mcp"])("includes source field remediation in %s errors
     }));
   }
 });
+
+it("resolves only supplied aliases on the validation API", async () => {
+  const res = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/validate", {
+    method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.123" },
+    body: JSON.stringify({ invoice: { invoice_id: 123, seller: { vatId: "DE123456789" },
+      seller_name: "Acme", buyer: "Kunde", currency_code: "eur", line_items: [{ unit_price: 0 }] } }),
+  });
+  expect(res.status).toBe(200);
+  const { invoice } = await res.json() as any;
+  expect(invoice).toMatchObject({ invoiceNumber: "123", currencyCode: "EUR",
+    seller: { name: "Acme", vatId: "DE123456789" }, buyer: { name: "Kunde" } });
+  expect(invoice.issueDate).toBeUndefined();
+  expect(invoice.lines).toEqual([{ unit_price: 0, unitPrice: 0 }]);
+});
+
+it("renders the client handoff in the workbench results", async () => {
+  const html = await (await exports.default.fetch("https://clearinvoice.pistacks.com/")).text();
+  expect(html).toMatch(/<button [^>]*id="copy-handoff"[^>]*data-ops-stage="proof_click"[^>]*>Copy client handoff summary<\/button>/);
+  expect(html).toContain("Get setup help at https://clearinvoice.pistacks.com/setup");
+});

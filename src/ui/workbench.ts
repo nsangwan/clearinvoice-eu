@@ -1,3 +1,4 @@
+import { handoffFixes } from "./handoff";
 import {
   SAMPLE_BROKEN_XRECHNUNG_XML,
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
@@ -905,6 +906,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
       </div>
 
+      <div id="handoff" hidden>
+        <button type="button" class="chip-btn" id="copy-handoff" data-ops-stage="proof_click" data-ops-context="workbench_client_handoff">Copy client handoff summary</button>
+        <span class="hint" id="handoff-status" role="status"></span>
+      </div>
+
       <p class="hint" id="sample-offer" hidden>
         Want to check your team’s export? <a href="/setup#intake" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup">Send a redacted real export</a> for a fixed $329 setup check.
       </p>
@@ -1322,20 +1328,46 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       return (Number.isFinite(n) ? n.toFixed(2) : "0.00") + " " + (ccy || "EUR");
     }
 
-    document.querySelectorAll('[data-ops-stage="upgrade_click"]').forEach(link => link.addEventListener("click", (event) => {
-      // This checkout reports directly, so skip beacon.js's delegated click handler.
+    function trackAction(event) {
+      // Skip beacon.js delegation when tracking directly with a fallback.
+      const stage = event.currentTarget.dataset.opsStage;
       event.stopPropagation();
       const context = event.currentTarget.dataset.opsContext;
       if (typeof window.PiStackOps?.track === "function") {
-        window.PiStackOps.track("upgrade_click", context);
+        window.PiStackOps.track(stage, context);
         return;
       }
-      const body = JSON.stringify({ app: "clearinvoice-eu", kind: "funnel", stage: "upgrade_click", route: location.pathname, context });
+      const body = JSON.stringify({ app: "clearinvoice-eu", kind: "funnel", stage, route: location.pathname, context });
       const endpoint = "https://ops.pistacks.com/v1/beacon";
       if (!navigator.sendBeacon?.(endpoint, body)) {
         fetch(endpoint, { method: "POST", body, keepalive: true }).catch(() => {});
       }
-    }));
+    }
+
+    document.querySelectorAll('[data-ops-stage="upgrade_click"]').forEach(link => link.addEventListener("click", trackAction));
+
+    const handoff = document.getElementById("handoff");
+    const copyHandoff = document.getElementById("copy-handoff");
+    const handoffStatus = document.getElementById("handoff-status");
+    const fixes = ${JSON.stringify(handoffFixes)};
+    copyHandoff.addEventListener("click", trackAction);
+    copyHandoff.addEventListener("click", async () => {
+      const report = currentValidation;
+      if (!report) return;
+      const profile = ["FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3", "EN16931"].includes(report.profile)
+        ? report.profile : "Unknown profile";
+      const summary = ["ClearInvoice EU · " + profile + " · " + (report.valid ? "PASS" : "FAIL")];
+      for (const code of new Set(report.errors.map(error => error.ruleId))) {
+        if (Object.hasOwn(fixes, code)) summary.push(code + " — " + fixes[code]);
+      }
+      summary.push("Get setup help at ${CLEARINVOICE_CANONICAL_ORIGIN}/setup");
+      try {
+        await navigator.clipboard.writeText(summary.join("\\n"));
+        handoffStatus.textContent = "Summary copied without invoice details.";
+      } catch {
+        handoffStatus.textContent = "Allow clipboard access and try again.";
+      }
+    });
 
     function showPro(valid, subject) {
       if (currentIsSample) return;
@@ -1377,6 +1409,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     });
 
     function hideOffers() {
+      handoff.hidden = true;
       document.getElementById("sample-offer").hidden = true;
       document.getElementById("error-offer").hidden = true;
       document.getElementById("pass-offer").hidden = true;
@@ -1433,6 +1466,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       }
 
       renderOffers(rep);
+      handoff.hidden = false;
+      handoffStatus.textContent = "Share the result, fixes and setup link without invoice details.";
 
       // Rule Cards
       const cardsEl = document.getElementById("rule-cards-container");
@@ -1684,9 +1719,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     clearSample.addEventListener("click", () => {
       if (matchesSample(payloadInput.value)) payloadInput.value = "";
       clearSample.hidden = true;
+      handoff.hidden = true;
       payloadInput.focus();
     });
-    payloadInput.addEventListener("input", () => { clearSample.hidden = true; });
+    payloadInput.addEventListener("input", () => { clearSample.hidden = true; handoff.hidden = true; });
     document.getElementById("sample-stripe-btn").addEventListener("click", () => {
       setSelectedProfile("FACTUR-X");
       payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
