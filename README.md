@@ -1,4 +1,6 @@
 # ClearInvoice EU
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-nsangwan-clearinvoice-eu-54225469/badge.svg)](https://www.tensorblock.co/mcp/servers/github-nsangwan-clearinvoice-eu-54225469)
+
 
 **2027 AI Schema Mapper + 100% Deterministic EN 16931 / Factur-X 1.0.07 / KoSIT XRechnung 3.0 / Peppol BIS Billing 3.0 Compiler & Streamable HTTP MCP Server on Cloudflare Workers**
 
