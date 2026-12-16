@@ -797,6 +797,50 @@ describe("Implementation sales and funnel integrity", () => {
     expect(html).toMatch(/event\.stopPropagation\(\);\s*window\.PiStackOps\.track\(link\.dataset\.opsStage, link\.dataset\.opsContext\)/);
   });
 
+  it("offers setup for either validation result without recording upgrades", async () => {
+    const html = await (await exports.default.fetch(origin + "/")).text();
+    expect(html).toMatch(/<a [^>]*href="\/setup"[^>]*>Implementation<\/a>/);
+    expect(html).not.toContain("setup_click");
+    const setupLinks = html.match(/<a [^>]*href="\/setup(?:#intake)?"[^>]*>/g) ?? [];
+    expect(setupLinks).toHaveLength(2);
+    for (const link of setupLinks) expect(link).not.toMatch(/upgrade|data-ops-stage/);
+    const offer = html.match(/<p id="mapping-setup"[^>]*>[\s\S]*?<\/p>/)?.[0];
+    expect(offer).toContain('href="/setup#intake"');
+    expect(html).toMatch(/textContent = rep.valid\s+\? "Your invoice passed[^"]+"\s+: "Need help fixing[^"]+"/);
+    expect(html.match(/document\.getElementById\("mapping-setup"\)\.hidden = [^;]+;/g)).toEqual([
+      'document.getElementById("mapping-setup").hidden = false;',
+    ]);
+  });
+
+  it("puts paste and upload before all three demo presets", async () => {
+    const html = await (await exports.default.fetch(origin + "/")).text();
+    const grid = html.indexOf('class="sample-grid"');
+    for (const id of ["raw-payload-input", "file-upload-input"]) {
+      const position = html.indexOf(`id="${id}"`);
+      expect(position).toBeGreaterThan(0);
+      expect(position).toBeLessThan(grid);
+    }
+    for (const sample of ["stripe", "shopify", "broken-xml"]) {
+      expect(html.indexOf(`id="sample-${sample}-btn"`)).toBeGreaterThan(grid);
+    }
+  });
+
+  it.each([
+    ["freshbooks", "FreshBooks"], ["exact-online", "Exact Online"],
+    ["woocommerce", "WooCommerce"], ["lightspeed", "Lightspeed"],
+  ])("prefills the billing system for %s and preserves Polar checkouts", async (slug, name) => {
+    const html = await (await exports.default.fetch(origin + "/setup?vendor=" + slug)).text();
+    expect(html).toContain(`name="billingSystem" value="${name}"`);
+    expect(html.match(/href="https:\/\/buy\.polar\.sh\/polar_cl_/g)).toHaveLength(3);
+  });
+
+  it.each(["unknown-export", "person@example.org", '"><script>alert(99)</script>', "__proto__"])(
+    "ignores unrecognized billing system %s", async value => {
+      const html = await (await exports.default.fetch(origin + "/setup?vendor=" + encodeURIComponent(value))).text();
+      expect(html).toContain('name="billingSystem" value=""');
+      expect(html).not.toContain(value);
+    });
+
   it("serves all Polar links, HEAD and paid intake before packages", async () => {
     const get = (path: string, method = "GET") => exports.default.fetch(origin + path, { method });
     const head = await get("/setup", "HEAD");

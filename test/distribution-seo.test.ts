@@ -15,6 +15,14 @@ function extractJsonLd(html: string): any {
 }
 
 describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & IndexNow", () => {
+  it("offers a free setup check from the docs without tracking an upgrade", async () => {
+    const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/docs")).text();
+    const link = html.match(/<a [^>]*href="\/setup#intake"[^>]*>[\s\S]*?<\/a>/)?.[0];
+    expect(link).toContain("Request a free redacted-sample setup check");
+    expect(link).toContain("within one business day");
+    expect(link).not.toMatch(/upgrade|data-ops-stage/);
+  });
+
   it.each(["/", "/docs"])("GET %s links to the ClearInvoice EU connector on Glama", async (path) => {
     const res = await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + path);
     expect(res.status).toBe(200);

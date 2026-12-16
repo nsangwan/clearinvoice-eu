@@ -8,14 +8,7 @@ import {
   SAMPLE_STRIPE_INVOICE_JSON,
 } from "../ai/samples";
 import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+import { escapeHtml, setupCheckLink } from "./html";
 
 function safeJsonScript(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
@@ -1548,6 +1541,7 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
         ${pack ? '<p><a href="/samples">← All samples</a></p>' : ""}
         <h1>${escapeHtml(title)}</h1>
         <p>${description}</p>
+        ${pack ? setupCheckLink(pack) : ""}
         ${pack && ["exact-online", "freshbooks", "woocommerce"].includes(pack.slug)
           ? `<p>${escapeHtml(pack.adapterNotes.slice(0, 2).join(" "))}</p>` : ""}
         <p>These samples use fictitious companies and identifiers. Validation covers deterministic structural and schema checks.</p>

@@ -59,6 +59,11 @@ it("links all packs from licensing and the sitemap", async () => {
 it.each(vendors)("serves four nonempty verified assets for %s", async vendor => {
   const url = origin + "/samples/" + vendor;
   const html = await (await exports.default.fetch(url)).text();
+  const intake = html.match(/<a [^>]+>/g)?.find(tag => tag.includes(`href="/setup?vendor=${vendor}#intake"`));
+  expect(intake).toBeDefined();
+  expect(intake).not.toMatch(/upgrade|data-ops-stage/);
+  expect(html).toContain("Request a free redacted-sample setup check");
+  expect(html).toContain("within one business day");
   for (const [file, mime] of Object.entries(files)) {
     const asset = await env.ASSETS.fetch(url + "/" + file);
     expect(asset.status).toBe(200);

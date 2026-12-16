@@ -1,11 +1,16 @@
+import { samplePacks } from "../sample-packs";
+import { escapeHtml } from "./html";
 import { packages } from "../setup";
 
 export function renderSetup(url: URL): string {
+  const slug = url.searchParams.get("vendor");
+  const pack = samplePacks.find(item => item.slug === slug);
+  const billingSystem = pack?.slug === "lightspeed" ? "Lightspeed" : pack?.vendor ?? "";
   const paid = packages.find(p => p.slug === url.searchParams.get("paid"));
   const intake = `
     <section id="intake">
       <div>
-        <small>${paid ? paid.name : "Project intake"}</small>
+        <small>${paid ? paid.name : "Free redacted-sample setup check"}</small>
         <h2>${paid ? "Send your project details" : "Tell us about your export"}</h2>
         <p>We’ll review your requirements and follow up by email. Already paid? Include your Polar checkout ID so we can match the order.</p>
         <p>We store this inquiry for follow-up. Replace names, addresses, tax IDs and bank details with fictitious values. Never include keys or passwords. <a href="/privacy">Privacy</a></p>
@@ -13,7 +18,7 @@ export function renderSetup(url: URL): string {
       <form action="/api/v1/setup-intake" method="post">
         <label>Company or agency<input required name="company" autocomplete="organization" maxlength="160"></label>
         <label>Contact email<input required type="email" name="email" autocomplete="email" maxlength="254"></label>
-        <label>Billing system<input required name="billingSystem" placeholder="e.g. Stripe" maxlength="160"></label>
+        <label>Billing system<input required name="billingSystem" value="${escapeHtml(billingSystem)}" placeholder="e.g. Stripe" maxlength="160"></label>
         <label>Target formats<input required name="targetFormats" placeholder="e.g. UBL, Factur-X" maxlength="160"></label>
         <label>Package<select name="packageInterest">
           <option value="unsure">Help me choose</option>

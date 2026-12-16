@@ -4,14 +4,7 @@ import {
   SAMPLE_STRIPE_INVOICE_JSON,
 } from "../ai/samples";
 import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } from "../distribution";
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+import { escapeHtml } from "./html";
 
 export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): string {
   const initialSamplesJson = JSON.stringify({
@@ -366,6 +359,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       gap: 0.45rem;
       margin-block: 0.5rem 0.75rem;
     }
+    .btn[hidden], .chip-btn[hidden] { display: none; }
     .chip-btn, .jump-field-btn {
       appearance: none;
       background: var(--surface);
@@ -744,7 +738,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     <div class="topbar-actions">
       <span id="quota-indicator" class="quota-pill" role="status">Sandbox Ledger: 25 / 25 free compiles available</span>
       <a class="nav-btn" href="/de/e-rechnung-generator">DE: E-Rechnung 2027</a>
-      <a class="nav-btn" href="/setup" data-upgrade-cta="setup_click">Implementation</a>
+      <a class="nav-btn" href="/setup">Implementation</a>
       <a class="nav-btn" href="/white-label">White-label</a>
       <a class="nav-btn" href="/pricing">Pricing ($49/mo Pro)</a>
       <a class="nav-btn" href="/docs">Read REST &amp; MCP API Docs</a>
@@ -766,35 +760,37 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     <p id="license-status" role="status"></p>
   </details>
 
-  <div class="mandate-strip">
-    <span><strong>2026–2027 EU Mandate Engine:</strong> France Factur-X 1.0.07 (PDF/A-3 + CII) · Germany KoSIT XRechnung 3.0 (BR-DE + Leitweg-ID) · Peppol BIS Billing 3.0 (UBL 2.1)</span>
-    <span><strong>Zero LLM Math Hallucinations:</strong> AI maps messy schemas; deterministic TypeScript verifies penny-exact <code>BR-CO-*</code> &amp; ISO 13616 IBAN Mod-97.</span>
-  </div>
-
   <main class="workbench">
     <!-- LEFT PANE: Messy Input Loader, Dropzone & Conversational Steering -->
     <section class="pane" aria-labelledby="input-pane-heading">
       <div class="pane-header">
-        <h1 id="input-pane-heading">1. Ingest Messy ERP, Billing, or XML Payload</h1>
-        <p>Load a sample real-world invoice or drop raw Stripe/Shopify JSON, CSV rows, or broken XML below to map and verify it against EN 16931.</p>
-      </div>
-
-      <div class="sample-grid" role="group" aria-label="One-click real-world invoice sample loaders">
-        <button type="button" class="btn" id="sample-stripe-btn">
-          <span class="btn-title">Load Messy Stripe Invoice JSON</span>
-          <span class="btn-desc">Converts cent integers &amp; "hours" units into Factur-X EN 16931</span>
-        </button>
-        <button type="button" class="btn" id="sample-shopify-btn">
-          <span class="btn-title">Load Shopify B2B Order JSON</span>
-          <span class="btn-desc">Maps DE→NL order, country names &amp; freight charges into Peppol</span>
-        </button>
-        <button type="button" class="btn" id="sample-broken-xml-btn">
-          <span class="btn-title">Load Broken XRechnung XML</span>
-          <span class="btn-desc">Exposes a 0.04 EUR VAT drift, bad IBAN Mod-97 &amp; missing phone</span>
-        </button>
+        <h1 id="input-pane-heading">1. Map your invoice</h1>
+        <p>Paste or drop JSON, CSV, XML or plain text to check your invoice against EN 16931.</p>
       </div>
 
       <form id="mapper-form" action="/api/v1/map" method="POST" aria-labelledby="input-pane-heading">
+        <div class="field">
+          <div class="dropzone-bar">
+            <label for="raw-payload-input">Invoice</label>
+            <button type="button" class="chip-btn" id="clear-sample-btn" hidden>Clear sample</button>
+            <label for="file-upload-input" class="chip-btn" style="margin:0;display:inline-flex;align-items:center;">
+              Upload file
+            </label>
+            <input type="file" id="file-upload-input" name="payload_file" accept=".json,.xml,.csv,.txt" class="visually-hidden">
+          </div>
+          <span id="raw-payload-hint" class="hint">We process your invoice in memory and never store it.</span>
+          <textarea
+            id="raw-payload-input"
+            name="raw_payload"
+            class="code-input"
+            required
+            spellcheck="false"
+            autocorrect="off"
+            autocapitalize="none"
+            aria-describedby="raw-payload-hint"
+          ></textarea>
+        </div>
+
         <fieldset class="profile-group">
           <legend>Target European Compliance Mandate Profile (BT-24)</legend>
           <div class="profile-options">
@@ -829,32 +825,27 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           </div>
         </fieldset>
 
-        <div class="field">
-          <div class="dropzone-bar">
-            <label for="raw-payload-input">Raw Source Payload (Stripe/Shopify/ERP JSON, CSV Rows, UBL/CII XML, or Plain English)</label>
-            <label for="file-upload-input" class="chip-btn" style="margin:0;display:inline-flex;align-items:center;">
-              Upload Local .json / .xml / .csv File into Editor
-            </label>
-            <input type="file" id="file-upload-input" name="payload_file" accept=".json,.xml,.csv,.txt" class="visually-hidden">
-          </div>
-          <span id="raw-payload-hint" class="hint">Drag and drop a file onto the editor or paste directly. Your payload is processed ephemerally in memory and never stored.</span>
-          <textarea
-            id="raw-payload-input"
-            name="raw_payload"
-            class="code-input"
-            required
-            spellcheck="false"
-            autocorrect="off"
-            autocapitalize="none"
-            aria-describedby="raw-payload-hint"
-          ></textarea>
-        </div>
-
         <button type="submit" id="run-map-btn" class="btn btn-primary" style="inline-size:100%;">
           <span class="btn-title">Map &amp; Verify Payload Against EN 16931 (Up to 3 Self-Correction Turns)</span>
           <span class="btn-desc">Normalizes UN/ECE units &amp; ISO codes, reconciles penny totals, and updates the verification badge on the right</span>
         </button>
       </form>
+
+      <p><strong>Try a sample invoice</strong></p>
+      <div class="sample-grid" role="group" aria-label="One-click real-world invoice sample loaders">
+        <button type="button" class="btn" id="sample-stripe-btn">
+          <span class="btn-title">Load Messy Stripe Invoice JSON</span>
+          <span class="btn-desc">Converts cent integers &amp; "hours" units into Factur-X EN 16931</span>
+        </button>
+        <button type="button" class="btn" id="sample-shopify-btn">
+          <span class="btn-title">Load Shopify B2B Order JSON</span>
+          <span class="btn-desc">Maps DE→NL order, country names &amp; freight charges into Peppol</span>
+        </button>
+        <button type="button" class="btn" id="sample-broken-xml-btn">
+          <span class="btn-title">Load Broken XRechnung XML</span>
+          <span class="btn-desc">Exposes a 0.04 EUR VAT drift, bad IBAN Mod-97 &amp; missing phone</span>
+        </button>
+      </div>
 
       <!-- Conversational AI Steering Bar -->
       <div class="steering-box">
@@ -910,8 +901,9 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
       </div>
 
-      <p id="mapping-setup" hidden>Need us to map your ERP/Shopify/Odoo export in 48h?
-        <a href="https://clearinvoice.pistacks.com/setup" data-upgrade-cta="setup_click">See fixed-price Setup</a>
+      <p id="mapping-setup" hidden>
+        <span id="mapping-setup-message"></span>
+        <a href="/setup#intake">Send a redacted sample for a free setup check →</a>
       </p>
 
       <!-- Rule Error / Warning Cards -->
@@ -1117,6 +1109,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       </div>
     </section>
   </main>
+
+  <div class="mandate-strip">
+    <span><strong>2026–2027 EU Mandate Engine:</strong> France Factur-X 1.0.07 (PDF/A-3 + CII) · Germany KoSIT XRechnung 3.0 (BR-DE + Leitweg-ID) · Peppol BIS Billing 3.0 (UBL 2.1)</span>
+    <span><strong>Zero LLM Math Hallucinations:</strong> AI maps messy schemas; deterministic TypeScript verifies penny-exact <code>BR-CO-*</code> &amp; ISO 13616 IBAN Mod-97.</span>
+  </div>
 
   <footer class="site-footer">
     <span>ClearInvoice EU by <a href="${PISTACK_ORIGIN}">PiStack</a> — Deterministic EN 16931 Compliance Infrastructure on Cloudflare Workers</span>
@@ -1389,7 +1386,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         repairBtn.hidden = false;
       }
 
-      document.getElementById("mapping-setup").hidden = rep.valid;
+      document.getElementById("mapping-setup-message").textContent = rep.valid
+        ? "Your invoice passed. Want us to connect your billing system to this workflow or Peppol?"
+        : "Need help fixing these errors and mapping your billing export?";
+      document.getElementById("mapping-setup").hidden = false;
       showPro(rep.valid, rep.profile);
 
       // Rule Cards
@@ -1596,6 +1596,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
 
     async function runMapPayload(rawText, preserveXmlErrors = false, isSample = matchesSample(rawText)) {
+      clearSample.hidden = !isSample;
       activeMap?.abort();
       const controller = activeMap = new AbortController();
       const btn = document.getElementById("run-map-btn");
@@ -1635,6 +1636,13 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
     // Sample Loaders
     const payloadInput = document.getElementById("raw-payload-input");
+    const clearSample = document.getElementById("clear-sample-btn");
+    clearSample.addEventListener("click", () => {
+      if (matchesSample(payloadInput.value)) payloadInput.value = "";
+      clearSample.hidden = true;
+      payloadInput.focus();
+    });
+    payloadInput.addEventListener("input", () => { clearSample.hidden = true; });
     document.getElementById("sample-stripe-btn").addEventListener("click", () => {
       setSelectedProfile("FACTUR-X");
       payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);

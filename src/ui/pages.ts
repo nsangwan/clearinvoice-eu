@@ -4,14 +4,7 @@
  */
 
 import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } from "../distribution";
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+import { escapeHtml, setupCheckLink } from "./html";
 
 function renderShell(params: {
   title: string;
@@ -155,6 +148,8 @@ function renderShell(params: {
       margin: 2rem auto;
       padding: 0 1.25rem 3rem;
     }
+    .setup-check { display: block; padding: 1rem; background: var(--accent-soft); color: var(--accent); border-radius: 0.6rem; text-decoration: none; }
+    .setup-check strong { display: block; text-decoration: underline; }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -263,6 +258,8 @@ export function renderDocsPage(origin: string): string {
       <span class="pill">REST v1 + Streamable HTTP MCP 2025-03-26</span>
       <h1>ClearInvoice EU Developer &amp; Agent API Reference</h1>
       <p>ClearInvoice EU separates fuzzy schema mapping from statutory compliance: Cloudflare Workers AI (plus deterministic ERP heuristics) maps arbitrary Stripe, Shopify, CSV, or ERP payloads into canonical EN 16931 JSON, and a <strong>100% deterministic TypeScript compiler</strong> verifies penny-exact <code>BR-CO-*</code> arithmetic, ISO 13616 Mod-97 IBAN checksums, and German KoSIT <code>Leitweg-ID</code> routing before emitting OASIS UBL 2.1 XML, UN/CEFACT CII XML, and Factur-X 1.0.07 PDF/A-3.</p>
+
+      ${setupCheckLink()}
 
       <h2>1. Provision a Self-Serve Sandbox API Key</h2>
       <p>Provision a free workspace key (25 validations/compilations per month, isolated in your own SQLite Durable Object ledger):</p>
