@@ -4,7 +4,8 @@
 
 Live Production Workbench & API:
 - Primary Custom Domain: `https://clearinvoice.pistacks.com`
-- Workers.dev Endpoint: `https://clearinvoice-eu.nitin-sngwn.workers.dev`
+- Hosted MCP endpoint: `https://clearinvoice.pistacks.com/mcp`
+- [Install in Cline and verify the connection](llms-install.md)
 
 ## Why ClearInvoice EU
 
@@ -28,7 +29,7 @@ Pure LLMs hallucinate XML namespaces and penny arithmetic. Rigid legacy XML conv
 ```bash
 npm install
 npm run types      # Generates worker-configuration.d.ts from wrangler.jsonc
-npm test           # Runs 39 Vitest tests inside the Cloudflare Workers runtime
+npm test           # Runs Vitest tests inside the Cloudflare Workers runtime
 npm run build      # Strict tsc --noEmit + wrangler deploy --dry-run
 npm run deploy     # Deploys to Cloudflare Workers
 ```
@@ -48,17 +49,18 @@ npm run deploy     # Deploys to Cloudflare Workers
 | `/api/webhooks/polar` | `POST` | HMAC-SHA256 verified Polar.sh subscription entitlement webhook |
 | `/api/webhooks/dodo` | `POST` | HMAC-SHA256 verified Dodo Payments subscription entitlement webhook |
 
-## MCP Client Configuration (Claude Desktop / Cursor)
+## MCP client configuration
+
+### Generic HTTP
+
+Use this entry for clients that expect `"type": "http"`. For Cline, use the [`streamableHttp` configuration](llms-install.md).
 
 ```json
 {
   "mcpServers": {
     "clearinvoice-eu": {
       "type": "http",
-      "url": "https://clearinvoice-eu.nitin-sngwn.workers.dev/mcp",
-      "headers": {
-        "Authorization": "Bearer ci_live_<workspace>_<secret>"
-      }
+      "url": "https://clearinvoice.pistacks.com/mcp"
     }
   }
 }

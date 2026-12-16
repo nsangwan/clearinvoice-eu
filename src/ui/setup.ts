@@ -6,10 +6,10 @@ export function renderSetup(url: URL): string {
   const slug = url.searchParams.get("vendor");
   const pack = samplePacks.find(item => item.slug === slug);
   const billingSystem = pack?.slug === "lightspeed" ? "Lightspeed" : pack?.vendor ?? "";
-  const paid = packages.find(p => p.slug === url.searchParams.get("paid"));
+  const selectedPackage = packages.find(p => p.slug === url.searchParams.get("package"));
   const source = url.searchParams.get("source");
   const requestedProfile = url.searchParams.get("profile") ?? "";
-  const profile = ["XRECHNUNG", "FACTUR-X", "PEPPOL-BIS-3"].includes(requestedProfile) ? requestedProfile : "";
+  const profile = ["XRECHNUNG", "FACTUR-X", "PEPPOL-BIS-3", "EN16931"].includes(requestedProfile) ? requestedProfile : "";
   const rules = [...new Set((url.searchParams.get("errors") ?? "").split(",")
     .filter(code => /^[A-Z0-9-]{2,24}$/.test(code)))].slice(0, 5);
   const context = rules.length ? "Workbench • EN 16931 errors: " + rules.join(", ")
@@ -18,9 +18,9 @@ export function renderSetup(url: URL): string {
   const intake = `
     <section id="intake">
       <div>
-        <small>${paid ? paid.name : "Free redacted-sample setup check"}</small>
-        <h2>${paid ? "Send your project details" : "Tell us about your export"}</h2>
-        <p>We’ll review your requirements and follow up by email. Already paid? Include your Polar checkout ID so we can match the order.</p>
+        <small>Free redacted-sample setup check</small>
+        <h2>Tell us about your export</h2>
+        <p>We’ll review your requirements and confirm the scope and price by email before sending an invoice.</p>
         <p>We store this inquiry for follow-up. Replace names, addresses, tax IDs and bank details with fictitious values. Never include keys or passwords. <a href="/privacy">Privacy</a></p>
       </div>
       <form action="/api/v1/setup-intake" method="post">
@@ -30,9 +30,9 @@ export function renderSetup(url: URL): string {
         <label>Target formats<input required name="targetFormats" value="${escapeHtml(profile)}" placeholder="e.g. UBL, Factur-X" maxlength="160"></label>
         <label>Package<select name="packageInterest">
           <option value="unsure">Help me choose</option>
-          ${packages.map(p => `<option value="${p.slug}" ${p === paid ? "selected" : ""}>${p.name}</option>`).join("")}
+          ${packages.map(p => `<option value="${p.slug}" ${p === selectedPackage ? "selected" : ""}>${p.name}</option>`).join("")}
         </select></label>
-        <label>Checkout ID (optional)<input name="checkoutId" maxlength="160"></label>
+        <label>PO or reference number (optional)<input name="checkoutId" maxlength="160"></label>
         <label class="wide">Notes or redacted JSON/CSV (optional)<textarea name="sample" maxlength="4000" rows="4" spellcheck="false" placeholder="invoice_id,currency,total&#10;DEMO-01,EUR,120.00">${escapeHtml(context)}</textarea></label>
         <button class="wide">Send project details →</button>
         <output class="wide" role="status"></output>
@@ -60,6 +60,7 @@ article p{margin:0 0 12px;font-size:15px}.price{color:#425f5c;font-size:14px}.pr
 ul{border-top:1px solid #dde6e0;margin:18px 0;padding:10px 0 0;list-style:none;font-size:15px}
 li{position:relative;padding:5px 0 5px 24px}li:before{content:"✓";position:absolute;left:0;color:#08725c;font-weight:bold}
 .btn,button{margin-top:auto;text-align:center;background:#006852;color:white;border:0;border-radius:8px;padding:13px;font:650 16px system-ui;cursor:pointer}
+.btn{font-size:clamp(14px,1.4vw,16px);padding-inline:6px;text-wrap:balance}
 .btn:hover,button:hover{background:#104a43}.proof{text-align:center;margin:24px auto 38px;font-size:15px}
 #intake{grid-template-columns:1fr 2fr;gap:38px;background:#e2f2ec;margin:32px 0;scroll-margin:16px}
 form{grid-template-columns:repeat(2,minmax(0,1fr))}label{font-weight:600;font-size:14px}
@@ -72,7 +73,6 @@ aside{max-width:900px;margin:45px 0;font-size:15px}footer{border-top:1px solid #
 <nav><a class="brand" href="/"><img src="/icon.svg" width="30" height="30" alt="">ClearInvoice EU</a>
 <a href="/samples" data-ops-stage="proof_click" data-ops-context="setup:sample_pack">View samples</a><a href="#packages">Packages</a><a href="#intake">Send an export ↗</a></nav>
 <main>
-${paid ? intake : ""}
 <header><small>Done-for-you implementation</small>
 <h1>Turn your billing export into verified e-invoices.</h1>
 <p>We map your fields, check the output and deliver a reusable setup. Choose a one-time package or <a href="#intake">send a redacted sample</a> for help choosing.</p></header>
@@ -82,11 +82,11 @@ ${packages.map((p,i) => `<article>
 <h3>${p.name}</h3><p>${p.goal}</p>
 <div class="price"><b>$${p.usd}</b> one-time · ≈ €${p.eur}</div>
 <ul>${p.scope.map(s => `<li>${s}</li>`).join("")}</ul>
-<a class="btn" data-ops-upgrade data-ops-stage="upgrade_click" data-ops-context="setup:${p.slug}" href="${p.checkout}">Buy ${["Starter","Multi-Format","Integration"][i]} →</a>
+<a class="btn" data-select-package="${p.slug}" data-ops-stage="lead_intent" data-ops-context="setup:${p.slug}" href="#intake">Request ${["Starter","Multi-Format","Integration"][i]} invoice →</a>
 </article>`).join("")}
 </section>
-<p class="proof">Checkout through Polar in USD. Euro amounts are estimates. After payment, <a href="#intake">submit your project details</a>.</p>
-${paid ? "" : intake}
+<p class="proof">No upfront card checkout. Submit your project details or a redacted sample below — we confirm scope by email and issue a fixed-price B2B invoice (ACH / SEPA / wire) before work begins.</p>
+${intake}
 <aside><h2>Check the output before you buy</h2>
 <p><a href="/samples" data-ops-stage="proof_click" data-ops-context="setup:sample_pack">Download example invoices and validation reports</a>. Public demo samples use fictitious company identifiers for reproducibility.</p>
 <p><strong>German domestic B2B transactions</strong> · Businesses have had to be able to receive e-invoices since January 1, 2025. Mandatory issuance generally begins January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 for those at or below that threshold. Statutory exemptions apply, and qualifying EDI arrangements have transitional relief through 2027. <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Read the BMF guidance</a>.</p>
@@ -94,13 +94,17 @@ ${paid ? "" : intake}
 </aside>
 </main><footer><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
 <script>
-// The beacon’s document listener uses the checkout URL as context. Send the package context once.
-document.querySelectorAll("[data-ops-upgrade]").forEach(link => link.addEventListener("click", event => {
-  if (typeof window.PiStackOps?.track !== "function") return;
-  event.stopPropagation();
-  window.PiStackOps.track(link.dataset.opsStage, link.dataset.opsContext);
-}));
 const form = document.querySelector("form");
+document.querySelectorAll("[data-select-package]").forEach(link => link.addEventListener("click", event => {
+  event.preventDefault();
+  event.stopPropagation(); // Avoid a second event from the document-level beacon.
+  form.elements.packageInterest.value = link.dataset.selectPackage;
+  form.elements.company.focus({ preventScroll: true });
+  document.getElementById("intake").scrollIntoView({
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+  });
+  window.PiStackOps?.track?.(link.dataset.opsStage, link.dataset.opsContext);
+}));
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const button = form.querySelector("button");

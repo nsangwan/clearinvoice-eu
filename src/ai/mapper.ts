@@ -450,7 +450,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
     profile: (obj.profile as InvoiceProfile) ?? profile,
     ...(typeof obj.sourceCustomizationId === "string" ? { sourceCustomizationId: obj.sourceCustomizationId } : {}),
     invoiceNumber: String(
-      obj.invoiceNumber ?? obj.invoice_number ?? obj.number ?? obj.id ?? ""
+      obj.invoiceNumber ?? obj.invoice_number ?? obj.invoice_id ?? obj.number ?? obj.id ?? ""
     ).trim(),
     issueDate: toIsoDate(obj.issueDate ?? obj.issue_date ?? obj.date),
     ...(obj.actualDeliveryDate ? { actualDeliveryDate: String(obj.actualDeliveryDate).trim() } : {}),
@@ -468,7 +468,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
       ? { orderReference: String(obj.orderReference ?? obj.poNumber ?? obj.po_number).trim() }
       : {}),
     seller: {
-      name: String(sellerSrc.name ?? obj.sellerName ?? "").trim(),
+      name: String(sellerSrc.name ?? obj.sellerName ?? obj.seller_name ?? "").trim(),
       ...(sellerSrc.tradingName ? { tradingName: String(sellerSrc.tradingName) } : {}),
       ...(sellerSrc.legalRegistrationId ?? sellerSrc.siret ?? sellerSrc.siren
         ? {
@@ -532,7 +532,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
         : {}),
     },
     buyer: {
-      name: String(buyerSrc.name ?? obj.buyerName ?? "").trim(),
+      name: String(buyerSrc.name ?? obj.buyerName ?? obj.buyer_name ?? "").trim(),
       ...(buyerSrc.legalRegistrationId ?? buyerSrc.siret ?? buyerSrc.siren
         ? {
             legalRegistrationId: String(

@@ -278,6 +278,10 @@ const routes = {
       }
 
       // 1A. Brand icon (MCP Registry `icons`, directories, favicon)
+      if (method === "GET" && pathname === "/icon-400.png") {
+        return env.ASSETS.fetch(request);
+      }
+
       if (method === "GET" && (pathname === CLEARINVOICE_ICON_PATH || pathname === "/favicon.svg")) {
         return withCors(
           new Response(CLEARINVOICE_ICON_SVG, {

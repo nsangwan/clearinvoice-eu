@@ -1,4 +1,7 @@
-import { env } from "cloudflare:workers";
+/// <reference types="vite/client" />
+import readme from "../README.md?raw";
+import install from "../llms-install.md?raw";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { mapMessyInputToEn16931, SAMPLE_STRIPE_INVOICE_JSON } from "../src/ai";
 import { handleMcpPostJsonRpc, MCP_TOOLS_CATALOG } from "../src/mcp/server";
@@ -89,4 +92,64 @@ it("summarizes a repeated rule and business term once while preserving both line
   expect(data.repairHint.missingOrInvalidFields).toEqual([
     { ruleId: "BR-25", btCode: "BT-153", message: data.report.errors[0].message },
   ]);
+});
+
+describe("hosted MCP installation", () => {
+  const endpoint = "https://clearinvoice.pistacks.com/mcp";
+  const lookup = { name: "explain_schematron_error", arguments: { ruleOrError: "BR-02" } };
+
+  async function rpc(method: string, params = {}, headers = {}) {
+    return exports.default.fetch(endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+  }
+
+  it.each([
+    ["README.md", readme, { type: "http" }],
+    ["llms-install.md", install, { type: "streamableHttp", disabled: false, autoApprove: [] }],
+  ] as const)("provides a usable anonymous config in %s", (_, markdown, options) => {
+    expect(markdown).not.toMatch(/workers\.dev/i);
+    const configs = [...markdown.matchAll(/```json\s+([\s\S]*?)```/g)].map(match => JSON.parse(match[1]));
+    expect(configs).toEqual([{ mcpServers: { "clearinvoice-eu": { ...options, url: endpoint } } }]);
+  });
+
+  async function quota(headers = {}) {
+    const res = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/quota", { headers });
+    expect(res.status).toBe(200);
+    return (await res.json() as any).quota;
+  }
+
+  async function verifyLookup(headers = {}) {
+    const before = await quota(headers);
+    const response = await rpc("tools/call", lookup, headers);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      result: { isError: false, structuredContent: { ruleId: "BR-02", btCode: "BT-1" } },
+    });
+    expect(await quota(headers)).toMatchObject({ workspaceId: before.workspaceId, quotaUsed: before.quotaUsed });
+    return before;
+  }
+
+  it("initializes anonymously, lists three tools and explains BR-02 for zero units", async () => {
+    expect(await (await rpc("initialize")).json()).toMatchObject({ result: { serverInfo: { name: "clearinvoice-eu-mcp" } } });
+    const { result } = await (await rpc("tools/list")).json() as any;
+    expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([validate, map, lookup.name]);
+    expect(result.tools[1].description).toContain('"invoice_id":"0007"');
+    expect(await verifyLookup()).toMatchObject({ quotaLimit: 25 });
+  });
+
+  it("accepts a provisioned bearer and rejects a wrong secret for the same workspace", async () => {
+    const workspaceId = "ws_clinetest01";
+    const res = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/keys", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId, label: "Cline test" }),
+    });
+    const { apiKey } = await res.json() as { apiKey: string };
+    expect(await verifyLookup({ Authorization: `Bearer ${apiKey}` })).toMatchObject({ workspaceId });
+    const wrong = apiKey.slice(0, -1) + (apiKey.endsWith("0") ? "1" : "0");
+    const rejected = await rpc("tools/call", lookup, { Authorization: `Bearer ${wrong}` });
+    expect(rejected.status).toBe(401);
+    expect(await rejected.json()).toMatchObject({ error: { code: -32001 } });
+  });
 });

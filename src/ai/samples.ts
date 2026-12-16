@@ -208,3 +208,9 @@ export const SAMPLE_BROKEN_XRECHNUNG_XML = `<?xml version="1.0" encoding="UTF-8"
     </cac:Price>
   </cac:InvoiceLine>
 </Invoice>`;
+
+export const GENERIC_JSON_EXAMPLE = {
+  invoice_id: "0007", issue_date: "2026-12-01", currency: "USD",
+  seller_name: "Demo", buyer_name: "Client",
+  lines: [{ name: "Hosting", quantity: 1, unit_price: 50, tax_rate: 19 }],
+};

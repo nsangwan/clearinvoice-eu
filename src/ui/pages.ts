@@ -4,6 +4,7 @@
  */
 
 import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } from "../distribution";
+import { GENERIC_JSON_EXAMPLE } from "../ai/samples";
 import { escapeHtml, setupCheckLink } from "./html";
 
 function renderShell(params: {
@@ -269,6 +270,8 @@ export function renderDocsPage(origin: string): string {
 
       <h2>2. Auto-Map Messy ERP / Stripe / Shopify Payloads (3-Turn Verifier)</h2>
       <p><code>POST /api/v1/map</code> normalizes human units (<code>"hours"</code> → <code>"HUR"</code>, <code>"pieces"</code> → <code>"C62"</code>), converts Stripe integer cents, runs up to 3 self-correction turns against <code>validateInvoice</code>, and returns remaining human-input gaps without hallucinating VAT IDs or IBANs.</p>
+      <p>For generic JSON, pass an object like this as <code>input</code> to REST or <code>map_and_compile_einvoice</code>. Quote invoice IDs to preserve leading zeros. Add the remaining fields required by your profile before compiling.</p>
+      <pre><code>${escapeHtml(JSON.stringify(GENERIC_JSON_EXAMPLE, null, 2))}</code></pre>
       <pre><code>curl -X POST ${escapeHtml(origin)}/api/v1/map \\
   -H "Authorization: Bearer ci_live_&lt;workspace&gt;_&lt;secret&gt;" \\
   -H "Content-Type: application/json" \\

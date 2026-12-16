@@ -1,3 +1,4 @@
+import { CLEARINVOICE_ICON_SVG } from "../src/ui/icon";
 import samples from "../src/ui/vendor-samples.json";
 import { describe, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
@@ -378,7 +379,19 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     const res = await exports.default.fetch("https://clearinvoice.example/icon.svg");
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("image/svg+xml");
-    expect(await res.text()).toContain("<svg");
+    expect(await res.text()).toBe(CLEARINVOICE_ICON_SVG);
+  });
+
+  it("serves the 400×400 marketplace PNG", async () => {
+    const res = await exports.default.fetch("https://clearinvoice.example/icon-400.png");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("image/png");
+    const bytes = await res.arrayBuffer();
+    expect([...new Uint8Array(bytes, 0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]);
+    expect(new TextDecoder().decode(bytes.slice(12, 16))).toBe("IHDR");
+    const view = new DataView(bytes);
+    expect(view.getUint32(16)).toBe(400);
+    expect(view.getUint32(20)).toBe(400);
   });
 
   it("39. executes MCP tools/call for map_and_compile_einvoice, validate_en16931_invoice, and explain_schematron_error", async () => {
@@ -786,17 +799,21 @@ describe("Implementation sales and funnel integrity", () => {
       expect(link).toContain('data-ops-context="setup:sample_pack"');
       expect(link).not.toMatch(/data-ops-upgrade|lead_intent|upgrade_click/);
     }
-    const links = html.match(/<a [^>]*href="https:\/\/buy\.polar\.sh\/[^>]+>/g) ?? [];
-    expect(links).toHaveLength(3);
-    for (const [index, slug] of ["starter", "multi-format", "automated"].entries()) {
-      expect(links[index]).toContain("data-ops-upgrade");
-      expect(links[index]).toContain('data-ops-stage="upgrade_click"');
-      expect(links[index]).toContain(`data-ops-context="setup:${slug}"`);
-    }
     expect(html).not.toContain("data-plan");
     expect(html.match(/addEventListener\("click"/g)).toHaveLength(1);
-    expect(html.match(/\.track\(/g)).toHaveLength(1);
-    expect(html).toMatch(/event\.stopPropagation\(\);\s*window\.PiStackOps\.track\(link\.dataset\.opsStage, link\.dataset\.opsContext\)/);
+    expect(html.match(/\.track\?\.\(/g)).toHaveLength(1);
+    expect(html).toContain("event.stopPropagation()");
+    expect(html).toContain("window.PiStackOps?.track?.(link.dataset.opsStage, link.dataset.opsContext)");
+    expect(html).toContain("form.elements.packageInterest.value = link.dataset.selectPackage");
+  });
+
+  it.each([
+    ["source=workbench_pass", "0 EN 16931 errors"],
+    ["source=workbench&errors=BR-02", "EN 16931 errors: BR-02"],
+  ])("prefills EN16931 for %s", async (query, context) => {
+    const html = await (await exports.default.fetch(origin + "/setup?" + query + "&profile=EN16931#intake")).text();
+    expect(html).toContain('name="targetFormats" value="EN16931"');
+    expect(html).toContain(`>Workbench • ${context}</textarea>`);
   });
 
   it("prefills intake with only supported profiles and up to five safe rule IDs", async () => {
@@ -845,10 +862,10 @@ describe("Implementation sales and funnel integrity", () => {
   it.each([
     ["freshbooks", "FreshBooks"], ["exact-online", "Exact Online"],
     ["woocommerce", "WooCommerce"], ["lightspeed", "Lightspeed"],
-  ])("prefills the billing system for %s and preserves Polar checkouts", async (slug, name) => {
+  ])("prefills the billing system for %s", async (slug, name) => {
     const html = await (await exports.default.fetch(origin + "/setup?vendor=" + slug)).text();
     expect(html).toContain(`name="billingSystem" value="${name}"`);
-    expect(html.match(/href="https:\/\/buy\.polar\.sh\/polar_cl_/g)).toHaveLength(3);
+    expect(html).not.toMatch(/polar/i);
   });
 
   it.each(["unknown-export", "person@example.org", '"><script>alert(99)</script>', "__proto__"])(
@@ -858,7 +875,7 @@ describe("Implementation sales and funnel integrity", () => {
       expect(html).not.toContain(value);
     });
 
-  it("serves all Polar links, HEAD and paid intake before packages", async () => {
+  it("serves HEAD and routes each package to invoice intake", async () => {
     const get = (path: string, method = "GET") => exports.default.fetch(origin + path, { method });
     const head = await get("/setup", "HEAD");
     expect(head.status).toBe(200);
@@ -866,26 +883,30 @@ describe("Implementation sales and funnel integrity", () => {
     const page = await get("/setup");
     expect(page.status).toBe(200);
     const html = await page.text();
-    for (const code of ["h4PTU7Oznpvet58AyscD6tGgZPGPhdchiWlQN3nuIum", "i4GYE70PKIjFQ0RIGSsOLGhHDsTbycU1yFRI64f1DJE", "UkD5bcWYgNbJNO1fW8Lt12HlQ0xA11MiTLONF3jECp6"]) {
-      expect(html).toContain("https://buy.polar.sh/polar_cl_" + code);
-    }
+    expect(html).not.toMatch(/polar|data-ops-upgrade|upgrade_click/i);
+    expect(html).toContain('PO or reference number (optional)<input name="checkoutId"');
+    expect(html).toContain("fixed-price B2B invoice (ACH / SEPA / wire)");
+    const links = html.match(/<a [^>]*data-select-package="[^"]+"[^>]*>/g);
+    expect(links).toHaveLength(3);
     for (const plan of ["starter", "multi-format", "automated"]) {
-      const paid = await (await get("/setup?paid=" + plan)).text();
-      expect(paid.indexOf("<form")).toBeLessThan(paid.indexOf("<article"));
-      expect(paid).toContain(`value="${plan}" selected`);
+      const link = links?.find(tag => tag.includes(`data-select-package="${plan}"`));
+      expect(link).toContain('href="#intake"');
+      expect(link).toContain(`data-ops-stage="lead_intent" data-ops-context="setup:${plan}"`);
+      const selected = await (await get("/setup?package=" + plan)).text();
+      expect(selected).toContain(`value="${plan}" selected`);
+      expect(selected).not.toMatch(/polar/i);
     }
     for (const path of ["/", "/white-label", "/llms.txt", "/sitemap.xml"]) {
       expect(await (await get(path)).text()).toContain("/setup");
     }
   });
 
-  it("leaves intake attribution to the server on both setup forms", async () => {
-    for (const path of ["/setup", "/setup?paid=starter"]) {
+  it("leaves intake attribution to the server on form submission", async () => {
+    for (const path of ["/setup", "/setup?package=starter"]) {
       const html = await (await exports.default.fetch(origin + path)).text();
       const form = html.match(/<form[^>]*>[\s\S]*?<\/form>/)?.[0];
       expect(form).toContain("<button");
       expect(form).not.toContain("data-ops-");
-      expect(html).not.toContain("lead_intent");
     }
   });
 
@@ -932,7 +953,7 @@ describe("Implementation sales and funnel integrity", () => {
     } finally { mock.mockRestore(); }
   });
 
-  it("validates, persists and rate limits intake without counting rejected or paid submissions", async () => {
+  it("validates, persists and rate limits intake without counting rejected submissions or those with a reference", async () => {
     const submit = (data: object) => post(intakePath, data, { "CF-Connecting-IP": "192.0.2.47" });
     const data = { ...inquiry, checkoutId: "demo" };
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());

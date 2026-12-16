@@ -10,7 +10,7 @@ import {
   validateInvoice,
   validateXmlRoundTrip,
 } from "../engine";
-import { mapMessyInputToEn16931 } from "../ai";
+import { GENERIC_JSON_EXAMPLE, mapMessyInputToEn16931 } from "../ai";
 import { QuotaCheckResult } from "../billing/ledger-do";
 import { OPS_APP, OpsEventPayload, sanitizeOpsMessage } from "../opsTelemetry";
 
@@ -58,7 +58,7 @@ export const MCP_TOOLS_CATALOG = [
     name: "map_and_compile_einvoice",
     title: "Map messy invoice data and compile UBL, CII or Factur-X PDF",
     description:
-      "Map Stripe, Shopify or ERP JSON, CSV or invoice text to EN 16931 and compile UBL, CII or Factur-X PDF/A-3. Check validation.valid before using artifacts and review humanInputGaps for missing fields.",
+      `Map Stripe, Shopify or ERP JSON, CSV or invoice text to EN 16931 and compile UBL, CII or Factur-X PDF/A-3. Check validation.valid before using artifacts and review humanInputGaps for missing fields. Minimal input example: ${JSON.stringify(GENERIC_JSON_EXAMPLE)}`,
     inputSchema: {
       type: "object",
       properties: {
