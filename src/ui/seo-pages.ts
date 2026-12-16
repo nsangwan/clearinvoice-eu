@@ -1374,9 +1374,7 @@ const vendorStyles = `
   }
 `;
 
-export function renderWhiteLabelPage(env: Env, origin: string): string {
-  const polarCheckoutUrl = env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+export function renderWhiteLabelPage(origin: string): string {
   const pilot = "/setup?package=white-label-pilot#intake";
   const vendors = Object.keys(vendorSamples);
   const bodyHtml = `
@@ -1441,7 +1439,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
         <h2>Pro API</h2>
         <strong>$49/mo</strong>
         <p>Self-serve access for one workspace with 10,000 validations or compilations per month across REST and MCP.</p>
-        <a class="cta-btn cta-dark" href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="whitelabel:polar_pro">Subscribe via Polar →</a>
+        <a class="cta-btn cta-dark" href="/pricing">View Pro pricing →</a>
       </div>
     </section>`;
   const inlineScript = `
@@ -1504,7 +1502,7 @@ export function renderWhiteLabelPage(env: Env, origin: string): string {
       { question: "How can we verify the results?",
         answer: "Open a vendor sample to download the invoice files and validation report. You can rerun KoSIT on the XML files and Mustang-CLI on the PDFs." },
     ],
-    polarCheckoutUrl, supportEmail: "hello@pistacks.com", bodyHtml, inlineScript,
+    polarCheckoutUrl: CLEARINVOICE_CANONICAL_ORIGIN + "/pricing", supportEmail: "hello@pistacks.com", bodyHtml, inlineScript,
   });
 }
 

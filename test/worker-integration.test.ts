@@ -837,6 +837,9 @@ describe("Implementation sales and funnel integrity", () => {
   it("gates contextual setup and API links on own-data results", async () => {
     const html = await (await exports.default.fetch(origin + "/")).text();
     expect(html).toMatch(/<a [^>]*href="\/setup"[^>]*>Implementation<\/a>/);
+    for (const id of ["error-setup", "pass-setup"]) {
+      expect(html).toContain(`<a id="${id}" href="/setup#intake"`);
+    }
     for (const context of ["error_to_setup", "pass_to_setup"]) {
       expect(html).toContain(`data-ops-stage="lead_intent" data-ops-context="workbench_own_data_${context}"`);
     }
@@ -853,16 +856,28 @@ describe("Implementation sales and funnel integrity", () => {
     expect(html.indexOf('id="pass-offer"')).toBeGreaterThan(html.indexOf('id="dl-cii-btn"'));
   });
 
-  it("puts paste and upload before all three demo presets", async () => {
+  it("stacks full-width line items without clipping and keeps all inspector tabs visible", async () => {
     const html = await (await exports.default.fetch(origin + "/")).text();
+    const stacked = html.slice(html.indexOf("@container ("), html.indexOf(".totals-box {"));
+    expect(stacked).toMatch(/table\.data-table caption\s*\{[^}]*display: block;[^}]*inline-size: 100%;[^}]*width: 100%;/);
+    expect(stacked).toMatch(/\.table-wrapper\s*\{[^}]*overflow-y: visible;[^}]*max-block-size: none;/);
+    expect(html).toMatch(/\.tablist\s*\{[^}]*flex-wrap: wrap;/);
+    expect(html).toMatch(/\[role="tab"\]\s*\{[^}]*min-block-size: 48px;/);
+    const tabs = [...html.matchAll(/<button [^>]*role="tab"[^>]*>(.*?)<\/button>/g)];
+    expect(tabs.map(tab => tab[1])).toEqual(["Fields &amp; Lines", "Verifier &amp; Gaps", "XML Preview"]);
+  });
+
+  it("puts primary upload and three sample choices above the editable payload", async () => {
+    const html = await (await exports.default.fetch(origin + "/")).text();
+    const upload = html.indexOf('id="file-upload-input"');
     const grid = html.indexOf('class="sample-grid"');
-    for (const id of ["raw-payload-input", "file-upload-input"]) {
-      const position = html.indexOf(`id="${id}"`);
-      expect(position).toBeGreaterThan(0);
-      expect(position).toBeLessThan(grid);
-    }
+    const payload = html.indexOf('id="raw-payload-input"');
+    expect(upload).toBeGreaterThan(0);
+    expect(html.slice(upload, grid)).toMatch(/<label for="file-upload-input" class="btn btn-primary upload-action">\s*Upload invoice file \(JSON \/ CSV \/ XML\)/);
+    expect(grid).toBeGreaterThan(upload);
+    expect(payload).toBeGreaterThan(grid);
     for (const sample of ["stripe", "shopify", "broken-xml"]) {
-      expect(html.indexOf(`id="sample-${sample}-btn"`)).toBeGreaterThan(grid);
+      expect(html.slice(grid, payload)).toContain(`id="sample-${sample}-btn"`);
     }
   });
 

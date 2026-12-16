@@ -8,6 +8,7 @@ import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } fr
 import { escapeHtml } from "./html";
 
 export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): string {
+  const localPreview = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname);
   const initialSamplesJson = JSON.stringify({
     stripe: SAMPLE_STRIPE_INVOICE_JSON,
     shopify: SAMPLE_SHOPIFY_B2B_ORDER_JSON,
@@ -64,7 +65,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
     }
-    .visually-hidden:where(:not(:focus-within, :active)) {
+    .visually-hidden {
       position: absolute !important;
       clip-path: inset(50%) !important;
       overflow: hidden !important;
@@ -236,7 +237,18 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       color: var(--muted);
     }
 
-    /* Sample Loader Grid */
+    .upload-action {
+      inline-size: 100%;
+      align-items: center;
+      text-align: center;
+      font-weight: 700;
+    }
+    #file-upload-input:focus-visible + .upload-action {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+    #sample-heading { margin: 1rem 0 0.5rem; font-size: 0.875rem; font-weight: 600; }
+
     .sample-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -326,7 +338,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 0.82rem;
       line-height: 1.45;
-      min-block-size: 15.5rem;
+      min-block-size: 6rem;
       resize: vertical;
     }
     :is(:user-invalid, .user-invalid-fallback) {
@@ -506,18 +518,19 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     /* Accessible Tabs (Modern Web Guidance 'tabs') */
     .tablist {
       display: flex;
-      overflow-x: auto;
+      flex-wrap: wrap;
       border-block-end: 1px solid var(--border);
       margin-block-end: 1rem;
       gap: 0.25rem;
     }
     [role="tab"] {
-      flex: none;
+      flex: 1 1 5rem;
+      text-wrap: balance;
       position: relative;
       appearance: none;
       background: transparent;
       border: 0;
-      padding: 0.65rem 0.9rem;
+      padding: 0.5rem 0.25rem;
       font: inherit;
       font-size: 0.84rem;
       font-weight: 600;
@@ -548,11 +561,15 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     @media (width < 640px) {
       .editor-grid { grid-template-columns: 1fr; }
     }
+    .term {
+      color: var(--muted);
+      font-size: 0.72rem;
+      font-weight: 400;
+      white-space: nowrap;
+    }
     .section-label {
-      font-size: 0.78rem;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
+      font-size: 0.95rem;
+      font-weight: 700;
       color: var(--accent);
       margin: 0.9rem 0 0.5rem;
       border-block-end: 1px solid var(--border);
@@ -560,26 +577,29 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
 
     /* Responsive Data Table (Modern Web Guidance 'responsive-table' with @container) */
+    #field-editor-form { container-type: inline-size; }
     .table-wrapper {
       overflow: auto;
       max-inline-size: 100%;
       max-block-size: min(420px, 75vh);
-      container-type: inline-size;
       border: 1px solid var(--border);
       border-radius: 0.5rem;
       margin-block-end: 0.9rem;
     }
     table.data-table {
       inline-size: 100%;
+      table-layout: fixed;
       border-collapse: separate;
       border-spacing: 0;
       font-size: 0.82rem;
       font-variant-numeric: tabular-nums;
     }
     table.data-table caption {
+      caption-side: top;
+      color: var(--muted);
       text-align: start;
       padding: 0.6rem 0.85rem;
-      font-weight: 700;
+      font-weight: 400;
       background: var(--surface-alt);
       border-block-end: 1px solid var(--border);
     }
@@ -588,31 +608,64 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       inset-block-start: 0;
       z-index: 1;
     }
+    table.data-table thead th:first-child { width: 3rem; }
+    table.data-table thead th:nth-child(3),
+    table.data-table thead th:nth-child(4),
+    table.data-table thead th:nth-child(6) { width: 4.5rem; }
+    table.data-table thead th:nth-child(5),
+    table.data-table thead th:nth-child(7) { width: 5.75rem; }
+    table.data-table .term { display: block; }
     table.data-table thead th {
       background: #f1f5f9;
-      padding: 0.6rem 0.75rem;
+      padding: 0.6rem 0.35rem;
       text-align: start;
       font-weight: 700;
       border-block-end: 1px solid var(--border);
     }
     table.data-table tbody th,
     table.data-table tbody td {
-      padding: 0.55rem 0.75rem;
+      padding: 0.55rem 0.35rem;
       border-block-end: 1px solid #eaecf0;
       background: var(--surface);
       vertical-align: middle;
+      overflow-wrap: anywhere;
     }
     table.data-table tbody th {
       position: sticky;
       inset-inline-start: 0;
       font-weight: 700;
     }
-    table.data-table input.cell-input {
+    table.data-table .cell-input {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
       min-block-size: 38px;
-      padding: 0.3rem 0.45rem;
+      padding: 0.3rem 0.4rem;
       font-size: 0.84rem;
+      font-variant-numeric: tabular-nums;
     }
-    @container (width < 580px) {
+    table.data-table textarea {
+      field-sizing: content;
+      resize: vertical;
+    }
+    @container (width < 43rem) {
+      .table-wrapper {
+        overflow-x: visible;
+        overflow-y: visible;
+        max-block-size: none;
+        max-height: none;
+      }
+      table.data-table caption {
+        display: block;
+        inline-size: 100%;
+        width: 100%;
+        text-align: left;
+        margin-bottom: 10px;
+      }
+      table.data-table .cell-input {
+        min-block-size: 44px;
+        font-size: 1rem;
+      }
       table.data-table, table.data-table thead, table.data-table tbody, table.data-table tr, table.data-table th, table.data-table td {
         display: block;
       }
@@ -623,25 +676,17 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         border-radius: 0.45rem;
       }
       table.data-table tbody th {
-        position: sticky;
-        inset-block-start: 0;
-        z-index: 2;
+        position: static;
         background: #f1f5f9;
       }
-      table.data-table {
-        --label-2: "Item Name (BT-153)";
-        --label-3: "Qty (BT-129)";
-        --label-4: "Unit (BT-130)";
-        --label-5: "Net Price (BT-146)";
-        --label-6: "VAT (BT-151/152)";
-        --label-7: "Line Net (BT-131)";
+      table.data-table tbody th::before { content: "Line "; }
+      table.data-table tbody td { padding: 0.5rem 0.75rem; }
+      table.data-table td::before {
+        content: attr(data-label);
+        display: block;
+        margin-bottom: 0.25rem;
+        font-weight: 600;
       }
-      table.data-table td:nth-child(2)::before { content: var(--label-2) ": "; font-weight: 700; }
-      table.data-table td:nth-child(3)::before { content: var(--label-3) ": "; font-weight: 700; }
-      table.data-table td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 700; }
-      table.data-table td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 700; }
-      table.data-table td:nth-child(6)::before { content: var(--label-6) ": "; font-weight: 700; }
-      table.data-table td:nth-child(7)::before { content: var(--label-7) ": "; font-weight: 700; }
     }
 
     /* Totals Card & Compiler Download Grid */
@@ -774,14 +819,29 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       </div>
 
       <form id="mapper-form" action="/api/v1/map" method="POST" aria-labelledby="input-pane-heading">
+        <input type="file" id="file-upload-input" name="payload_file" accept=".json,.xml,.csv,.txt" class="visually-hidden">
+        <label for="file-upload-input" class="btn btn-primary upload-action">
+          Upload invoice file (JSON / CSV / XML)
+        </label>
+        <p id="sample-heading">Try a sample without using your free checks</p>
+        <div class="sample-grid" role="group" aria-labelledby="sample-heading">
+          <button type="button" class="btn" id="sample-stripe-btn">
+            <span class="btn-title">Stripe invoice</span>
+            <span class="btn-desc">Services billed by the hour</span>
+          </button>
+          <button type="button" class="btn" id="sample-shopify-btn">
+            <span class="btn-title">Shopify order</span>
+            <span class="btn-desc">Cross-border sale with shipping</span>
+          </button>
+          <button type="button" class="btn" id="sample-broken-xml-btn">
+            <span class="btn-title">Load sample with errors</span>
+            <span class="btn-desc">Find a €0.04 VAT gap in XRechnung XML</span>
+          </button>
+        </div>
         <div class="field">
           <div class="dropzone-bar">
-            <label for="raw-payload-input">Invoice</label>
+            <label for="raw-payload-input">Paste or edit invoice data</label>
             <button type="button" class="chip-btn" id="clear-sample-btn" hidden>Clear sample</button>
-            <label for="file-upload-input" class="chip-btn" style="margin:0;display:inline-flex;align-items:center;">
-              Upload file
-            </label>
-            <input type="file" id="file-upload-input" name="payload_file" accept=".json,.xml,.csv,.txt" class="visually-hidden">
           </div>
           <span id="raw-payload-hint" class="hint">We process your invoice in memory and never store it.</span>
           <textarea
@@ -797,7 +857,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </div>
 
         <fieldset class="profile-group">
-          <legend>Target European Compliance Mandate Profile (BT-24)</legend>
+          <legend>Invoice format <small class="term">BT-24</small></legend>
           <div class="profile-options">
             <div class="radio-card">
               <input type="radio" id="prof-facturx" name="profile" value="FACTUR-X" checked>
@@ -831,33 +891,17 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </fieldset>
 
         <button type="submit" id="run-map-btn" class="btn btn-primary" style="inline-size:100%;">
-          <span class="btn-title">Map &amp; Verify Payload Against EN 16931 (Up to 3 Self-Correction Turns)</span>
-          <span class="btn-desc">Normalizes UN/ECE units &amp; ISO codes, reconciles penny totals, and updates the verification badge on the right</span>
+          <span class="btn-title">Check invoice against EN 16931</span>
+          <span class="btn-desc">Standardize units and codes, then check VAT and totals.</span>
         </button>
       </form>
-
-      <p><strong>Try a sample invoice</strong></p>
-      <div class="sample-grid" role="group" aria-label="One-click real-world invoice sample loaders">
-        <button type="button" class="btn" id="sample-stripe-btn">
-          <span class="btn-title">Load Messy Stripe Invoice JSON</span>
-          <span class="btn-desc">Converts cent integers &amp; "hours" units into Factur-X EN 16931</span>
-        </button>
-        <button type="button" class="btn" id="sample-shopify-btn">
-          <span class="btn-title">Load Shopify B2B Order JSON</span>
-          <span class="btn-desc">Maps DE→NL order, country names &amp; freight charges into Peppol</span>
-        </button>
-        <button type="button" class="btn" id="sample-broken-xml-btn">
-          <span class="btn-title">Load Broken XRechnung XML</span>
-          <span class="btn-desc">Exposes a 0.04 EUR VAT drift, bad IBAN Mod-97 &amp; missing phone</span>
-        </button>
-      </div>
 
       <!-- Conversational AI Steering Bar -->
       <div class="steering-box">
         <form id="steer-form" action="/api/v1/steer" method="POST" aria-labelledby="steer-heading">
           <div class="field" style="margin-block-end:0.5rem;">
-            <label id="steer-heading" for="steer-input">2. Steer Structured Invoice in Plain English</label>
-            <span id="steer-hint" class="hint">Describe tax, routing, SIRET, Leitweg-ID, IBAN, or line unit edits; ClearInvoice mutates the EN 16931 model and re-verifies every rule immediately.</span>
+            <label id="steer-heading" for="steer-input">2. Describe an invoice change</label>
+            <span id="steer-hint" class="hint">Type an instruction or choose an example to apply it and check the invoice again.</span>
             <div class="preset-chips" role="group" aria-label="One-click steering instruction presets">
               <button type="button" class="chip-btn" data-steer="Apply 20% French TVA, add Buyer Chorus Pro SIRET 73282932000074, and convert line 2 units to hours">
                 Apply 20% French TVA + Buyer SIRET 73282932000074 + Line 2 Hours
@@ -876,12 +920,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
               required
               enterkeyhint="send"
               aria-describedby="steer-hint"
-              value="Apply 20% French TVA, add Buyer Chorus Pro SIRET 73282932000074, and convert line 2 units to hours"
+              placeholder="e.g. Set VAT to 20%"
             >
           </div>
           <button type="submit" id="run-steer-btn" class="btn btn-dark" style="inline-size:100%;">
-            <span class="btn-title">Apply Steering Instruction &amp; Re-Verify EN 16931 Math</span>
-            <span class="btn-desc">Mutates the live structured invoice on the right and runs deterministic rule checks</span>
+            <span class="btn-title">Apply change &amp; verify invoice</span>
           </button>
         </form>
       </div>
@@ -890,8 +933,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     <!-- RIGHT PANE: Deterministic Verification Badge, Rule Cards, Interactive Field Editor & 1-Click Compilers -->
     <section class="pane" aria-labelledby="output-pane-heading">
       <div class="pane-header">
-        <h2 id="output-pane-heading">3. Deterministic EN 16931 Verification Proof &amp; Compliant Artifacts</h2>
-        <p>Inspect penny-exact rule verification, edit canonical BT fields directly, and compile Factur-X PDF/A-3, Peppol UBL 2.1, or XRechnung CII XML.</p>
+        <h2 id="output-pane-heading">3. Review and download your invoice</h2>
+        <p>Review errors, edit invoice details and download Factur-X PDF/A-3, Peppol UBL 2.1, or XRechnung CII XML.</p>
       </div>
 
       <!-- Live Verification Banner -->
@@ -902,7 +945,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </div>
         <button type="button" id="quick-repair-btn" class="btn" hidden>
           <span class="btn-title">Repair Penny Arithmetic &amp; Normalize Codes</span>
-          <span class="btn-desc">Recomputes BG-23 VAT buckets &amp; BG-22 totals to exact cent</span>
+          <span class="btn-desc">Recalculate VAT and invoice totals</span>
         </button>
       </div>
 
@@ -927,7 +970,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       <aside class="result-offer" id="error-offer" hidden aria-labelledby="error-summary">
         <strong id="error-summary"></strong>
         <p>Fix the fields below and validate again, or ask us to map your export. The setup form carries over the rule IDs without sending your invoice.</p>
-        <a id="error-setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_error_to_setup">Request a free setup check →</a>
+        <a id="error-setup" href="/setup#intake" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_error_to_setup">Request a free setup check →</a>
       </aside>
 
       <!-- Rule Error / Warning Cards -->
@@ -947,129 +990,129 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       <!-- Totals Summary Strip -->
       <div class="totals-box" aria-label="Canonical BG-22 Monetary Summation">
         <div class="tot-metric">
-          <span>Line Net Sum (BT-106)</span>
+          <span>Line Net Sum <small class="term">BT-106</small></span>
           <strong id="tot-line-net">0.00 EUR</strong>
         </div>
         <div class="tot-metric">
-          <span>Tax Exclusive (BT-109)</span>
+          <span>Tax Exclusive <small class="term">BT-109</small></span>
           <strong id="tot-tax-excl">0.00 EUR</strong>
         </div>
         <div class="tot-metric">
-          <span>Total VAT (BT-110)</span>
+          <span>Total VAT <small class="term">BT-110</small></span>
           <strong id="tot-vat">0.00 EUR</strong>
         </div>
         <div class="tot-metric">
-          <span>Amount Due (BT-115)</span>
+          <span>Amount Due <small class="term">BT-115</small></span>
           <strong id="tot-payable">0.00 EUR</strong>
         </div>
       </div>
 
       <!-- Accessible Tablist -->
       <div class="tablist" role="tablist" aria-label="Canonical EN 16931 invoice inspector views">
-        <button type="button" role="tab" id="tab-editor" aria-selected="true">Interactive BT Field &amp; Line Editor</button>
-        <button type="button" role="tab" id="tab-turns" aria-selected="false">Verifier Turns &amp; Human-Input Gaps</button>
-        <button type="button" role="tab" id="tab-xml" aria-selected="false">Live Compiled UBL &amp; CII XML Preview</button>
+        <button type="button" role="tab" id="tab-editor" aria-selected="true">Fields &amp; Lines</button>
+        <button type="button" role="tab" id="tab-turns" aria-selected="false" tabindex="-1">Verifier &amp; Gaps</button>
+        <button type="button" role="tab" id="tab-xml" aria-selected="false" tabindex="-1">XML Preview</button>
       </div>
 
       <!-- Panel 1: Interactive BT Field Editor -->
       <div role="tabpanel" id="panel-editor" aria-labelledby="tab-editor">
         <div class="tabpanel-inner">
           <form id="field-editor-form" action="/api/v1/validate" method="POST" aria-label="Canonical EN 16931 Business Term Field Editor">
-            <div class="section-label">Document Header &amp; Routing (BG-1 / BT-1..BT-10)</div>
+            <div class="section-label">Invoice Details <small class="term">BG-1 / BT-1..BT-10</small></div>
             <div class="editor-grid">
               <div class="field">
-                <label for="ed-invoice-number">Invoice Number (BT-1) *</label>
+                <label for="ed-invoice-number">Invoice Number <small class="term">BT-1</small> *</label>
                 <span class="hint">Unique sequential seller identifier required by BR-02</span>
                 <input type="text" id="ed-invoice-number" name="invoiceNumber" required autocorrect="off" autocapitalize="none" spellcheck="false">
               </div>
               <div class="field">
-                <label for="ed-issue-date">Issue Date YYYY-MM-DD (BT-2) *</label>
+                <label for="ed-issue-date">Issue Date YYYY-MM-DD <small class="term">BT-2</small> *</label>
                 <span class="hint">ISO 8601 tax point date required by BR-03</span>
                 <input type="text" id="ed-issue-date" name="issueDate" required pattern="\\d{4}-\\d{2}-\\d{2}" autocorrect="off" spellcheck="false">
               </div>
               <div class="field">
-                <label for="ed-currency">Currency ISO 4217 (BT-5) *</label>
+                <label for="ed-currency">Currency ISO 4217 <small class="term">BT-5</small> *</label>
                 <span class="hint">3-letter settlement currency (e.g. EUR, SEK, PLN)</span>
                 <input type="text" id="ed-currency" name="currencyCode" placeholder="EUR" required maxlength="3" autocorrect="off" autocapitalize="characters" spellcheck="false">
               </div>
               <div class="field">
-                <label for="ed-buyer-ref">Buyer Reference / German Leitweg-ID (BT-10)</label>
+                <label for="ed-buyer-ref">Buyer Reference / German Leitweg-ID <small class="term">BT-10</small></label>
                 <span class="hint">Routes invoice to buyer department; Mod-97 checked in XRechnung</span>
                 <input type="text" id="ed-buyer-ref" name="buyerReference" autocorrect="off" autocapitalize="none" spellcheck="false">
               </div>
             </div>
 
-            <div class="section-label">Seller Party &amp; XRechnung Contact (BG-4 / BG-6)</div>
+            <div class="section-label">Seller &amp; Contact <small class="term">BG-4 / BG-6</small></div>
             <div class="editor-grid">
               <div class="field">
-                <label for="ed-seller-name">Seller Legal Name (BT-27) *</label>
+                <label for="ed-seller-name">Seller Legal Name <small class="term">BT-27</small> *</label>
                 <span class="hint">Official supplier name registered for VAT</span>
                 <input type="text" id="ed-seller-name" name="sellerName" required>
               </div>
               <div class="field">
-                <label for="ed-seller-country">Seller Country Code (BT-40) *</label>
+                <label for="ed-seller-country">Seller Country Code <small class="term">BT-40</small> *</label>
                 <span class="hint">Two-letter ISO code, e.g. DE or FR</span>
                 <input type="text" id="ed-seller-country" name="sellerCountry" required maxlength="2" autocapitalize="characters" spellcheck="false">
               </div>
               <div class="field">
-                <label for="ed-seller-vat">Seller EU VAT ID (BT-31)</label>
+                <label for="ed-seller-vat">Seller EU VAT ID <small class="term">BT-31</small></label>
                 <span class="hint">ISO-2 country prefix + VAT number (e.g. FR40303265045)</span>
                 <input type="text" id="ed-seller-vat" name="sellerVat" autocorrect="off" autocapitalize="characters" spellcheck="false">
               </div>
               <div class="field">
-                <label for="ed-seller-phone">Seller Contact Telephone (BT-42)</label>
+                <label for="ed-seller-phone">Seller Contact Telephone <small class="term">BT-42</small></label>
                 <span class="hint">Mandatory for German KoSIT XRechnung rule BR-DE-6</span>
                 <input type="text" id="ed-seller-phone" name="sellerPhone" autocomplete="tel">
               </div>
               <div class="field">
-                <label for="ed-seller-email">Seller Contact Email (BT-43)</label>
+                <label for="ed-seller-email">Seller Contact Email <small class="term">BT-43</small></label>
                 <span class="hint">Mandatory for German KoSIT XRechnung rule BR-DE-7</span>
                 <input type="email" id="ed-seller-email" name="sellerEmail" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false">
               </div>
             </div>
 
-            <div class="section-label">Buyer Party &amp; SEPA Settlement (BG-7 / BG-16)</div>
+            <div class="section-label">Buyer &amp; Payment <small class="term">BG-7 / BG-16</small></div>
             <div class="editor-grid">
               <div class="field">
-                <label for="ed-buyer-name">Buyer Legal Name (BT-44) *</label>
+                <label for="ed-buyer-name">Buyer Legal Name <small class="term">BT-44</small> *</label>
                 <span class="hint">Customer legal entity billed on the invoice</span>
                 <input type="text" id="ed-buyer-name" name="buyerName" required>
               </div>
               <div class="field">
-                <label for="ed-buyer-country">Buyer Country Code (BT-55) *</label>
+                <label for="ed-buyer-country">Buyer Country Code <small class="term">BT-55</small> *</label>
                 <span class="hint">Two-letter ISO code, e.g. DE or FR</span>
                 <input type="text" id="ed-buyer-country" name="buyerCountry" required maxlength="2" autocapitalize="characters" spellcheck="false">
               </div>
               <div class="field">
-                <label for="ed-buyer-vat">Buyer EU VAT ID (BT-48)</label>
+                <label for="ed-buyer-vat">Buyer EU VAT ID <small class="term">BT-48</small></label>
                 <span class="hint">Buyer VAT registration for B2B Reverse Charge / Intra-EU</span>
                 <input type="text" id="ed-buyer-vat" name="buyerVat" autocorrect="off" autocapitalize="characters" spellcheck="false">
               </div>
               <div class="field">
-                <label for="ed-buyer-siret">Buyer Legal Reg / Chorus Pro SIRET (BT-47)</label>
+                <label for="ed-buyer-siret">Buyer Legal Reg / Chorus Pro SIRET <small class="term">BT-47</small></label>
                 <span class="hint">14-digit French SIRET or company register ID</span>
                 <input type="text" id="ed-buyer-siret" name="buyerSiret" autocorrect="off" autocapitalize="none" spellcheck="false">
               </div>
               <div class="field">
-                <label for="ed-iban">Beneficiary SEPA IBAN (BT-84)</label>
+                <label for="ed-iban">Beneficiary SEPA IBAN <small class="term">BT-84</small></label>
                 <span class="hint">Verified live against ISO 13616 country length &amp; Mod-97</span>
                 <input type="text" id="ed-iban" name="iban" autocorrect="off" autocapitalize="characters" spellcheck="false">
               </div>
             </div>
 
-            <div class="section-label">Invoice Line Items (BG-25)</div>
+            <div class="section-label">Invoice Line Items <small class="term">BG-25</small></div>
             <div id="ed-lines" tabindex="0" role="region" aria-labelledby="lines-table-caption" class="table-wrapper">
               <table class="data-table">
-                <caption id="lines-table-caption">Editable EN 16931 Invoice Lines (UN/ECE Rec 20 Units &amp; Net Amounts)</caption>
+                <caption id="lines-table-caption">Edit line items, then recalculate totals.</caption>
                 <thead>
                   <tr>
-                    <th>Line #</th>
-                    <th>Item Name (BT-153)</th>
-                    <th>Qty (BT-129)</th>
-                    <th>Unit (BT-130)</th>
+                    <th>Line</th>
+                    <th>Item Name <small class="term">BT-153</small></th>
+                    <th>Qty <small class="term">BT-129</small></th>
+                    <th>Unit <small class="term">BT-130</small></th>
                     <th>Net Price</th>
                     <th>VAT %</th>
-                    <th>Line Net (BT-131)</th>
+                    <th>Line Net <small class="term">BT-131</small></th>
                   </tr>
                 </thead>
                 <tbody id="lines-tbody"></tbody>
@@ -1078,8 +1121,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
             <div style="display:flex;flex-wrap:wrap;gap:0.65rem;">
               <button type="submit" class="btn btn-primary" style="flex:1 1 15rem;">
-                <span class="btn-title">Recalculate Penny Totals &amp; Verify Edits</span>
-                <span class="btn-desc">Updates BG-23 VAT buckets &amp; BG-22 totals from your edited fields and re-checks all rules</span>
+                <span class="btn-title">Recalculate totals &amp; verify edits</span>
+                <span class="btn-desc">Recalculate VAT and totals, then check all rules again</span>
               </button>
               <button type="button" id="validate-raw-edits-btn" class="btn" style="flex:1 1 13rem;">
                 <span class="btn-title">Verify Without Recalculating Totals</span>
@@ -1135,7 +1178,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <strong id="pass-summary">0 EN 16931 errors verified. Ready to automate this in production?</strong>
         <p>Request Starter mapping for one export or open Polar checkout for API access. Custom automation is priced separately.</p>
         <div class="offer-links">
-          <a id="pass-setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Fixed $329 DFY Integration →</a>
+          <a id="pass-setup" href="/setup#intake" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Fixed $329 DFY Integration →</a>
           <a href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_pass_to_api">Self-Serve API ($49/mo) →</a>
         </div>
       </aside>
@@ -1310,6 +1353,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     function selectTab(selectedTab) {
       tabs.forEach((tab, idx) => {
         const isSelected = tab === selectedTab;
+        tab.tabIndex = isSelected ? 0 : -1;
         tab.setAttribute("aria-selected", isSelected ? "true" : "false");
         if (isSelected) {
           panels[idx].removeAttribute("hidden");
@@ -1437,8 +1481,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
 
     function showActionError(data, fallbackMsg, status = 0) {
-      const msg = (data && data.message) || fallbackMsg;
       const isQuota = status === 402 || (data && data.error === "QUOTA_EXCEEDED");
+      const msg = isQuota
+        ? "Upgrade or activate a license to check more invoices this month. Samples are still free."
+        : (data && data.message) || fallbackMsg;
       if (data && data.quota) updateQuotaBadge(data.quota);
       if (actionErrorTitle) {
         actionErrorTitle.textContent = isQuota
@@ -1508,7 +1554,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       if (rep.valid) {
         banner.className = "verification-banner is-valid";
         headline.textContent = \`✓ 0 Errors · \${rep.rulesChecked} Deterministic \${rep.profile} Rules Verified\`;
-        sub.textContent = \`Penny-exact BG-22/BG-23 totals and code lists verified at \${rep.checkedAt.slice(11, 19)} UTC. Ready for 1-click XML & Factur-X PDF/A-3 download.\`;
+        sub.textContent = \`Invoice totals, VAT and codes verified at \${rep.checkedAt.slice(11, 19)} UTC. Ready for 1-click XML & Factur-X PDF/A-3 download.\`;
         repairBtn.hidden = true;
       } else {
         banner.className = "verification-banner is-invalid";
@@ -1584,12 +1630,12 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         const tr = document.createElement("tr");
         tr.innerHTML = \`
           <th scope="row">\${escapeClient(ln.id || String(idx + 1))}</th>
-          <td><input class="cell-input" type="text" data-line="\${idx}" data-key="name" aria-label="Line \${idx + 1} item name" value="\${escapeAttr(ln.name || "")}"></td>
-          <td><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="quantity" aria-label="Line \${idx + 1} quantity" value="\${escapeAttr(String(ln.quantity ?? 1))}" style="max-inline-size:5.2rem;"></td>
-          <td><input class="cell-input" type="text" data-line="\${idx}" data-key="unitCode" aria-label="Line \${idx + 1} UN/ECE unit code" value="\${escapeAttr(ln.unitCode || "C62")}" style="max-inline-size:4.8rem;"></td>
-          <td><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="unitPrice" aria-label="Line \${idx + 1} net unit price" value="\${escapeAttr(String(ln.unitPrice ?? 0))}" style="max-inline-size:6.2rem;"></td>
-          <td><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="taxPercent" aria-label="Line \${idx + 1} VAT percentage" value="\${escapeAttr(String(ln.taxPercent ?? 0))}" style="max-inline-size:4.5rem;"></td>
-          <td style="font-weight:700;">\${Number(ln.lineNetAmount || 0).toFixed(2)}</td>
+          <td data-label="Item Name"><textarea class="cell-input" rows="3" data-line="\${idx}" data-key="name" aria-label="Line \${idx + 1} item name">\${escapeClient(ln.name || "")}</textarea></td>
+          <td data-label="Qty"><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="quantity" aria-label="Line \${idx + 1} quantity" value="\${escapeAttr(String(ln.quantity ?? 1))}"></td>
+          <td data-label="Unit"><input class="cell-input" type="text" data-line="\${idx}" data-key="unitCode" aria-label="Line \${idx + 1} UN/ECE unit code" value="\${escapeAttr(ln.unitCode || "C62")}"></td>
+          <td data-label="Net Price"><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="unitPrice" aria-label="Line \${idx + 1} net unit price" value="\${escapeAttr(String(ln.unitPrice ?? 0))}"></td>
+          <td data-label="VAT %"><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="taxPercent" aria-label="Line \${idx + 1} VAT percentage" value="\${escapeAttr(String(ln.taxPercent ?? 0))}"></td>
+          <td data-label="Line Net" style="font-weight:700;">\${Number(ln.lineNetAmount || 0).toFixed(2)}</td>
         \`;
         tbody.appendChild(tr);
       });
@@ -1679,7 +1725,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         delete next.payment.iban;
       }
 
-      document.querySelectorAll("#lines-tbody input.cell-input").forEach((inp) => {
+      document.querySelectorAll("#lines-tbody .cell-input").forEach((inp) => {
         const idx = Number(inp.dataset.line);
         const key = inp.dataset.key;
         if (!next.lines[idx]) return;
@@ -2040,7 +2086,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
     runMapPayload(payloadInput.value, requestedSample === "broken-xml" || requestedSample === "broken", true, true);
   </script>
-  <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>
+  ${localPreview ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>'}
 </body>
 </html>`;
 }

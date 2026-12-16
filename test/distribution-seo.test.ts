@@ -111,10 +111,9 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     const setup = links.filter(tag => tag.includes('href="/setup#intake"'));
     expect(setup).toHaveLength(1);
     expect(setup[0]).toContain('data-ops-stage="lead_intent" data-ops-context="whitelabel:setup_intake"');
-    const polar = links.filter(tag => tag.includes('href="https://buy.polar.sh/'));
-    expect(polar).toHaveLength(1);
-    expect(polar[0]).toContain('data-ops-context="whitelabel:polar_pro"');
-    expect(links.filter(tag => tag.includes('data-ops-stage="upgrade_click"'))).toEqual(polar);
+    expect(html).toContain('href="/pricing">View Pro pricing →</a>');
+    expect(links.join(" ")).not.toMatch(/href="https?:\/\/[^/"]*polar\.sh\//i);
+    expect(html).not.toContain('data-ops-stage="upgrade_click"');
     expect(html).not.toContain("setup_click");
     expect(html).not.toContain('getElementById("setup-link")');
   });
@@ -195,7 +194,8 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(html).toContain('property="og:title"');
       expect(html).toContain(r.expectedSampleHref);
       expect(html).toContain(r.keyword);
-      expect(html).toContain(env.POLAR_CHECKOUT_URL);
+      if (r.path === "/white-label") expect(html).not.toContain(env.POLAR_CHECKOUT_URL);
+      else expect(html).toContain(env.POLAR_CHECKOUT_URL);
 
       const ld = extractJsonLd(html);
       const types = ld["@graph"].map((node: any) => node["@type"]);

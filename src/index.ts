@@ -322,7 +322,7 @@ const routes = {
       if (method === "GET" && pathname === "/setup") return htmlResponse(renderSetup(url));
       if (method === "POST" && pathname === "/api/v1/setup-intake") return withCors(await handleIntake(request, env, ctx));
       if (method === "GET" && pathname === "/white-label") {
-        return htmlResponse(renderWhiteLabelPage(env, url.origin));
+        return htmlResponse(renderWhiteLabelPage(url.origin));
       }
       if (method === "GET" && pathname === "/pricing") {
         return htmlResponse(renderPricingPage(env));
