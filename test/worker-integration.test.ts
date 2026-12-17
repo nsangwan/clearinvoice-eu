@@ -885,12 +885,36 @@ describe("Implementation sales and funnel integrity", () => {
     expect(await get("source=workbench_pass&profile=FACTUR-X")).toContain(">Workbench • 0 EN 16931 errors</textarea>");
   });
 
-  it("keeps preview tracking local and uses the browser origin for MCP setup", async () => {
-    const html = await (await exports.default.fetch("http://localhost:8792/")).text();
+  it.each(["localhost", "127.0.0.1", "[::1]"])("keeps preview tracking local on %s and uses the browser origin for MCP setup", async host => {
+    const html = await (await exports.default.fetch(`http://${host}:8792/`)).text();
     expect(html).not.toContain('src="https://ops.pistacks.com/beacon.js"');
     expect(html).toContain("const localPreview = true;");
     expect(html).toContain("if (localPreview) return;");
     expect(html).toContain("const ORIGIN = location.origin;");
+  });
+
+  it("keeps the production beacon and workbench fallback active", async () => {
+    for (const path of ["/", "/setup", "/white-label"]) {
+      const html = await (await exports.default.fetch("https://clearinvoice.pistacks.com" + path)).text();
+      expect(html.match(/src="https:\/\/ops\.pistacks\.com\/beacon\.js"/g)).toHaveLength(1);
+      if (path === "/") {
+        expect(html).toContain("const localPreview = false;");
+        expect(html).toContain("navigator.sendBeacon?.(endpoint, body)");
+      }
+    }
+  });
+
+  it("reserves invalid drafts for XML preview and unlocks downloads only for validated invoices", async () => {
+    const html = await (await exports.default.fetch(origin + "/")).text();
+    expect(html.match(/<button [^>]*id="dl-[^"]+"[^>]* disabled>/g)).toHaveLength(3);
+    expect(html).toContain("setDownloadsEnabled(rep.valid === true)");
+    expect(html).toMatch(/function invalidateResult\([^)]*\) \{[^}]*setDownloadsEnabled\(false\)/);
+    for (const handler of ["markEdited", "markSourceChanged"]) {
+      expect(html).toMatch(new RegExp("function " + handler + "[^}]*invalidateResult"));
+    }
+    expect(html).toContain("allowInvalidDraft: !download");
+    expect(html).toContain('const valid = res.headers.get("X-Invoice-Valid") === "true"');
+    expect(html).toMatch(/if \(download && !valid\) \{[^}]*return;/);
   });
 
   it("gates contextual setup and API links on own-data results", async () => {

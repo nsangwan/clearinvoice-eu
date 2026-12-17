@@ -110,7 +110,7 @@ function makeValidFrenchInvoice(): EN16931Invoice {
   });
 }
 
-describe("EN 16931 Penny-Exact Arithmetic & Business Rules (BR-* / BR-CO-* / BR-S-*)", () => {
+describe("EN 16931 Arithmetic & Business Rules (BR-* / BR-CO-* / BR-S-*)", () => {
   it("1. round2 resolves IEEE-754 half-up midpoint floats deterministically (1.005 -> 1.01)", () => {
     expect(round2(1.005)).toBe(1.01);
     expect(round2(35.855)).toBe(35.86);
@@ -463,7 +463,7 @@ describe("Messy Input Auto-Mapper & Plain-English Steering Engine", () => {
     expect(res.verificationTurns[0].valid).toBe(false);
     expect(res.verificationTurns[1].valid).toBe(true);
     expect(res.invoice.totals.taxInclusiveAmount).toBe(360);
-    // Does not hallucinate an IBAN; flags advisory gap instead
+    // Missing IBAN stays empty and triggers an advisory
     expect(res.invoice.payment.iban).toBeUndefined();
     expect(res.humanInputGaps.some((g) => g.fieldPath === "payment.iban")).toBe(true);
   });

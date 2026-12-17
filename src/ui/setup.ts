@@ -59,7 +59,7 @@ summary{cursor:pointer;color:#006955;font-size:.9rem;text-decoration:underline;t
 ul{font-size:.9rem;padding-left:1.1rem;margin-bottom:0}
 .btn,button{display:block;text-align:center;border:1px solid #006852;color:#006852;border-radius:7px;padding:11px;font:600 15px system-ui;cursor:pointer}
 button,.btn:hover{background:#006852;color:white}button:hover{background:#104a43}
-button:disabled{opacity:.65;cursor:wait}summary:hover,a:hover{color:#104a43}
+button[hidden]{display:none}button:disabled{opacity:.65;cursor:wait}summary:hover,a:hover{color:#104a43}
 :focus-visible{outline:3px solid #006955;outline-offset:3px}
 #intake,form{display:grid;gap:16px}
 #intake{grid-template-columns:1fr 2fr;gap:32px;background:white;margin:18px 0;scroll-margin:16px;border:1px solid #cad9d4;border-radius:14px;padding:24px}

@@ -177,7 +177,7 @@ export function renderLlmsTxt(env: Env): string {
 
   return `# ClearInvoice EU
 
-> ClearInvoice EU (${origin}) is a deterministic European B2B e-invoicing validator, compiler, REST v1 API, and Streamable HTTP MCP server built by PiStack on Cloudflare Workers. It converts Stripe Invoices, Shopify B2B Orders, CSV rows, and custom ERP JSON into penny-verified EN 16931 artifacts: German KoSIT XRechnung 3.0 XML, French/German ZUGFeRD & Factur-X 1.0.07 Hybrid PDF/A-3 (with embedded \`factur-x.xml\`), and Peppol BIS Billing 3.0 OASIS UBL 2.1 XML.
+> ClearInvoice EU (${origin}) is a deterministic European B2B e-invoicing validator, compiler, REST v1 API, and Streamable HTTP MCP server built by PiStack on Cloudflare Workers. It converts Stripe Invoices, Shopify B2B Orders, CSV rows, and custom ERP JSON into EN 16931 files: German KoSIT XRechnung 3.0 XML, French/German ZUGFeRD & Factur-X 1.0.07 Hybrid PDF/A-3 (with embedded \`factur-x.xml\`), and Peppol BIS Billing 3.0 OASIS UBL 2.1 XML.
 
 ## Why This Matters Right Now (January 1, 2027 German Mandate)
 
@@ -193,7 +193,7 @@ ${diagnosticLinks}
 - [Free Factur-X, XRechnung & Peppol 41-Rule Validator](${origin}/factur-x-validator): Validate UBL 2.1 XML, UN/CEFACT CII XML, and EN 16931 JSON against 41 deterministic rules.
 - [E-Rechnung Generator & Validator ab Januar 2027 (Deutsch)](${origin}/de/e-rechnung-generator): Native German B2B XRechnung & ZUGFeRD generator and validator for the Jan 1, 2027 mandate.
 - [Verified invoice samples](${origin}/samples) includes XRechnung UBL and CII, Factur-X PDFs and vendor validation reports. See the [FreshBooks sample](${origin}/samples/freshbooks) for a JSON invoice with supplemental billing details.
-- [Done-for-you implementation](${origin}/setup) offers one-time mapping, validation and automated integration from $329.
+- [Setup packages](${origin}/setup) cover mapping, validation and automated integration for a one-time fee starting at $329.
 - [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Inspect ${samplePacks.length} verified vendor sample packs covering ${samplePacks.map(pack => pack.vendor).join(", ")}. Try six live JSON mappers. Native mapping also supports Stripe.
 - [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, no registration required) and ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl}).
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.

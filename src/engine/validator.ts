@@ -31,7 +31,7 @@ const EXEMPTION_REQUIRED_CATS = new Set<TaxCategoryCode>(["E", "AE", "K", "G", "
 
 /**
  * Deterministic EN 16931 + XRechnung 3.0 + Factur-X 1.0.07 + Peppol BIS 3.0 Business Rule Verifier.
- * Zero LLM involvement — 100% reproducible penny-exact math and code list verification.
+ * Checks invoice arithmetic and code lists in TypeScript.
  */
 export function validateInvoice(
   invoice: EN16931Invoice,
@@ -444,7 +444,7 @@ export function validateInvoice(
   if (allNamesOk) recordPass("BR-25");
   if (allPricesOk) recordPass("BR-27");
 
-  // Penny-exact Document Totals Arithmetic (BR-CO-10 .. BR-CO-17)
+  // Document totals (BR-CO-10 .. BR-CO-17)
   if (totals) {
     const expectedSumLines = round2(
       lines.reduce((acc, l) => acc + round2(Number(l.lineNetAmount) || 0), 0)
@@ -1087,7 +1087,7 @@ const SCHEMATRON_RULE_KB: Readonly<
     btCode: "BT-106",
     title: "Sum of Line Net Amounts Mismatch",
     standard: "EN 16931-1 §6.1",
-    explanation: "Document total BT-106 (`LineExtensionAmount` / `LineTotalAmount`) does not equal the exact penny sum of all line net amounts (BT-131).",
+    explanation: "Document total BT-106 (`LineExtensionAmount` / `LineTotalAmount`) does not equal the sum of all line net amounts (BT-131).",
     remediation: "Sum each already-rounded 2-decimal BT-131 lineNetAmount and write the result to BT-106.",
   },
   "BR-CO-13": {

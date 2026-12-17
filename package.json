@@ -5,7 +5,7 @@
   "description": "Check EU invoices against EN 16931 and generate XRechnung, Peppol and Factur-X files through the workbench, REST or MCP.",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --infer-origin-from-routes=false",
     "types": "wrangler types --strict-vars=false",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

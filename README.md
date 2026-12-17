@@ -27,11 +27,14 @@ A buyer may reject an invoice for a one-cent VAT difference (`BR-CO-15`, `BR-CO-
 
 ```bash
 npm install
+npm run dev -- --local --port 8792  # Preserves the local origin for MCP, REST and workbench telemetry
 npm run types      # Generates worker-configuration.d.ts from wrangler.jsonc
 npm test           # Runs Vitest tests inside the Cloudflare Workers runtime
 npm run build      # Strict tsc --noEmit + wrangler deploy --dry-run
 npm run deploy     # Deploys to Cloudflare Workers
 ```
+
+Use `npm run dev` for previews. Running `wrangler dev` directly can infer the production hostname from the first configured route.
 
 ## REST API & Streamable HTTP MCP Endpoints
 

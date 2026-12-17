@@ -30,8 +30,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
   <link rel="alternate" hreflang="de" href="${CLEARINVOICE_CANONICAL_ORIGIN}/de/e-rechnung-generator">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ClearInvoice EU">
-  <meta property="og:title" content="ClearInvoice EU — Deterministic EN 16931, XRechnung 3.0, Factur-X &amp; Peppol Compiler">
-  <meta property="og:description" content="Convert Stripe, Shopify, CSV, or ERP payloads into 41-rule verified EN 16931 XRechnung 3.0 XML, ZUGFeRD / Factur-X PDF/A-3, and Peppol UBL 2.1 for the Jan 1, 2027 mandate.">
+  <meta property="og:title" content="ClearInvoice EU | Check EN 16931 invoices and download XML or PDF/A-3">
+  <meta property="og:description" content="Check fields, VAT and totals in Stripe, Shopify or ERP exports. Download XRechnung or Peppol XML or a Factur-X PDF/A-3.">
   <meta property="og:url" content="${CLEARINVOICE_CANONICAL_ORIGIN}/">
   <style>
     :root {
@@ -890,7 +890,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       </div>
 
       <!-- Live Verification Banner -->
-      <div id="verification-banner" class="verification-banner is-valid" role="region" aria-label="Deterministic EN 16931 compliance verification status">
+      <div id="verification-banner" class="verification-banner" role="region" aria-label="EN 16931 validation status">
         <div>
           <span id="badge-headline" class="badge-headline">Checking the sample invoice…</span>
           <span id="badge-sub" class="badge-sub">Samples use no free checks.</span>
@@ -1110,22 +1110,21 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
               <span class="btn-desc">Renders live D16B CrossIndustryInvoice XML below</span>
             </button>
           </div>
-          <pre id="xml-preview-box" class="xml-preview"><code>Select UBL 2.1 or UN/CEFACT CII above to inspect the deterministic XML output.</code></pre>
+          <pre id="xml-preview-box" class="xml-preview"><code>Select UBL or CII to inspect the XML. You can preview a draft even if the invoice has errors.</code></pre>
         </div>
       </div>
 
-      <!-- 1-Click Deterministic Download Bar -->
-      <div class="section-label" id="downloads" style="margin-block-start:1.25rem;">Download your invoice</div>
-      <div class="download-grid" role="group" aria-label="Deterministic e-invoice artifact compilers">
-        <button type="button" id="dl-facturx-btn" class="btn btn-primary">
+      <div class="section-label" id="downloads" style="margin-block-start:1.25rem;">Downloads are available after the invoice passes validation</div>
+      <div class="download-grid" role="group" aria-labelledby="downloads">
+        <button type="button" id="dl-facturx-btn" class="btn btn-primary" disabled>
           <span class="btn-title">Download Factur-X PDF+XML</span>
           <span class="btn-desc">PDF/A-3 invoice with embedded factur-x.xml &amp; XMP EN 16931 metadata</span>
         </button>
-        <button type="button" id="dl-ubl-btn" class="btn btn-dark">
+        <button type="button" id="dl-ubl-btn" class="btn btn-dark" disabled>
           <span class="btn-title">Download Peppol UBL 2.1 XML</span>
           <span class="btn-desc">OASIS UBL 2.1 XML for Peppol BIS 3.0 &amp; XRechnung</span>
         </button>
-        <button type="button" id="dl-cii-btn" class="btn btn-dark">
+        <button type="button" id="dl-cii-btn" class="btn btn-dark" disabled>
           <span class="btn-title">Download XRechnung CII XML</span>
           <span class="btn-desc">UN/CEFACT D16B CrossIndustryInvoice XML for Factur-X &amp; ZRE</span>
         </button>
@@ -1440,7 +1439,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       if (actionErrorMsg) actionErrorMsg.textContent = msg;
       if (actionErrorCta) actionErrorCta.hidden = !isQuota;
       if (actionErrorBanner) actionErrorBanner.hidden = false;
-      if (!currentInvoice) {
+      if (!currentValidation) {
         const banner = document.getElementById("verification-banner");
         if (banner) banner.className = "verification-banner is-invalid";
         document.getElementById("badge-headline").textContent = isQuota
@@ -1484,6 +1483,13 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       }
     }
 
+    const downloadLabel = document.getElementById("downloads");
+    const lockedLabel = downloadLabel.textContent;
+    function setDownloadsEnabled(enabled) {
+      downloadLabel.textContent = enabled ? "Download your invoice" : lockedLabel;
+      for (const button of document.querySelectorAll(".download-grid button")) button.disabled = !enabled;
+    }
+
     function renderState(data) {
       if (data.invoice) currentInvoice = data.invoice;
       if (data.validation) currentValidation = data.validation;
@@ -1513,6 +1519,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         repairBtn.hidden = false;
       }
 
+      setDownloadsEnabled(rep.valid === true);
       renderOffers(rep);
       handoff.hidden = false;
       handoffStatus.textContent = "Share the result, fixes and setup link without invoice details.";
@@ -1595,7 +1602,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       // Verifier Turns & Gaps
       if (data.verificationTurns) {
         const tc = document.getElementById("turns-trace-container");
-        tc.innerHTML = '<div class="section-label">3-Turn Verifier Self-Correction Trace</div>' +
+        tc.innerHTML = '<div class="section-label">Validation history</div>' +
           data.verificationTurns.map((t) => \`
             <div class="rule-card \${t.valid ? "is-warning" : ""}" style="border-inline-start-color:\${t.valid ? "var(--ok)" : "var(--accent)"};background:var(--surface-alt);border-color:var(--border);margin-block-end:0.5rem;">
               <strong>Turn \${t.turn} (\${escapeClient(t.strategy)})</strong> — \${t.errorCount} error(s) remaining
@@ -1697,9 +1704,18 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     let currentIsSample = false;
     const editorForm = document.getElementById("field-editor-form");
     // Input and change bubble from dynamically rendered line items too.
+    function invalidateResult(headline, hint, canRecalculate) {
+      currentValidation = null;
+      setDownloadsEnabled(false);
+      document.getElementById("verification-banner").className = "verification-banner";
+      document.getElementById("badge-headline").textContent = headline;
+      document.getElementById("badge-sub").textContent = hint;
+      document.getElementById("quick-repair-btn").hidden = !canRecalculate;
+      hideOffers();
+    }
     function markEdited() {
       currentIsSample = false;
-      hideOffers();
+      invalidateResult("Invoice edited", "Check your changes before downloading.", true);
     }
     editorForm.addEventListener("input", markEdited);
     editorForm.addEventListener("change", markEdited);
@@ -1724,7 +1740,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
 
     async function runMapPayload(rawText, preserveXmlErrors = false, isSample = matchesSample(rawText), initialPreview = false) {
-      hideOffers();
+      invalidateResult("Checking invoice…", "Waiting for validation results.", false);
       clearSample.hidden = !isSample;
       activeMap?.abort();
       const controller = activeMap = new AbortController();
@@ -1770,13 +1786,17 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     // Sample Loaders
     const payloadInput = document.getElementById("raw-payload-input");
     const clearSample = document.getElementById("clear-sample-btn");
+    function markSourceChanged() {
+      activeMap?.abort();
+      clearSample.hidden = true;
+      invalidateResult("Input changed", "Check the new input to update the results below.", false);
+    }
     clearSample.addEventListener("click", () => {
       if (matchesSample(payloadInput.value)) payloadInput.value = "";
-      clearSample.hidden = true;
-      handoff.hidden = true;
+      markSourceChanged();
       payloadInput.focus();
     });
-    payloadInput.addEventListener("input", () => { clearSample.hidden = true; handoff.hidden = true; });
+    payloadInput.addEventListener("input", markSourceChanged);
     document.getElementById("sample-stripe-btn").addEventListener("click", () => {
       setSelectedProfile("FACTUR-X");
       payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
@@ -1870,6 +1890,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     async function submitValidation(recalculate) {
       const edited = syncFormEditsIntoInvoice();
       if (!edited) return;
+      setDownloadsEnabled(false);
       const res = await fetch("/api/v1/validate", {
         method: "POST",
         headers: authHeaders(),
@@ -1887,7 +1908,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       renderState(data);
       announce(
         data.validation.valid
-          ? "All edited fields passed deterministic EN 16931 verification."
+          ? "All edited fields passed the EN 16931 checks."
           : \`\${data.validation.errors.length} rule errors found in edited fields.\`
       );
     }
@@ -1912,7 +1933,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
     // XML Preview & 1-Click Downloads
     async function compileArtifact(format, download = true) {
-      const edited = syncFormEditsIntoInvoice() || currentInvoice;
+      const edited = download ? currentInvoice : syncFormEditsIntoInvoice();
       if (!edited) return;
       const res = await fetch("/api/v1/compile", {
         method: "POST",
@@ -1921,7 +1942,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           isSample: currentIsSample, invoice: edited,
           profile: getSelectedProfile(),
           format,
-          allowInvalidDraft: true,
+          allowInvalidDraft: !download,
         }),
       });
       if (!res.ok) {
@@ -1929,7 +1950,12 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         showActionError(err, "Compilation failed.", res.status);
         return;
       }
-      showPro(res.headers.get("X-Invoice-Valid") === "true", format === "facturx-pdf" ? "Factur-X PDF" : format.toUpperCase() + " XML");
+      const valid = res.headers.get("X-Invoice-Valid") === "true";
+      if (download && !valid) {
+        showActionError(null, "Check your invoice again before downloading.");
+        return;
+      }
+      showPro(valid, format === "facturx-pdf" ? "Factur-X PDF" : format.toUpperCase() + " XML");
       const remaining = res.headers.get("X-Quota-Remaining");
       const limit = res.headers.get("X-Quota-Limit");
       if (remaining !== null && limit !== null) {

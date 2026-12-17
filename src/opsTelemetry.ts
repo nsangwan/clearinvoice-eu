@@ -213,6 +213,7 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
       if (
         host === "localhost" ||
         host === "127.0.0.1" ||
+        host === "[::1]" ||
         host === "example.com" ||
         host.endsWith(".example") ||
         host.endsWith(".example.com") ||

@@ -730,7 +730,7 @@ export function renderShopifyToZugferdPage(env: Env): string {
       <div class="grid-3">
         <div class="feature-box">
           <h3>1. Shopify Line &amp; Shipping Normalization</h3>
-          <p>Maps <code>line_items</code>, SKU codes, discounts, shipping lines, and <code>tax_lines</code> into UN/ECE Rec 20 units (<code>C62</code> pieces) and penny-reconciled <code>BG-23</code> VAT buckets.</p>
+          <p>Maps line items, discounts, shipping and taxes to standard unit codes and checks VAT totals for each tax rate.</p>
         </div>
         <div class="feature-box">
           <h3>2. True PDF/A-3B + XMP Metadata</h3>
@@ -843,7 +843,7 @@ export function renderFacturXValidatorPage(env: Env): string {
       <div class="cta-grid">
         <a class="cta-btn cta-primary" href="/?sample=broken-xml&amp;profile=XRECHNUNG">
           <span class="cta-title">Open Broken XRechnung XML Sample in Live Validator</span>
-          <span class="cta-desc">Inspects a failing XML invoice and lets you click “Repair Penny Arithmetic &amp; Normalize Units”</span>
+          <span class="cta-desc">Choose “Recalculate totals and check codes” to correct the VAT totals, then review the remaining errors.</span>
         </a>
         <button type="button" id="run-inline-validator-btn" class="cta-btn cta-dark">
           <span class="cta-title">Run Live 41-Rule Diagnostic on Failing XML Sample</span>
@@ -922,9 +922,9 @@ export function renderFacturXValidatorPage(env: Env): string {
         }
         const errs = data.validation.errors || [];
         const codes = errs.map((e) => "<code>" + e.ruleId + " (" + e.btCode + ")</code>").join(", ");
-        box.innerHTML = "<strong>Caught " + errs.length + " Deterministic Violations Before Dispatch:</strong> " +
+        box.innerHTML = "<strong>Found " + errs.length + " errors</strong> " +
           codes + " · (" + data.validation.passedRules.length + " rules passed). " +
-          "<a href='/?sample=broken-xml&profile=XRECHNUNG' style='font-weight:700;margin-inline-start:0.5rem;'>Auto-repair all errors in 1 click in Workbench →</a>";
+          "<a href='/?sample=broken-xml&profile=XRECHNUNG' style='font-weight:700;margin-inline-start:0.5rem;'>Review and fix the errors in the workbench →</a>";
       } catch (err) {
         box.setAttribute("data-error", "true");
         box.textContent = "Network error: " + (err instanceof Error ? err.message : String(err));
