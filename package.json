@@ -2,7 +2,7 @@
   "name": "clearinvoice-eu",
   "version": "1.0.0",
   "private": true,
-  "description": "ClearInvoice EU — 2027 AI Mapper + 100% Deterministic EN 16931 / Factur-X / XRechnung / Peppol Compiler & MCP API on Cloudflare Workers",
+  "description": "Check EU invoices against EN 16931 and generate XRechnung, Peppol and Factur-X files through the workbench, REST or MCP.",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",

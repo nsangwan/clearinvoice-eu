@@ -885,16 +885,24 @@ describe("Implementation sales and funnel integrity", () => {
     expect(await get("source=workbench_pass&profile=FACTUR-X")).toContain(">Workbench • 0 EN 16931 errors</textarea>");
   });
 
+  it("keeps preview tracking local and uses the browser origin for MCP setup", async () => {
+    const html = await (await exports.default.fetch("http://localhost:8792/")).text();
+    expect(html).not.toContain('src="https://ops.pistacks.com/beacon.js"');
+    expect(html).toContain("const localPreview = true;");
+    expect(html).toContain("if (localPreview) return;");
+    expect(html).toContain("const ORIGIN = location.origin;");
+  });
+
   it("gates contextual setup and API links on own-data results", async () => {
     const html = await (await exports.default.fetch(origin + "/")).text();
-    expect(html).toMatch(/<a [^>]*href="\/setup"[^>]*>Implementation<\/a>/);
+    expect(html).toMatch(/<a [^>]*href="\/setup"[^>]*>Setup packages<\/a>/);
     for (const id of ["error-setup", "pass-setup"]) {
-      expect(html).toContain(`<a id="${id}" href="/setup#intake"`);
+      expect(html).toContain(`<a id="${id}" href="/setup"`);
     }
     for (const context of ["error_to_setup", "pass_to_setup"]) {
       expect(html).toContain(`data-ops-stage="lead_intent" data-ops-context="workbench_own_data_${context}"`);
     }
-    expect(html).toContain('href="/setup#intake" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup"');
+    expect(html).toContain('href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup"');
     expect(html).toContain('if (currentIsSample) {\n        document.getElementById("sample-offer").hidden = false;');
     const upgrades = html.match(/<a [^>]*data-ops-stage="upgrade_click"[^>]*>/g) ?? [];
     expect(upgrades).toHaveLength(3);
@@ -902,9 +910,12 @@ describe("Implementation sales and funnel integrity", () => {
     expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"], [data-ops-stage="lead_intent"]')`);
     expect(html).toContain("if (count > 0)");
     expect(html).toContain("else if (rep.valid === true)");
-    expect(html).toContain('"/setup?source=workbench&profile=" + profile + "&errors=" + rules.map(encodeURIComponent).join(",") + "#intake"');
-    expect(html).toContain('"/setup?source=workbench_pass&profile=" + profile + "#intake"');
-    expect(html.indexOf('id="pass-offer"')).toBeGreaterThan(html.indexOf('id="dl-cii-btn"'));
+    expect(html).toContain('"/setup?source=workbench&profile=" + profile + "&errors=" + rules.map(encodeURIComponent).join(",")');
+    expect(html).toContain('"/setup?source=workbench_pass&profile=" + profile');
+    const offer = html.slice(html.indexOf('id="setup-offer"'), html.indexOf('id="rule-cards-container"'));
+    for (const id of ["sample-offer", "error-offer", "pass-offer"]) expect(offer).toContain('id="' + id + '"');
+    for (const price of ["$329", "$649", "$1,089"]) expect(offer).toContain(price);
+    expect(offer).toContain("B2B invoice");
   });
 
   it("stacks full-width line items without clipping and keeps all inspector tabs visible", async () => {

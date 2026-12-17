@@ -76,7 +76,7 @@
   "adapterNotes": [
     "Polar order items carry only a label and a cent amount (no quantity, no unit price); each item becomes quantity 1 at amount/100.",
     "VAT rate is derived per item from tax_amount / amount.",
-    "customer.tax_id is a [value, type] tuple, not a string.",
+    "customer.tax_id is a [value, type] tuple.",
     "Order is already paid (due_amount 0): total_amount - due_amount is carried as prepaid amount (BT-113)."
   ],
   "mapped": {

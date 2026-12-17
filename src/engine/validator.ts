@@ -1101,7 +1101,7 @@ const SCHEMATRON_RULE_KB: Readonly<
     btCode: "BT-110",
     title: "Total VAT Amount Mismatch",
     standard: "EN 16931-1 §6.1",
-    explanation: "Document VAT total (BT-110) must equal the sum of all BG-23 VAT category tax amounts (BT-117), NOT round2(totalNet * rate) when multiple VAT groups exist.",
+    explanation: "Document VAT total (BT-110) must equal the sum of all BG-23 VAT category tax amounts (BT-117). Calculate VAT separately for each rate.",
     remediation: "Sum each rounded BG-23 `TaxAmount` (BT-117) to produce BT-110.",
   },
   "BR-CO-15": {
@@ -1109,7 +1109,7 @@ const SCHEMATRON_RULE_KB: Readonly<
     title: "Invoice Gross Total (With VAT) Mismatch",
     standard: "EN 16931-1 §6.1",
     explanation: "Invoice total amount with VAT (BT-112) must equal Invoice total without VAT (BT-109) plus Invoice total VAT amount (BT-110) to the exact cent.",
-    remediation: "Set BT-112 = round2(BT-109 + BT-110). Classic Stripe/ERP trap: discounting after tax instead of before tax causes a 0.01 EUR drift here.",
+    remediation: "Set BT-112 = round2(BT-109 + BT-110). Apply discounts before calculating tax to avoid a rounding difference of EUR 0.01.",
   },
   "BR-CO-16": {
     btCode: "BT-115",
@@ -1205,6 +1205,6 @@ export function explainSchematronError(ruleOrText: string): {
     explanation:
       `The invoice failed deterministic validation against '${raw}'. Under EN 16931, every line item net amount (BT-131), VAT bucket (BG-23), and document total (BG-22) must reconcile to 0.00 EUR difference using half-up 2-decimal rounding, and all code lists (ISO 3166-1, ISO 4217, UN/ECE Rec 20, UNCL 5305, UNTDID 4461) must use exact standard codes.`,
     remediation:
-      "Run the invoice through ClearInvoice EU `validate_en16931_invoice` or `map_and_compile_einvoice` to inspect exact expected vs. actual BT values and apply deterministic penny-exact recalculation.",
+      "Run the invoice through ClearInvoice EU `validate_en16931_invoice` or `map_and_compile_einvoice` to compare each field with its expected value and recalculate totals.",
   };
 }

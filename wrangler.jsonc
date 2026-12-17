@@ -8,6 +8,7 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
+  "dev": { "host": "localhost" },
   "routes": [
     {
       "pattern": "clearinvoice.pistacks.com",

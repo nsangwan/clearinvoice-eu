@@ -168,7 +168,7 @@ export const SAMPLE_BROKEN_XRECHNUNG_XML = `<?xml version="1.0" encoding="UTF-8"
   <cac:PaymentMeans>
     <cbc:PaymentMeansCode>58</cbc:PaymentMeansCode>
     <cac:PayeeFinancialAccount>
-      <!-- Intentional Mod-97 typo: check digits 99 instead of 89 -->
+      <!-- Intentional Mod-97 typo: check digits 99 should be 89 -->
       <cbc:ID>DE99370400440532013000</cbc:ID>
     </cac:PayeeFinancialAccount>
   </cac:PaymentMeans>

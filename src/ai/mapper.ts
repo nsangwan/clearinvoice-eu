@@ -232,7 +232,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     },
     buyer: {
       name: firstNonBlank(obj.customer_name) ||
-        // An unexpanded Stripe customer is an ID, not a party name.
+        // Expand the Stripe customer ID to obtain the party name.
         partyName({ ...obj, customer: typeof obj.customer === "string" ? undefined : obj.customer }, buyerKeys),
       ...(buyerVatId ? { vatId: String(buyerVatId).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.metadata?.buyer_siret

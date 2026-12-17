@@ -323,8 +323,8 @@ describe("ISO 13616 Mod-97 IBAN, UN/ECE Rec 20 Units & German XRechnung BR-DE Ru
     expect(rt.report.valid).toBe(false);
     const rules = rt.report.errors.map((e) => e.ruleId);
     expect(rules).toContain("BR-DE-6"); // missing seller phone
-    expect(rules).toContain("BR-IBAN-MOD97"); // DE99... instead of DE89...
-    expect(rules).toContain("BR-CO-17"); // 190.04 instead of 190.00
+    expect(rules).toContain("BR-IBAN-MOD97"); // DE99... should be DE89...
+    expect(rules).toContain("BR-CO-17"); // 190.04 should be 190.00
     expect(rules).toContain("BR-CO-15"); // 1190.09 vs 1000 + 190.04
   });
 });
@@ -450,7 +450,7 @@ describe("Messy Input Auto-Mapper & Plain-English Steering Engine", () => {
       currencyCode: "eur",
       seller: { name: "Alpha SARL", vatId: "FR40303265045", address: { countryCode: "France" } },
       buyer: { name: "Beta GmbH", address: { countryCode: "Germany" } },
-      payment: { meansCode: "58" }, // missing IBAN initially -> Turn 2 repairs meansCode to 48 rather than fabricating an IBAN
+      payment: { meansCode: "58" }, // missing IBAN initially -> Turn 2 changes meansCode to 48 and leaves IBAN empty
       lines: [
         { id: "1", name: "Audit", quantity: 3, unitCode: "HUR", unitPrice: 100, lineNetAmount: 299.99, taxCategory: "S", taxPercent: 20 },
       ],

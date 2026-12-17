@@ -182,7 +182,7 @@ export function renderLlmsTxt(env: Env): string {
 ## Why This Matters Right Now (January 1, 2027 German Mandate)
 
 - German businesses have had to be able to receive e-invoices since January 1, 2025. For domestic B2B transactions, issuance generally becomes mandatory on January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 at or below that threshold. Statutory exemptions and transitional EDI rules apply.
-- ClearInvoice EU enforces **41 deterministic EN 16931, KoSIT \`BR-DE-*\`, \`BR-CO-*\`, \`BR-S-*\`, ISO 13616 IBAN Mod-97, and German \`Leitweg-ID\` Mod-97 rules** with zero LLM arithmetic hallucination.
+- ClearInvoice EU enforces **41 deterministic EN 16931, KoSIT \`BR-DE-*\`, \`BR-CO-*\`, \`BR-S-*\`, ISO 13616 IBAN Mod-97, and German \`Leitweg-ID\` Mod-97 rules** using TypeScript calculations.
 
 ## Interactive Tools & Mandate Guides
 
@@ -195,7 +195,7 @@ ${diagnosticLinks}
 - [Verified invoice samples](${origin}/samples) includes XRechnung UBL and CII, Factur-X PDFs and vendor validation reports. See the [FreshBooks sample](${origin}/samples/freshbooks) for a JSON invoice with supplemental billing details.
 - [Done-for-you implementation](${origin}/setup) offers one-time mapping, validation and automated integration from $329.
 - [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Inspect ${samplePacks.length} verified vendor sample packs covering ${samplePacks.map(pack => pack.vendor).join(", ")}. Try six live JSON mappers. Native mapping also supports Stripe.
-- [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, zero signup) and ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl}).
+- [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, no registration required) and ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl}).
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.
 - [Full Technical LLM & Agent Specification](${origin}/llms-full.txt): Complete schemas, 41-rule catalog, and JSON-RPC 2.0 MCP payloads.
 
@@ -222,7 +222,7 @@ ${diagnosticLinks}
 
 - **Publisher:** PiStack
 - **Support:** \`${supportEmail}\`
-- **Privacy Policy:** ${origin}/privacy (ephemeral in-memory invoice processing, zero payload retention, zero AI training)
+- **Privacy Policy:** ${origin}/privacy (ephemeral in-memory invoice processing, no invoice storage, zero AI training)
 - **Terms of Service:** ${origin}/terms
 `;
 }
@@ -249,7 +249,7 @@ ${diagnosticLinks}
 
 ClearInvoice EU separates schema extraction from statutory tax & arithmetic compliance:
 1. **Deterministic + Workers AI Ingestion (\`POST /api/v1/map\`):** Accepts raw Stripe \`invoice\` JSON (integer cents \`unit_amount\`, \`account_tax_ids\`, \`customer_tax_ids\`), Shopify \`order\` JSON (\`line_items\`, \`tax_lines\`, \`billing_address\`), CSV rows, messy ERP JSON, or raw UBL/CII XML. Runs up to 3 verification turns without ever fabricating missing VAT numbers or IBANs.
-2. **100% Deterministic TypeScript Verifier (\`validateInvoice\`):** Zero LLM involvement. Enforces half-up 2-decimal penny-exact \`BR-CO-10..17\` totals, \`BG-23\` VAT rate bucket reconciliation, UN/ECE Rec 20 unit codes, ISO 3166-1 countries, ISO 4217 currencies, ISO 13616 Mod-97 IBAN check digits, and KoSIT XRechnung 3.0 \`BR-DE-*\` + Mod-97 \`Leitweg-ID\` rules.
+2. **TypeScript verifier (\`validateInvoice\`):** Checks half-up rounding to two decimal places for \`BR-CO-10..17\` totals, \`BG-23\` VAT rate bucket reconciliation, UN/ECE Rec 20 unit codes, ISO 3166-1 countries, ISO 4217 currencies, ISO 13616 Mod-97 IBAN check digits, and KoSIT XRechnung 3.0 \`BR-DE-*\` + Mod-97 \`Leitweg-ID\` rules.
 3. **Deterministic Artifact Compilers (\`POST /api/v1/compile\`):**
    - **Factur-X 1.0.07 / ZUGFeRD 2.3 PDF/A-3 (\`format: "facturx-pdf"\`):** Generates a human-readable PDF/A-3B invoice with embedded \`factur-x.xml\` (\`AFRelationship: /Alternative\`) and XMP \`fx:ConformanceLevel = EN 16931\`.
    - **UN/CEFACT D16B CrossIndustryInvoice XML (\`format: "cii"\`):** Compliant with Factur-X EN 16931 and German KoSIT XRechnung 3.0 CII.
@@ -281,7 +281,7 @@ ClearInvoice EU separates schema extraction from statutory tax & arithmetic comp
 21. \`BR-25\` (\`BT-153\`): Every Invoice line has an Item name.
 22. \`BR-27\` (\`BT-146\`): Item net unit price is non-negative (\`>= 0\`).
 
-### Penny-Exact Totals, Tax & Payment Rules (19+ profile checks across EN 16931 / XRechnung / Factur-X / Peppol)
+### Invoice Totals, Tax & Payment Rules (19+ profile checks across EN 16931 / XRechnung / Factur-X / Peppol)
 23. \`BR-CO-09\` (\`BT-31\`/\`BT-48\`): Seller and Buyer EU VAT IDs match ISO country prefix + alphanumeric structure.
 24. \`BR-CO-10\` (\`BT-106\`): \`sumOfLineNetAmounts == sum(lines[i].lineNetAmount)\`.
 25. \`BR-CO-11\` (\`BT-107\`): \`allowancesTotal == sum(document allowances)\`.

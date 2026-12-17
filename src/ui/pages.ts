@@ -259,7 +259,7 @@ export function renderDocsPage(origin: string): string {
     <article class="card">
       <span class="pill">REST v1 + Streamable HTTP MCP 2025-03-26</span>
       <h1>ClearInvoice EU Developer &amp; Agent API Reference</h1>
-      <p>ClearInvoice EU separates fuzzy schema mapping from statutory compliance: Cloudflare Workers AI (plus deterministic ERP heuristics) maps arbitrary Stripe, Shopify, CSV, or ERP payloads into canonical EN 16931 JSON, and a <strong>100% deterministic TypeScript compiler</strong> verifies penny-exact <code>BR-CO-*</code> arithmetic, ISO 13616 Mod-97 IBAN checksums, and German KoSIT <code>Leitweg-ID</code> routing before emitting OASIS UBL 2.1 XML, UN/CEFACT CII XML, and Factur-X 1.0.07 PDF/A-3.</p>
+      <p>ClearInvoice EU separates fuzzy schema mapping from statutory compliance: Cloudflare Workers AI (plus deterministic ERP heuristics) maps arbitrary Stripe, Shopify, CSV, or ERP payloads into canonical EN 16931 JSON, and a <strong>TypeScript validator</strong> verifies <code>BR-CO-*</code> arithmetic, ISO 13616 Mod-97 IBAN checksums, and German KoSIT <code>Leitweg-ID</code> routing before emitting OASIS UBL 2.1 XML, UN/CEFACT CII XML, and Factur-X 1.0.07 PDF/A-3.</p>
 
       ${setupCheckLink()}
 
@@ -269,8 +269,8 @@ export function renderDocsPage(origin: string): string {
   -H "Content-Type: application/json" \\
   -d '{"label":"ERP Staging Pipeline"}'</code></pre>
 
-      <h2>2. Auto-Map Messy ERP / Stripe / Shopify Payloads (3-Turn Verifier)</h2>
-      <p><code>POST /api/v1/map</code> normalizes human units (<code>"hours"</code> → <code>"HUR"</code>, <code>"pieces"</code> → <code>"C62"</code>), converts Stripe integer cents, runs up to 3 self-correction turns against <code>validateInvoice</code>, and returns remaining human-input gaps without hallucinating VAT IDs or IBANs.</p>
+      <h2>2. Map ERP, Stripe and Shopify invoices</h2>
+      <p><code>POST /api/v1/map</code> normalizes human units (<code>"hours"</code> → <code>"HUR"</code>, <code>"pieces"</code> → <code>"C62"</code>), converts Stripe integer cents, runs up to 3 self-correction turns against <code>validateInvoice</code>, and lists any details you still need to supply, such as VAT IDs or IBANs.</p>
       <p>For generic JSON, pass an object like this as <code>input</code> to REST or <code>map_and_compile_einvoice</code>. Quote invoice IDs to preserve leading zeros. Add the remaining fields required by your profile before compiling.</p>
       <pre><code>${escapeHtml(JSON.stringify(GENERIC_JSON_EXAMPLE, null, 2))}</code></pre>
       <pre><code>curl -X POST ${escapeHtml(origin)}/api/v1/map \\
@@ -339,7 +339,7 @@ export function renderDocsPage(origin: string): string {
             <tr>
               <td><code>BR-CO-10</code>..<code>BR-CO-17</code></td>
               <td><code>BG-22</code> / <code>BG-23</code></td>
-              <td>Half-up 2-decimal penny-exact reconciliation across line extensions, allowances/charges, taxable basis × rate, gross total, and payable amount.</td>
+              <td>Half-up 2-decimal reconciliation across line extensions, allowances/charges, taxable basis × rate, gross total, and payable amount.</td>
             </tr>
             <tr>
               <td><code>BR-S-01</code>..<code>BR-S-10</code></td>
@@ -379,7 +379,7 @@ export function renderPrivacyPage(): string {
       <p><strong>Effective Date:</strong> December 12, 2026</p>
       <p>ClearInvoice EU processes commercial B2B invoice payloads solely to validate, map, and compile machine-readable European e-invoices (EN 16931, Factur-X 1.0.07, XRechnung 3.0, and Peppol BIS Billing 3.0) at your explicit request.</p>
 
-      <h2>1. Workbench and API Processing &amp; Zero AI Model Training</h2>
+      <h2>1. How we process invoices and handle AI training</h2>
       <ul>
         <li><strong>Ephemeral Invoice Processing:</strong> Invoice JSON, CSV, XML, and generated Factur-X PDF documents are processed ephemerally in Cloudflare Workers memory during your HTTP or MCP request and are <strong>never</strong> persisted to disk or object storage after the response completes.</li>
         <li><strong>No Training on Customer Data:</strong> Neither ClearInvoice EU nor Cloudflare Workers AI uses your commercial invoice payloads, party names, IBANs, or VAT identifiers to train or fine-tune foundation models.</li>
@@ -407,7 +407,7 @@ export function renderPrivacyPage(): string {
 
   return renderShell({
     title: "Privacy Policy",
-    description: "ClearInvoice EU GDPR Privacy Policy — ephemeral B2B invoice compilation and zero AI training.",
+    description: "ClearInvoice EU GDPR Privacy Policy — how we process invoices and exclude them from AI training.",
     currentPath: "/privacy",
     bodyHtml,
   });
@@ -422,7 +422,7 @@ export function renderTermsPage(): string {
       <p>These Terms of Service govern access to ClearInvoice EU's web workbench, REST v1 endpoints, and Model Context Protocol (MCP) server.</p>
 
       <h2>1. Service Scope &amp; Technical Compliance Verification</h2>
-      <p>ClearInvoice EU provides deterministic syntactic and semantic verification against published CEN EN 16931-1, FNFE-MPE Factur-X 1.0.07, KoSIT XRechnung 3.0, and OpenPeppol BIS Billing 3.0 specifications. ClearInvoice EU is technical developer infrastructure—not a chartered tax advisor, accredited French Plateforme de Dématérialisation Partenaire (PDP), or legal representative. You remain responsible for the factual accuracy of tax rates, exemption grounds, and beneficiary bank accounts on issued invoices.</p>
+      <p>ClearInvoice EU provides deterministic syntactic and semantic verification against published CEN EN 16931-1, FNFE-MPE Factur-X 1.0.07, KoSIT XRechnung 3.0, and OpenPeppol BIS Billing 3.0 specifications. ClearInvoice EU provides technical tools. It does not act as a chartered tax advisor, accredited French Plateforme de Dématérialisation Partenaire (PDP), or legal representative. You remain responsible for the factual accuracy of tax rates, exemption grounds, and beneficiary bank accounts on issued invoices.</p>
 
       <h2>2. Metered Quotas, Margin Guardrails &amp; Subscriptions</h2>
       <ul>
@@ -461,7 +461,7 @@ export function renderSupportPage(supportEmail: string): string {
 
       <h2>Fast Self-Service Diagnostics</h2>
       <ul>
-        <li><strong>1-Cent Gross/VAT Mismatches (<code>BR-CO-15</code> / <code>BR-CO-17</code>):</strong> Ensure VAT is computed per <code>BG-23</code> rate bucket on the summed 2-decimal net line amounts rather than summing per-line rounded VAT. Paste your broken XML into the <a href="/">Live Workbench</a> and click <em>Repair Penny Arithmetic &amp; Normalize Units</em>.</li>
+        <li><strong>1-Cent Gross/VAT Mismatches (<code>BR-CO-15</code> / <code>BR-CO-17</code>):</strong> Ensure VAT is computed per <code>BG-23</code> rate bucket on the summed 2-decimal net line amounts before rounding VAT for each rate. Paste your broken XML into the <a href="/">Live Workbench</a> and click <em>Recalculate totals and check codes</em>.</li>
         <li><strong>XRechnung Rejections (<code>BR-DE-2</code> / <code>BR-DE-15</code> / <code>BR-DE-17</code>):</strong> German gateways require Seller contact name, phone, and email (<code>BG-6</code>) plus a Mod-97 valid <code>Leitweg-ID</code> in <code>BT-10</code>.</li>
         <li><strong>MCP Agent Troubleshooting:</strong> Run <code>curl ${escapeHtml(
           `${CLEARINVOICE_CANONICAL_ORIGIN}/mcp`

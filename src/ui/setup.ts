@@ -18,9 +18,8 @@ export function renderSetup(url: URL): string {
   const intake = `
     <section id="intake">
       <div>
-        <small>Free redacted-sample setup check</small>
         <h2>Tell us about your export</h2>
-        <p>We’ll follow up by email. The 50-invoice white-label pilot is free. For paid work, we’ll confirm the scope and price before sending an invoice.</p>
+        <p>Choose a package or ask for a free review. You can paste a redacted CSV or JSON sample below. The 50-invoice white-label pilot is free.</p>
         <p>We store this inquiry for follow-up. Replace names, addresses, tax IDs and bank details with fictitious values. Never include keys or passwords. <a href="/privacy">Privacy</a></p>
       </div>
       <form action="/api/v1/setup-intake" method="post">
@@ -50,48 +49,60 @@ main,nav,footer{width:min(1140px,92%);margin:auto}nav,footer,.brand{display:flex
 nav,footer{padding:20px 0;font-size:14px;border-bottom:1px solid #d6e0db}
 a{color:#006955;text-underline-offset:4px}nav a,.btn{text-decoration:none;font-weight:650}nav a:hover{text-decoration:underline}
 .brand{margin-right:auto;gap:9px;color:#122e30;font-size:18px}
-header{padding:52px 0 34px}small{font:bold 12px monospace;text-transform:uppercase;letter-spacing:.105em;color:#08725c}
-h1,h2,h3{letter-spacing:-.04em;line-height:1.09;margin:14px 0}h1{text-wrap:balance;font-size:clamp(36px,4.6vw,62px);max-width:910px}
-h2{font-size:32px}h3{font-size:24px}p{color:#455d60}header p{font-size:19px;max-width:780px;margin-bottom:0}
-.offers,form,#intake{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}
-article,#intake{border:1px solid #cad9d4;background:white;border-radius:16px;padding:26px}
-article{display:flex;flex-direction:column}article:nth-child(2){border-color:#17836e;box-shadow:0 3px 0 #17836e}
-article p{margin:0 0 12px;font-size:15px}.price{color:#425f5c;font-size:14px}.price b{font-size:35px;color:#112e31;letter-spacing:-.04em}
-ul{border-top:1px solid #dde6e0;margin:18px 0;padding:10px 0 0;list-style:none;font-size:15px}
-li{position:relative;padding:5px 0 5px 24px}li:before{content:"✓";position:absolute;left:0;color:#08725c;font-weight:bold}
-.btn,button{margin-top:auto;text-align:center;background:#006852;color:white;border:0;border-radius:8px;padding:13px;font:650 16px system-ui;cursor:pointer}
-.btn{font-size:clamp(14px,1.4vw,16px);padding-inline:6px;text-wrap:balance}
-.btn:hover,button:hover{background:#104a43}.proof{text-align:center;margin:24px auto 38px;font-size:15px}
-#intake{grid-template-columns:1fr 2fr;gap:38px;background:#e2f2ec;margin:32px 0;scroll-margin:16px}
+header{padding:32px 0 22px}h1,h2{letter-spacing:-.025em;line-height:1.2;margin:0}
+h1{font-size:2rem}h2{font-size:1.25rem}p{color:#455d60;margin:.6rem 0;max-width:78ch}
+article{display:grid;grid-template-columns:1fr 1.2fr 8rem 12rem;align-items:center;gap:16px;border-top:1px solid #cad9d4;padding:16px 0}
+article h2{font-size:1.05rem}article p{margin:0;font-size:.95rem}
+.price{font-variant-numeric:tabular-nums;font-size:.85rem;color:#455d60}
+.price b{font-size:1.2rem;color:#122e30;display:block}
+summary{cursor:pointer;color:#006955;font-size:.9rem;text-decoration:underline;text-underline-offset:3px}
+ul{font-size:.9rem;padding-left:1.1rem;margin-bottom:0}
+.btn,button{display:block;text-align:center;border:1px solid #006852;color:#006852;border-radius:7px;padding:11px;font:600 15px system-ui;cursor:pointer}
+button,.btn:hover{background:#006852;color:white}button:hover{background:#104a43}
+button:disabled{opacity:.65;cursor:wait}summary:hover,a:hover{color:#104a43}
+:focus-visible{outline:3px solid #006955;outline-offset:3px}
+#intake,form{display:grid;gap:16px}
+#intake{grid-template-columns:1fr 2fr;gap:32px;background:white;margin:18px 0;scroll-margin:16px;border:1px solid #cad9d4;border-radius:14px;padding:24px}
 form{grid-template-columns:repeat(2,minmax(0,1fr))}label{font-weight:600;font-size:14px}
 input,select,textarea{margin-top:6px;width:100%;border:1px solid #94afaa;padding:10px;border-radius:6px;font:16px system-ui;background:white;color:inherit}
 .wide{grid-column:1/-1}output{overflow-wrap:anywhere;font-weight:600}output:empty{display:none}
 aside{max-width:900px;margin:45px 0;font-size:15px}footer{border-top:1px solid #cad9d4}
-@media(max-width:900px){.offers,#intake{grid-template-columns:1fr}header{padding:30px 0}#intake{gap:12px}}
-@media(max-width:620px){form{grid-template-columns:1fr}nav{gap:12px}.brand{width:100%}article,#intake{padding:20px}}
+@media(max-width:900px){
+  #intake{grid-template-columns:1fr;gap:12px;padding:18px}
+  article{grid-template-columns:1fr auto;gap:4px 10px}
+  .price{grid-area:1/2;text-align:right}.btn{grid-area:2/2}
+  header{padding:22px 0 12px}h1{font-size:1.55rem}
+}
+@media(max-width:620px){
+  form{grid-template-columns:minmax(0,1fr)}nav{gap:12px}.brand{width:100%}
+  article{padding:12px 0}article h2{font-size:1rem}.btn{font-size:.875rem}
+  article p,header p{font-size:.92rem}#intake>*{min-width:0}
+}
 </style></head><body>
 <nav><a class="brand" href="/"><img src="/icon.svg" width="30" height="30" alt="">ClearInvoice EU</a>
-<a href="/samples" data-ops-stage="proof_click" data-ops-context="setup:sample_pack">View samples</a><a href="#packages">Packages</a><a href="#intake">Send an export ↗</a></nav>
+<a href="/samples" data-ops-stage="proof_click" data-ops-context="setup:sample_pack">View samples</a><a href="#intake">Send project details</a></nav>
 <main>
-<header><small>Done-for-you implementation</small>
-<h1>Turn your billing export into verified e-invoices.</h1>
-<p>We map your fields, check the output and deliver a reusable setup. Choose a one-time package or <a href="#intake">send a redacted sample</a> for help choosing.</p></header>
+<header>
+<h1>Set up EU e-invoicing for your billing system</h1>
+<p>We map your export and check fields, VAT and totals against EN 16931. You receive XML for XRechnung or Peppol, or a Factur-X PDF/A-3. <a href="/">Check a CSV, JSON or XML file</a> to see the exact findings first.</p>
+<p>Each package is a one-time fee. After you send your details, we confirm the scope by email and issue a fixed-price B2B invoice (ACH / SEPA / wire) before work begins.</p>
+</header>
 <section id="packages" class="offers" aria-label="Implementation packages">
 ${packages.map((p,i) => `<article>
-<small>0${i+1} / ${["Mapping","Validation","Automation"][i]}</small>
-<h3>${p.name}</h3><p>${p.goal}</p>
-<div class="price"><b>$${p.usd}</b> one-time · ≈ €${p.eur}</div>
-<ul>${p.scope.map(s => `<li>${s}</li>`).join("")}</ul>
-<a class="btn" data-select-package="${p.slug}" data-ops-stage="lead_intent" data-ops-context="setup:${p.slug}" href="#intake">Request ${["Starter","Multi-Format","Integration"][i]} invoice →</a>
+<h2>${p.name}</h2>
+<div><p>${p.goal}</p>
+<details><summary>What’s included</summary><ul>${p.scope.map(s => `<li>${s}</li>`).join("")}</ul></details></div>
+<div class="price"><b>$${p.usd}</b> ≈ €${p.eur}</div>
+<a class="btn" data-select-package="${p.slug}" data-ops-stage="lead_intent" data-ops-context="setup:${p.slug}" href="#intake">Choose ${["Starter","Multi-Format","Integration"][i]}</a>
 </article>`).join("")}
 </section>
-<p class="proof">No upfront card checkout. Submit your project details or a redacted sample below — we confirm scope by email and issue a fixed-price B2B invoice (ACH / SEPA / wire) before work begins.</p>
 ${intake}
 <aside><h2>Check the output before you buy</h2>
 <p><a href="/samples" data-ops-stage="proof_click" data-ops-context="setup:sample_pack">Download example invoices and validation reports</a>. Public demo samples use fictitious company identifiers for reproducibility.</p>
+<details><summary>German and French e-invoicing requirements</summary>
 <p><strong>German domestic B2B transactions</strong> · Businesses have had to be able to receive e-invoices since January 1, 2025. Mandatory issuance generally begins January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 for those at or below that threshold. Statutory exemptions apply, and qualifying EDI arrangements have transitional relief through 2027. <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Read the BMF guidance</a>.</p>
 <p><strong>French domestic B2B transactions (Factur-X / EN 16931)</strong> · Under the DGFiP reform, all VAT-registered businesses established in France must be able to receive electronic invoices from September 1, 2026. For covered transactions, large and mid-sized companies (GE/ETI) must issue electronic invoices from September 1, 2026, and SMEs and micro-enterprises (PME/TPE) from September 1, 2027. Invoices must pass through a registered <em>plateforme agréée</em> (PA, formerly PDP). ClearInvoice EU maps and verifies Factur-X (EN 16931) hybrid PDF/A-3 invoices and their embedded XML payloads for handover to your chosen PA. PiStack provides mapping and verification and is not a registered <em>plateforme agréée</em>. <a href="https://www.impots.gouv.fr/je-passe-la-facturation-electronique">Read the DGFiP guidance</a>.</p>
-</aside>
+</details></aside>
 </main><footer><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
 <script>
 const form = document.querySelector("form");
