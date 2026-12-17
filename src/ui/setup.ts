@@ -124,7 +124,13 @@ form.addEventListener("submit", async event => {
     }
     form.reset();
     button.hidden = true;
-    output.textContent = "Details received. Save your reference ID " + result.referenceId + ". We’ll follow up by email.";
+    output.textContent = result.nextSteps;
+    if (result.delivered === false && result.mailtoHref?.startsWith("mailto:nitin@pistacks.com?")) {
+      const link = document.createElement("a");
+      link.href = result.mailtoHref;
+      link.textContent = "Open prepared email to nitin@pistacks.com →";
+      output.append(document.createElement("br"), link);
+    }
   } catch {
     output.textContent = "Could not confirm delivery. Check your connection and try again.";
     button.disabled = false;

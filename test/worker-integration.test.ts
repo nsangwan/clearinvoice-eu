@@ -709,10 +709,10 @@ describe("Polar license and shared organization webhooks", () => {
 describe("Implementation sales and funnel integrity", () => {
   const origin = "https://app.example";
   const ctx = { waitUntil() {} } as unknown as ExecutionContext;
-  const post = (path: string, data: unknown, headers = {}) => worker.fetch(new Request(origin + path, {
+  const post = (path: string, data: unknown, headers = {}, bindings = env) => worker.fetch(new Request(origin + path, {
     method: "POST", body: JSON.stringify(data),
     headers: { "x-ops-telemetry-test": "1", "CF-Connecting-IP": "192.0.2.42", ...headers },
-  }), env, ctx);
+  }), bindings, ctx);
 
   it("separates sample and own data across mapping and compilation and preserves internal traffic", async () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
@@ -951,14 +951,14 @@ describe("Implementation sales and funnel integrity", () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     try {
       const response = await post(intakePath, { ...inquiry, ...fields }, {
-        "X-PiStack-Internal": "1", Referer: origin + "/setup?email=" + inquiry.email,
-      });
+        Referer: origin + "/setup?email=" + inquiry.email,
+      }, { ...env, INTAKE_EMAIL: { send: vi.fn().mockResolvedValue({}) } as unknown as SendEmail });
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ ok: true, referenceId: expect.any(String) });
       expect(mock).toHaveBeenCalledTimes(1);
       const [url, init] = mock.mock.calls[0];
       expect(url).toBe("https://ops.pistacks.com/v1/ingest");
-      expect(new Headers(init?.headers).get("X-PiStack-Internal")).toBe("1");
+      expect(new Headers(init?.headers).has("X-PiStack-Internal")).toBe(false);
       expect(new Headers(init?.headers).has("Referer")).toBe(false);
       expect(JSON.parse(String(init?.body))).toEqual({
         app: "clearinvoice-eu", kind: "funnel", stage: "lead_intent",

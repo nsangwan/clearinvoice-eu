@@ -84,14 +84,42 @@ export async function handleIntake(request: Request, env: Env, ctx: ExecutionCon
     // Keep storage error details out of the worker's error telemetry.
     throw new Error("Could not save setup intake.");
   });
-  if (env.INTAKE_EMAIL && request.headers.get("X-PiStack-Internal") !== "1") {
-    ctx.waitUntil(notifyIntake(env.INTAKE_EMAIL, result.data, referenceId).catch(() => {}));
+  const lead = result.data;
+  const route = "/api/v1/setup-intake";
+  let delivered = false;
+  if (request.headers.get("X-PiStack-Internal") !== "1") {
+    if (env.INTAKE_EMAIL) {
+      try {
+        await notifyIntake(env.INTAKE_EMAIL, lead, referenceId);
+        delivered = true;
+      } catch {
+        // Provider errors can contain customer details. Report only the saved reference below.
+      }
+    }
+    if (!delivered) {
+      emitOps(ctx, request, {
+        app: OPS_APP, kind: "error", route, errorName: "IntakeEmailDeliveryError",
+        message: `Setup intake email delivery failed (${referenceId}) — saved in BILLING_LEDGER`,
+      });
+    } else if (!lead.checkoutId) {
+      emitOps(ctx, request, {
+        app: OPS_APP, kind: "funnel", stage: "lead_intent", route, context: "setup:intake_inquiry",
+      });
+    }
   }
-  if (!result.data.checkoutId) {
-    emitOps(ctx, request, {
-      app: OPS_APP, kind: "funnel", stage: "lead_intent",
-      route: "/api/v1/setup-intake", context: "setup:intake_inquiry",
-    });
-  }
-  return Response.json({ ok: true, referenceId });
+
+  const params = new URLSearchParams({
+    subject: `ClearInvoice EU setup (${referenceId})`,
+    body: [
+      `Intake reference: ${referenceId}`, `Company: ${lead.company}`, `Reply-to: ${lead.email}`,
+      `Package: ${lead.packageInterest}`, `Billing system: ${lead.billingSystem}`, `Target formats: ${lead.targetFormats}`,
+    ].join("\r\n"),
+  });
+  const mailtoHref = "mailto:nitin@pistacks.com?" + params.toString().replaceAll("+", "%20");
+  const nextSteps = delivered
+    ? `Details received. Save your reference ID ${referenceId}. We’ll follow up by email.`
+    : `Your details were saved (reference ${referenceId}), but instant email notification wasn’t confirmed. Click below to send your prepared email to nitin@pistacks.com so we see it right away.`;
+  return Response.json({ ok: true, referenceId, delivered, mailtoHref, nextSteps }, {
+    headers: { "Cache-Control": "no-store" },
+  });
 }
