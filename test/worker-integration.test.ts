@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import worker from "../src/index";
-import { extractFacturXFromPdf } from "../src/engine";
+import { extractFacturXFromPdf, validateXmlRoundTrip } from "../src/engine";
 import {
   SAMPLE_BROKEN_XRECHNUNG_XML,
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
@@ -713,6 +713,57 @@ describe("Implementation sales and funnel integrity", () => {
     method: "POST", body: JSON.stringify(data),
     headers: { "x-ops-telemetry-test": "1", "CF-Connecting-IP": "192.0.2.42", ...headers },
   }), bindings, ctx);
+
+  const broken = validateXmlRoundTrip(SAMPLE_BROKEN_XRECHNUNG_XML, "XRECHNUNG");
+  it.each([
+    ["validate", { xml: SAMPLE_BROKEN_XRECHNUNG_XML }, 200],
+    ["validate", { invoice: broken.invoice }, 200],
+    ["map", { input: SAMPLE_BROKEN_XRECHNUNG_XML, autoRepairXmlMath: false }, 200],
+    ["map", { input: broken.invoice }, 200],
+    ["compile", { invoice: broken.invoice }, 422],
+    ["validate", { xml: "<unsupported/>" }, 422],
+  ] as const)("keeps %s failure reports intact and limits friction to real runs (#%#)", async (endpoint, payload, status) => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    const route = "/api/v1/" + endpoint;
+    const run = async (flags: object, headers = {}) => {
+      mock.mockClear();
+      const response = await post(route, { profile: "XRECHNUNG", allowAi: false, ...payload, ...flags }, headers);
+      expect(response.status).toBe(status);
+      const events = mock.mock.calls
+        .filter(([url]) => String(url) === "https://ops.pistacks.com/v1/ingest")
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      const { quota, ...report } = await response.json() as any;
+      if (report.validation) delete report.validation.checkedAt;
+      return { events, report };
+    };
+    try {
+      const real = await run({ isSample: false });
+      if (real.report.error === "XML_PARSE_ERROR") {
+        expect(real.report.message).toBeTruthy();
+      } else {
+        expect(real.report.validation.valid).toBe(false);
+        const rules = real.report.validation.errors.map(({ ruleId }: { ruleId: string }) => ruleId);
+        expect(rules).toContain("BR-IBAN-MOD97");
+        if ("xml" in payload || ("input" in payload && typeof payload.input === "string")) {
+          expect(rules).toContain("BR-CO-15");
+        }
+      }
+      expect(real.events).toContainEqual(expect.objectContaining({ kind: "funnel", route, stage: "real_run" }));
+      expect(real.events).toContainEqual(expect.objectContaining({
+        kind: "friction", route, category: "verifier_fail",
+        rule: real.report.validation?.errors[0].ruleId ?? "XML_PARSE_ERROR",
+      }));
+      if (endpoint === "map") {
+        const preview = await run({ isSample: true, initialPreview: true });
+        expect(preview.events).toEqual([]);
+        expect(preview.report).toEqual(real.report);
+      }
+      for (const sample of [await run({ isSample: true }), await run({}, { "X-PiStack-Sample": "1" })]) {
+        expect(sample.report).toEqual(real.report);
+        expect(sample.events).toEqual([expect.objectContaining({ kind: "funnel", route, stage: "sample_run" })]);
+      }
+    } finally { mock.mockRestore(); }
+  });
 
   it("separates sample and own data across mapping and compilation and preserves internal traffic", async () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());

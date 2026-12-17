@@ -756,8 +756,9 @@ const routes = {
           "X-Quota-Remaining": String(check.snapshot.quotaRemaining),
         };
 
-        const recordRun = (sample: boolean | undefined, valid: boolean) => {
-          const isSample = sample === true || request.headers.get("X-PiStack-Sample") === "1";
+        // Telemetry recognizes sample markers independently of quota verification.
+        const isSample = parsedBody?.isSample === true || request.headers.get("X-PiStack-Sample") === "1";
+        const recordRun = (valid: boolean) => {
           const event = { app: OPS_APP, kind: "funnel", route: pathname } as const;
           emitOps(ctx, request, { ...event, stage: isSample ? "sample_run" : "real_run" });
           if (!isSample && valid) emitOps(ctx, request, { ...event, stage: "own_data_success" });
@@ -789,14 +790,17 @@ const routes = {
               rt = validateXmlRoundTrip(rawTarget, body?.profile);
             } catch (parseErr) {
               const parseMsg = parseErr instanceof Error ? parseErr.message : String(parseErr);
-              emitOps(ctx, request, {
-                app: OPS_APP,
-                kind: "friction",
-                route: pathname,
-                category: "verifier_fail",
-                rule: "XML_PARSE_ERROR",
-                message: sanitizeOpsMessage(parseMsg),
-              });
+              recordRun(false);
+              if (!isSample) {
+                emitOps(ctx, request, {
+                  app: OPS_APP,
+                  kind: "friction",
+                  route: pathname,
+                  category: "verifier_fail",
+                  rule: "XML_PARSE_ERROR",
+                  message: sanitizeOpsMessage(parseMsg),
+                });
+              }
               return withCors(
                 Response.json(
                   { error: "XML_PARSE_ERROR", message: parseMsg, quota: check.snapshot },
@@ -810,8 +814,8 @@ const routes = {
             const finalRep = body?.recalculateTotals
               ? validateInvoice(finalInv, { profile: body?.profile ?? finalInv.profile })
               : rt.report;
-            recordRun(body?.isSample, finalRep.valid);
-            if (!finalRep.valid && finalRep.errors.length > 0) {
+            recordRun(finalRep.valid);
+            if (!isSample && !finalRep.valid && finalRep.errors.length > 0) {
               const first = finalRep.errors[0];
               emitOps(ctx, request, {
                 app: OPS_APP,
@@ -855,8 +859,8 @@ const routes = {
           }
 
           const validation = validateInvoice(inv, { profile: body?.profile ?? inv.profile });
-          recordRun(body?.isSample, validation.valid);
-          if (!validation.valid && validation.errors.length > 0) {
+          recordRun(validation.valid);
+          if (!isSample && !validation.valid && validation.errors.length > 0) {
             const first = validation.errors[0];
             emitOps(ctx, request, {
               app: OPS_APP,
@@ -908,13 +912,13 @@ const routes = {
           });
 
           if (!(body.isSample === true && body.initialPreview === true)) {
-            recordRun(body.isSample, mapped.validation.valid);
+            recordRun(mapped.validation.valid);
           }
           if (mapped.aiTokensUsed > 0) {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, mapped.aiTokensUsed));
           }
 
-          if (!mapped.validation.valid && mapped.validation.errors.length > 0) {
+          if (!isSample && !mapped.validation.valid && mapped.validation.errors.length > 0) {
             const first = mapped.validation.errors[0];
             emitOps(ctx, request, {
               app: OPS_APP,
@@ -976,7 +980,7 @@ const routes = {
             profile: body.profile,
           });
 
-          recordRun(body.isSample, steered.validation.valid);
+          recordRun(steered.validation.valid);
           if (steered.aiTokensUsed > 0) {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, steered.aiTokensUsed));
           }
@@ -1030,7 +1034,7 @@ const routes = {
           const inv: EN16931Invoice = { ...body.invoice, profile: targetProfile };
 
           const validation = validateInvoice(inv, { profile: targetProfile });
-          if (!validation.valid && validation.errors.length > 0) {
+          if (!isSample && !validation.valid && validation.errors.length > 0) {
             const first = validation.errors[0];
             emitOps(ctx, request, {
               app: OPS_APP,
@@ -1044,7 +1048,7 @@ const routes = {
             });
           }
           if (!validation.valid && !body.allowInvalidDraft) {
-            recordRun(body.isSample, false);
+            recordRun(false);
             return withCors(
               Response.json(
                 {
@@ -1063,7 +1067,7 @@ const routes = {
 
           if (format === "ubl") {
             const ublXml = compileUblXml(inv);
-            recordRun(body.isSample, validation.valid);
+            recordRun(validation.valid);
             return withCors(
               new Response(ublXml, {
                 status: 200,
@@ -1078,7 +1082,7 @@ const routes = {
 
           if (format === "cii") {
             const ciiXml = compileCiiXml(inv);
-            recordRun(body.isSample, validation.valid);
+            recordRun(validation.valid);
             return withCors(
               new Response(ciiXml, {
                 status: 200,
@@ -1093,7 +1097,7 @@ const routes = {
 
           if (format === "facturx-pdf") {
             const pdfOut = await compileFacturXPdf(inv);
-            recordRun(body.isSample, validation.valid);
+            recordRun(validation.valid);
             return withCors(
               new Response(pdfOut.pdfBytes, {
                 status: 200,
@@ -1109,7 +1113,7 @@ const routes = {
           if (format === "all") {
             const ublXml = compileUblXml(inv);
             const pdfOut = await compileFacturXPdf(inv);
-            recordRun(body.isSample, validation.valid);
+            recordRun(validation.valid);
             return withCors(
               Response.json(
                 {
