@@ -370,7 +370,6 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
     #billing summary { cursor: pointer; color: var(--muted); font-size:.875rem; }
     #billing p { margin: .5rem 0; }
-    #checkout-success { background: var(--accent-soft); padding: .75rem 1rem; border-radius: .5rem; }
     #license-form { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; }
     #license-key {
       flex: 1 1 16rem; min-width: 0; max-width: 30rem; padding: .75rem;
@@ -1463,6 +1462,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       const context = event.currentTarget.dataset.opsContext;
       if (stage === "upgrade_click") {
         fireIntent("pro", context);
+        return;
       }
       if (typeof window.PiStackOps?.track === "function") {
         window.PiStackOps.track(stage, context);
@@ -1514,7 +1514,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           return;
         }
         wiseStatus.textContent = data.nextSteps || "Request received.";
-        if (data.delivered === false && typeof data.mailtoHref === "string") {
+        if (data.delivered === false && typeof data.mailtoHref === "string" && data.mailtoHref.startsWith("mailto:")) {
           const fallback = document.createElement("a");
           fallback.href = data.mailtoHref;
           fallback.textContent = " Open prepared email →";
