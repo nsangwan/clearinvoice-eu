@@ -249,22 +249,36 @@ describe("FreshBooks JSON -> EN 16931 mapping", () => {
 });
 
 describe("FreshBooks OAuth2 CSRF state validation & unconfigured graceful degradation", () => {
-  it("reports unconfigured state cleanly when Cloudflare secrets are absent", async () => {
+  it("reports unconfigured state cleanly without leaking env vars, Cloudflare instructions, or raw OAuth details", async () => {
     const statusRes = await exports.default.fetch(`${ORIGIN}/api/integrations/freshbooks/status`);
     expect(statusRes.status).toBe(200);
     const statusBody = (await statusRes.json()) as any;
-    expect(statusBody).toMatchObject({
+    expect(statusBody).toEqual({
       configured: false,
       connected: false,
-      missing: ["FRESHBOOKS_CLIENT_ID", "FRESHBOOKS_CLIENT_SECRET"],
-      redirectUri: `${ORIGIN}/api/integrations/freshbooks/callback`,
+      status: "pending_review",
     });
+    const statusText = JSON.stringify(statusBody);
+    expect(statusText).not.toContain("FRESHBOOKS_CLIENT_ID");
+    expect(statusText).not.toContain("FRESHBOOKS_CLIENT_SECRET");
+    expect(statusText).not.toContain("missing");
+    expect(statusText).not.toContain("redirectUri");
+    expect(statusText).not.toContain("user:profile:read");
+    expect(statusText).not.toContain("user:invoices:read");
 
     const authJson = await exports.default.fetch(`${ORIGIN}/api/integrations/freshbooks/authorize`, {
       headers: { Accept: "application/json" },
     });
     expect(authJson.status).toBe(503);
-    expect((await authJson.json()) as any).toMatchObject({ error: "FRESHBOOKS_NOT_CONFIGURED" });
+    const authJsonBody = (await authJson.json()) as any;
+    expect(authJsonBody).toMatchObject({
+      ok: false,
+      error: "FRESHBOOKS_NOT_CONFIGURED",
+      status: "pending_review",
+    });
+    expect(JSON.stringify(authJsonBody)).not.toContain("FRESHBOOKS_CLIENT_ID");
+    expect(JSON.stringify(authJsonBody)).not.toContain("FRESHBOOKS_CLIENT_SECRET");
+    expect(JSON.stringify(authJsonBody)).not.toContain("redirectUri");
 
     const authHtml = await exports.default.fetch(`${ORIGIN}/api/integrations/freshbooks/authorize`, {
       redirect: "manual",
@@ -277,10 +291,48 @@ describe("FreshBooks OAuth2 CSRF state validation & unconfigured graceful degrad
     const html = await pageRes.text();
     expect(html).toContain("Connect FreshBooks to ClearInvoice EU");
     expect(html).toContain("https://www.freshbooks.com");
-    expect(html).toContain("FRESHBOOKS_CLIENT_ID");
-    expect(html).toContain("FRESHBOOKS_CLIENT_SECRET");
-    expect(html).toContain(`${ORIGIN}/api/integrations/freshbooks/callback`);
+    expect(html).toContain("pending App Store review");
+    expect(html).toContain("/samples/freshbooks");
+    expect(html).toContain('href="/"');
+    expect(html).toContain("mailto:nitin@pistacks.com");
+    expect(html).toContain("$329 / $649 / $1,089");
+    expect(html).toContain("read-only access to your business profile and invoices");
+    expect(html).not.toContain("FRESHBOOKS_CLIENT_ID");
+    expect(html).not.toContain("FRESHBOOKS_CLIENT_SECRET");
+    expect(html).not.toContain("Cloudflare Workers");
+    expect(html).not.toContain("Missing environment variables");
+    expect(html).not.toContain("OAuth setup required");
+    expect(html).not.toContain("/api/integrations/freshbooks/callback");
+    expect(html).not.toContain("/api/integrations/freshbooks/authorize");
+    expect(html).not.toContain("user:profile:read");
+    expect(html).not.toContain("user:invoices:read");
     expect(html).not.toMatch(/\b(alert|confirm|prompt)\s*\(/);
+
+    const noticePageRes = await exports.default.fetch(
+      `${ORIGIN}/integrations/freshbooks?error=not_configured`
+    );
+    expect(noticePageRes.status).toBe(200);
+    const noticeHtml = await noticePageRes.text();
+    expect(noticeHtml).toContain("pending FreshBooks App Store review");
+    expect(noticeHtml).not.toContain("Cloudflare");
+    expect(noticeHtml).not.toContain("secrets");
+
+    // Configured-but-disconnected state keeps the live OAuth sign-in link without leaking raw scopes
+    const readyHtml = renderFreshBooksIntegrationPage({
+      origin: ORIGIN,
+      config: {
+        configured: true,
+        missing: [],
+        clientId: TEST_ENV.FRESHBOOKS_CLIENT_ID!,
+        clientSecret: TEST_ENV.FRESHBOOKS_CLIENT_SECRET!,
+        redirectUri: TEST_ENV.FRESHBOOKS_REDIRECT_URI!,
+      },
+      session: null,
+    });
+    expect(readyHtml).toContain('href="/api/integrations/freshbooks/authorize"');
+    expect(readyHtml).toContain("Connect FreshBooks account");
+    expect(readyHtml).not.toContain("user:profile:read");
+    expect(readyHtml).not.toContain("user:invoices:read");
   });
 
   it("issues signed HttpOnly state cookie and rejects missing, mismatched, forged, and expired OAuth states", async () => {
@@ -378,6 +430,7 @@ describe("FreshBooks end-to-end OAuth flow, live invoice fetch, compilation & er
     expect(statusJson).toMatchObject({
       configured: true,
       connected: true,
+      status: "ready",
       account: {
         accountId: "E1234X",
         businessName: "Kreativstudio Weber GmbH",
@@ -385,6 +438,8 @@ describe("FreshBooks end-to-end OAuth flow, live invoice fetch, compilation & er
       },
     });
     expect(JSON.stringify(statusJson)).not.toContain("fb_access_initial_123");
+    expect(JSON.stringify(statusJson)).not.toContain("redirectUri");
+    expect(JSON.stringify(statusJson)).not.toContain("user:profile:read");
 
     // 4. Connected HTML page renders workspace without native popups
     const session = await readSessionCookie(sessionCookie, TEST_ENV.FRESHBOOKS_CLIENT_SECRET!);

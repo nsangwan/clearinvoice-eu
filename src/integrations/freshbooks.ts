@@ -699,6 +699,9 @@ function errorResponse(err: unknown): Response {
   );
 }
 
+const PENDING_REVIEW_MESSAGE =
+  "One-click FreshBooks sign-in is pending FreshBooks App Store review. Upload a FreshBooks export in the EN 16931 workbench or email nitin@pistacks.com for early access.";
+
 export async function handleFreshBooksStatus(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const config = getFreshBooksConfig(env, url.origin);
@@ -707,10 +710,7 @@ export async function handleFreshBooksStatus(request: Request, env: Env): Promis
       {
         configured: false,
         connected: false,
-        missing: config.missing,
-        redirectUri: config.redirectUri,
-        scopes: FRESHBOOKS_SCOPES,
-        authorizeUrl: "/api/integrations/freshbooks/authorize",
+        status: "pending_review",
       },
       200
     );
@@ -720,9 +720,7 @@ export async function handleFreshBooksStatus(request: Request, env: Env): Promis
     {
       configured: true,
       connected: Boolean(session),
-      redirectUri: config.redirectUri,
-      scopes: FRESHBOOKS_SCOPES,
-      authorizeUrl: "/api/integrations/freshbooks/authorize",
+      status: "ready",
       ...(session
         ? {
             account: {
@@ -749,9 +747,8 @@ export async function handleFreshBooksAuthorize(request: Request, env: Env): Pro
         {
           ok: false,
           error: "FRESHBOOKS_NOT_CONFIGURED",
-          message: `Missing required FreshBooks OAuth secrets: ${config.missing.join(", ")}.`,
-          missing: config.missing,
-          redirectUri: config.redirectUri,
+          status: "pending_review",
+          message: PENDING_REVIEW_MESSAGE,
         },
         503
       );
@@ -785,7 +782,8 @@ export async function handleFreshBooksCallback(
       {
         ok: false,
         error: "FRESHBOOKS_NOT_CONFIGURED",
-        message: `Missing required FreshBooks OAuth secrets: ${config.missing.join(", ")}.`,
+        status: "pending_review",
+        message: PENDING_REVIEW_MESSAGE,
       },
       503,
       clearState
@@ -886,7 +884,8 @@ export async function handleFreshBooksInvoicesList(
       {
         ok: false,
         error: "FRESHBOOKS_NOT_CONFIGURED",
-        message: `Missing required FreshBooks OAuth secrets: ${config.missing.join(", ")}.`,
+        status: "pending_review",
+        message: PENDING_REVIEW_MESSAGE,
       },
       503
     );
@@ -923,7 +922,8 @@ export async function handleFreshBooksInvoiceGet(
       {
         ok: false,
         error: "FRESHBOOKS_NOT_CONFIGURED",
-        message: `Missing required FreshBooks OAuth secrets: ${config.missing.join(", ")}.`,
+        status: "pending_review",
+        message: PENDING_REVIEW_MESSAGE,
       },
       503
     );
@@ -967,7 +967,8 @@ export async function handleFreshBooksConvert(
       {
         ok: false,
         error: "FRESHBOOKS_NOT_CONFIGURED",
-        message: `Missing required FreshBooks OAuth secrets: ${config.missing.join(", ")}.`,
+        status: "pending_review",
+        message: PENDING_REVIEW_MESSAGE,
       },
       503
     );

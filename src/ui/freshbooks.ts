@@ -1,6 +1,5 @@
 import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
 import {
-  FRESHBOOKS_SCOPES,
   FreshBooksConfig,
   FreshBooksSession,
 } from "../integrations/freshbooks";
@@ -22,7 +21,7 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
   if (state.errorNotice) {
     const friendly =
       state.errorNotice === "not_configured"
-        ? "FreshBooks OAuth credentials are not configured on this environment yet. Add the required secrets in Cloudflare before connecting an account."
+        ? "One-click FreshBooks sign-in is pending FreshBooks App Store review. Use the verified FreshBooks sample or upload a FreshBooks export in the workbench today, or email nitin@pistacks.com for early access."
         : state.errorNotice;
     bannerHtml = `<div class="notice notice-error" role="alert"><strong>Connection notice:</strong> ${escapeHtml(friendly)}</div>`;
   } else if (state.connectedNotice && session) {
@@ -31,30 +30,22 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
 
   const primaryActionHtml = !config.configured
     ? `<div class="setup-box" role="status">
-        <h2>OAuth setup required before live sign-in</h2>
-        <p>This deployment does not have FreshBooks OAuth credentials configured yet. Missing environment variables: ${config.missing.map((k) => `<code>${escapeHtml(k)}</code>`).join(", ")}.</p>
-        <p>Register an application in the <a href="https://my.freshbooks.com/#/developer" target="_blank" rel="noopener noreferrer">FreshBooks Developer Portal</a> with these settings, then set the secrets in Cloudflare Workers:</p>
-        <dl class="kv-list">
-          <dt>Redirect URI</dt>
-          <dd><code>${escapeHtml(config.redirectUri)}</code></dd>
-          <dt>Scopes</dt>
-          <dd><code>${escapeHtml(FRESHBOOKS_SCOPES.join(" "))}</code></dd>
-          <dt>Direct OAuth URL</dt>
-          <dd><code>${escapeHtml(state.origin)}/api/integrations/freshbooks/authorize</code></dd>
-        </dl>
+        <h2>One-click FreshBooks sign-in is pending App Store review</h2>
+        <p>Direct FreshBooks OAuth sign-in is currently under review by FreshBooks. You can validate and convert FreshBooks invoices to EN 16931, XRechnung 3.0, Peppol BIS 3.0, and Factur-X PDF/A-3 today using the workbench.</p>
         <div class="actions">
-          <a class="btn btn-primary" href="/samples/freshbooks">Inspect verified FreshBooks sample</a>
-          <a class="btn btn-secondary" href="/">Open EN 16931 workbench</a>
+          <a class="btn btn-primary" href="/samples/freshbooks">Open workbench with FreshBooks sample</a>
+          <a class="btn btn-secondary" href="/">Upload a FreshBooks invoice export</a>
         </div>
+        <p class="hint">Need direct FreshBooks OAuth early access or a managed FreshBooks to XRechnung/Factur-X setup ($329 / $649 / $1,089)? Email <a href="mailto:nitin@pistacks.com?subject=FreshBooks%20EU%20E-Invoicing%20Early%20Access">nitin@pistacks.com</a>.</p>
       </div>`
     : !session
       ? `<div class="connect-box">
-          <p>Sign in with your FreshBooks account to read your invoices and convert them to EN 16931 compliant EU e-invoices. ClearInvoice EU requests read-only access to your profile and invoices.</p>
+          <p>Sign in with your FreshBooks account to read your invoices and convert them to EN 16931 compliant EU e-invoices. ClearInvoice EU requests read-only access to your business profile and invoices.</p>
           <div class="actions">
             <a class="btn btn-primary" href="/api/integrations/freshbooks/authorize">Connect FreshBooks account</a>
-            <a class="btn btn-secondary" href="/samples/freshbooks">Inspect verified FreshBooks sample</a>
+            <a class="btn btn-secondary" href="/samples/freshbooks">Open workbench with FreshBooks sample</a>
           </div>
-          <p class="hint">Scopes requested: <code>${escapeHtml(FRESHBOOKS_SCOPES.join(" "))}</code>. Tokens are stored only in an encrypted HttpOnly browser session cookie and cleared on disconnect.</p>
+          <p class="hint">ClearInvoice EU requests read-only access to your business profile and invoices. Your session is encrypted in your browser and cleared immediately when you disconnect.</p>
         </div>`
       : `<div class="connected-bar">
           <div>
@@ -408,14 +399,7 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
     p { margin: 0 0 1rem; color: #1d2939; }
     .muted { color: var(--muted); font-size: 0.92rem; }
     .hint { color: var(--muted); font-size: 0.85rem; margin-block-start: 0.75rem; }
-    code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.86em;
-      background: #eef2f7;
-      padding: 0.12rem 0.35rem;
-      border-radius: 0.25rem;
-      word-break: break-all;
-    }
+    .hint a, .card p a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
     .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-block-start: 1rem; }
     .btn {
       display: inline-flex;
@@ -465,15 +449,6 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
       justify-content: space-between;
       gap: 1rem;
     }
-    .kv-list {
-      display: grid;
-      grid-template-columns: minmax(8rem, auto) 1fr;
-      gap: 0.45rem 1rem;
-      margin: 0.75rem 0 1rem;
-      font-size: 0.9rem;
-    }
-    .kv-list dt { font-weight: 600; color: var(--muted); }
-    .kv-list dd { margin: 0; }
     .supplement-panel {
       border: 1px solid var(--border);
       border-radius: 0.5rem;
@@ -528,9 +503,6 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
     }
     footer a { color: var(--accent); text-decoration: none; }
     footer a:hover { text-decoration: underline; }
-    @media (max-width: 600px) {
-      .kv-list { grid-template-columns: 1fr; }
-    }
   </style>
 </head>
 <body>
@@ -564,7 +536,7 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
     <section class="card">
       <h2>How the FreshBooks integration works</h2>
       <ol class="steps">
-        <li>Authorize ClearInvoice EU through FreshBooks OAuth 2.0 with read-only invoice and profile scopes (<code>user:profile:read</code>, <code>user:invoices:read</code>).</li>
+        <li>Authorize ClearInvoice EU through FreshBooks with read-only access to your business profile and invoices.</li>
         <li>Select any invoice from your FreshBooks account. Line items, quantities, unit prices, mixed VAT rates, currency, PO numbers, and client billing details are mapped deterministically to EN 16931.</li>
         <li>Review any missing European e-invoicing fields (such as Seller VAT ID, SEPA IBAN, or German Leitweg-ID), supply them once, and download validated XRechnung UBL XML, Factur-X CII XML, or hybrid Factur-X PDF/A-3.</li>
       </ol>
