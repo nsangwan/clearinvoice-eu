@@ -3,7 +3,13 @@ import { round2 } from "../engine/model";
 
 type Json = Record<string, any>;
 export type VendorKind =
-  "harvest-json" | "clockify-json" | "lightspeed-json" | "polar-json" | "lodgify-json" | "prestashop-xml";
+  | "freshbooks-json"
+  | "harvest-json"
+  | "clockify-json"
+  | "lightspeed-json"
+  | "polar-json"
+  | "lodgify-json"
+  | "prestashop-xml";
 interface VendorInput {
   kind: VendorKind;
   fields: Json;
@@ -32,6 +38,93 @@ function charge(amount: number, reason: string, taxPercent?: number) {
 
 // Normalize vendor units and names here. The ERP mapper handles parties and totals once.
 export function vendorInput(o: Json): VendorInput | undefined {
+  const fbCandidate: Json | undefined =
+    o?.response?.result?.invoice && typeof o.response.result.invoice === "object"
+      ? o.response.result.invoice
+      : o?.result?.invoice && typeof o.result.invoice === "object"
+        ? o.result.invoice
+        : o;
+  if (
+    fbCandidate &&
+    typeof fbCandidate === "object" &&
+    Array.isArray(fbCandidate.lines) &&
+    ("invoiceid" in fbCandidate ||
+      ("create_date" in fbCandidate && "currency_code" in fbCandidate) ||
+      fbCandidate.lines.some(
+        (ln: Json) => ln && typeof ln === "object" && ("unit_cost" in ln || "taxName1" in ln || "lineid" in ln)
+      ))
+  ) {
+    const buyerName =
+      (typeof fbCandidate.organization === "string" && fbCandidate.organization.trim()) ||
+      [fbCandidate.fname, fbCandidate.lname]
+        .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+        .join(" ")
+        .trim();
+    const prepaid = numeric(fbCandidate.paid?.amount ?? fbCandidate.paid);
+    const hasAddress = Boolean(
+      fbCandidate.street || fbCandidate.street2 || fbCandidate.city || fbCandidate.code || fbCandidate.country
+    );
+    const existingBuyer = o.buyer && typeof o.buyer === "object" ? o.buyer : {};
+    const existingBuyerAddr = existingBuyer.address && typeof existingBuyer.address === "object" ? existingBuyer.address : {};
+    return {
+      kind: "freshbooks-json",
+      fields: {
+        invoiceNumber:
+          (typeof fbCandidate.invoice_number === "string" && fbCandidate.invoice_number.trim()) ||
+          (fbCandidate.invoiceid != null ? String(fbCandidate.invoiceid) : ""),
+        issueDate: fbCandidate.create_date,
+        ...(fbCandidate.due_date ? { dueDate: fbCandidate.due_date } : {}),
+        ...(fbCandidate.po_number ? { orderReference: String(fbCandidate.po_number).trim() } : {}),
+        currency: fbCandidate.currency_code ?? fbCandidate.amount?.code ?? "",
+        ...(fbCandidate.terms ? { paymentTerms: String(fbCandidate.terms).trim() } : {}),
+        ...(prepaid !== undefined && prepaid > 0 ? { prepaidAmount: prepaid } : {}),
+        buyer: {
+          ...existingBuyer,
+          ...(buyerName && !existingBuyer.name ? { name: buyerName } : {}),
+          ...(fbCandidate.vat_number && !existingBuyer.vatId ? { vatId: String(fbCandidate.vat_number).trim() } : {}),
+          ...(fbCandidate.email && !existingBuyer.email ? { email: String(fbCandidate.email).trim() } : {}),
+          ...(hasAddress || Object.keys(existingBuyerAddr).length > 0
+            ? {
+                address: {
+                  ...(fbCandidate.street ? { line1: String(fbCandidate.street).trim() } : {}),
+                  ...(fbCandidate.street2 ? { line2: String(fbCandidate.street2).trim() } : {}),
+                  ...(fbCandidate.city ? { city: String(fbCandidate.city).trim() } : {}),
+                  ...(fbCandidate.code ? { postalCode: String(fbCandidate.code).trim() } : {}),
+                  ...(fbCandidate.country ? { country: String(fbCandidate.country).trim() } : {}),
+                  ...existingBuyerAddr,
+                },
+              }
+            : {}),
+        },
+        lines: fbCandidate.lines.map((line: Json, idx: number) => {
+          const qty = numeric(line?.qty ?? line?.quantity) ?? 1;
+          const unitPrice = numeric(line?.unit_cost?.amount ?? line?.unit_cost ?? line?.unitPrice) ?? 0;
+          const tax1 = numeric(line?.taxAmount1);
+          const tax2 = numeric(line?.taxAmount2);
+          const taxPercent =
+            tax1 !== undefined || tax2 !== undefined ? round2((tax1 ?? 0) + (tax2 ?? 0)) : undefined;
+          const rawName = typeof line?.name === "string" ? line.name.trim() : "";
+          const rawDesc = typeof line?.description === "string" ? line.description.trim() : "";
+          const name = rawName || rawDesc || `Line ${idx + 1}`;
+          const desc = rawDesc && rawDesc !== name ? rawDesc : undefined;
+          const isHourly =
+            line?.type === 1 ||
+            /\b(hours?|hrs?|stunde|stunden|pro stunde)\b/i.test(`${name} ${desc ?? ""}`);
+          return {
+            id: line?.lineid != null ? String(line.lineid) : String(idx + 1),
+            name,
+            ...(desc ? { description: desc } : {}),
+            quantity: qty,
+            unitCode: isHourly ? "HUR" : "C62",
+            unitPrice,
+            taxPercent,
+            taxCategory: taxPercent === 0 ? "Z" : "S",
+          };
+        }),
+      },
+    };
+  }
+
   if (
     Array.isArray(o.line_items) &&
     ((o.client && ("issue_date" in o || "tax" in o)) ||

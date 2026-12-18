@@ -4,6 +4,9 @@ declare namespace Cloudflare {
     POLAR_BENEFIT_ID?: string;
     POLAR_WEBHOOK_SECRET?: string;
     DODO_WEBHOOK_SECRET?: string;
+    FRESHBOOKS_CLIENT_ID?: string;
+    FRESHBOOKS_CLIENT_SECRET?: string;
+    FRESHBOOKS_REDIRECT_URI?: string;
   }
 }
 
@@ -12,4 +15,7 @@ interface Env {
   POLAR_BENEFIT_ID?: string;
   POLAR_WEBHOOK_SECRET?: string;
   DODO_WEBHOOK_SECRET?: string;
+  FRESHBOOKS_CLIENT_ID?: string;
+  FRESHBOOKS_CLIENT_SECRET?: string;
+  FRESHBOOKS_REDIRECT_URI?: string;
 }

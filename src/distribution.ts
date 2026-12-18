@@ -29,6 +29,7 @@ export const CLEARINVOICE_SITEMAP_ENTRIES: ReadonlyArray<SitemapEntry> = [
   { path: "/peppol-bis-3-validator", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
   { path: "/en16931-error-codes", changefreq: "weekly", priority: "0.95", lastmod: "2026-12-14" },
   { path: "/setup", changefreq: "weekly", priority: "0.90", lastmod: "2026-12-15" },
+  { path: "/integrations/freshbooks", changefreq: "weekly", priority: "0.90", lastmod: "2026-12-18" },
   { path: "/white-label", changefreq: "weekly", priority: "0.90", lastmod: "2026-12-15" },
   { path: "/samples", changefreq: "weekly", priority: "0.85", lastmod: "2026-12-15" },
   ...samplePacks.map((pack): SitemapEntry => ({

@@ -1,3 +1,8 @@
 # Optional webhook signing secrets (use `npx wrangler secret put <NAME>` in production)
 POLAR_WEBHOOK_SECRET=
 DODO_WEBHOOK_SECRET=
+
+# Optional FreshBooks App Store OAuth2 credentials
+FRESHBOOKS_CLIENT_ID=
+FRESHBOOKS_CLIENT_SECRET=
+FRESHBOOKS_REDIRECT_URI=https://clearinvoice.pistacks.com/api/integrations/freshbooks/callback

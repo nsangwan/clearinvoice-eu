@@ -62,6 +62,18 @@ import {
 } from "./ui/seo-pages";
 import { handleIntake, packages } from "./setup";
 import { renderSetup } from "./ui/setup";
+import {
+  getFreshBooksConfig,
+  handleFreshBooksAuthorize,
+  handleFreshBooksCallback,
+  handleFreshBooksConvert,
+  handleFreshBooksDisconnect,
+  handleFreshBooksInvoiceGet,
+  handleFreshBooksInvoicesList,
+  handleFreshBooksStatus,
+  readSessionCookie,
+} from "./integrations/freshbooks";
+import { renderFreshBooksIntegrationPage } from "./ui/freshbooks";
 import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
 import { CLEARINVOICE_ICON_PATH, CLEARINVOICE_ICON_SVG } from "./ui/icon";
 
@@ -338,6 +350,54 @@ const routes = {
       }
       if (method === "GET" && pathname === "/support") {
         return htmlResponse(renderSupportPage(env.SUPPORT_EMAIL || "hello@pistacks.com"));
+      }
+      if (method === "GET" && pathname === "/integrations/freshbooks") {
+        const fbConfig = getFreshBooksConfig(env, url.origin);
+        const fbSession = fbConfig.configured
+          ? await readSessionCookie(request.headers.get("Cookie"), fbConfig.clientSecret)
+          : null;
+        const resp = htmlResponse(
+          renderFreshBooksIntegrationPage({
+            origin: url.origin,
+            config: fbConfig,
+            session: fbSession,
+            connectedNotice: url.searchParams.get("connected") === "1",
+            errorNotice: url.searchParams.get("error") || undefined,
+          })
+        );
+        resp.headers.set("Cache-Control", "no-store");
+        return resp;
+      }
+
+      // 1A-FB. FreshBooks OAuth2 & Live Invoice Integration Endpoints
+      if (method === "GET" && pathname === "/api/integrations/freshbooks/status") {
+        return handleFreshBooksStatus(request, env);
+      }
+      if (method === "GET" && pathname === "/api/integrations/freshbooks/authorize") {
+        return handleFreshBooksAuthorize(request, env);
+      }
+      if (method === "GET" && pathname === "/api/integrations/freshbooks/callback") {
+        return handleFreshBooksCallback(request, env);
+      }
+      if (method === "POST" && pathname === "/api/integrations/freshbooks/disconnect") {
+        return handleFreshBooksDisconnect(request);
+      }
+      if (method === "GET" && pathname === "/api/integrations/freshbooks/invoices") {
+        return handleFreshBooksInvoicesList(request, env);
+      }
+      const fbInvoiceMatch =
+        method === "GET" ? /^\/api\/integrations\/freshbooks\/invoices\/([^/]+)$/.exec(pathname) : null;
+      if (fbInvoiceMatch) {
+        let rawId = fbInvoiceMatch[1];
+        try {
+          rawId = decodeURIComponent(rawId);
+        } catch {
+          // Leave rawId as-is so handleFreshBooksInvoiceGet rejects it cleanly with 400 INVALID_INVOICE_ID.
+        }
+        return handleFreshBooksInvoiceGet(request, env, rawId);
+      }
+      if (method === "POST" && pathname === "/api/integrations/freshbooks/convert") {
+        return handleFreshBooksConvert(request, env);
       }
 
       // 1A. Brand icon (MCP Registry `icons`, directories, favicon)
