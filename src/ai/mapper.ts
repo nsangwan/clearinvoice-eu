@@ -955,13 +955,22 @@ export function applyDeterministicSelfRepair(
 
   next.lines = (next.lines || []).map((line, idx) => {
     const unitPrice = line.unitPrice < 0 ? Math.abs(line.unitPrice) : line.unitPrice;
+    const taxCategory = (line.taxCategory ? String(line.taxCategory).trim().toUpperCase() : "S") as TaxCategoryCode;
     return {
       ...line,
       id: line.id?.trim() || String(idx + 1),
       unitCode: normalizeUnitCode(line.unitCode),
       unitPrice,
+      taxCategory,
     };
   });
+
+  if (Array.isArray(next.allowancesCharges)) {
+    next.allowancesCharges = next.allowancesCharges.map((ac) => ({
+      ...ac,
+      taxCategory: (ac.taxCategory ? String(ac.taxCategory).trim().toUpperCase() : "S") as TaxCategoryCode,
+    }));
+  }
 
   if (!next.payment) {
     next.payment = { meansCode: "48", paymentTerms: "Net 30 days" };

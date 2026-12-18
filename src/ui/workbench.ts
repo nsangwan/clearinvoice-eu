@@ -669,6 +669,64 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     .tot-metric span { display: block; font-size: 0.73rem; color: var(--muted); }
     .tot-metric strong { font-size: 1.02rem; color: var(--ink); }
 
+    #checkout-success {
+      margin: 0.6rem 0;
+      padding: 0.7rem 0.9rem;
+      border-radius: 0.5rem;
+      border: 1px solid #a6f4c5;
+      background: var(--ok-bg);
+      color: var(--ok);
+      font-size: 0.88rem;
+    }
+    #wise-invoice-box {
+      margin-block-start: 0.75rem;
+      padding-block-start: 0.65rem;
+      border-block-start: 1px solid var(--border);
+    }
+    #wise-invoice-box summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.86rem;
+      color: var(--accent);
+    }
+    .wise-form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.6rem;
+      margin-block-start: 0.65rem;
+    }
+    @media (width < 560px) {
+      .wise-form-grid { grid-template-columns: 1fr; }
+    }
+    .wise-form-grid .wide { grid-column: 1 / -1; }
+    .wise-form-grid label {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .wise-form-grid input,
+    .wise-form-grid select,
+    .wise-form-grid textarea {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid var(--border);
+      border-radius: 0.45rem;
+      padding: 0.45rem 0.6rem;
+      font: inherit;
+      font-size: 0.86rem;
+      background: var(--surface);
+      color: var(--ink);
+    }
+    #wise-lead-status {
+      margin: 0.5rem 0 0;
+      font-size: 0.83rem;
+      font-weight: 600;
+    }
+    #wise-lead-status:empty { display: none; }
+
     .download-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -940,7 +998,41 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <strong id="pro-title">ClearInvoice EU Pro ($49/mo)</strong>
         <div id="pro-next"></div>
         <p>Process batches as ZIP files or run up to 10,000 checks and conversions each month through REST or MCP.</p>
-        <a href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="post-run-result">Open Polar checkout · $49/mo →</a>
+        <a id="post-run-polar-cta" href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="post-run-result">Open Polar checkout · $49/mo →</a>
+        <details id="wise-invoice-box">
+          <summary id="wise-invoice-trigger">Pay by Wise B2B invoice (EUR, GBP, USD, CAD)</summary>
+          <form id="wise-lead-form" class="wise-form-grid" action="/api/v1/lead" method="POST">
+            <label>Work email
+              <input type="email" name="email" required autocomplete="email" maxlength="254" placeholder="finance@company.eu">
+            </label>
+            <label>Company name
+              <input type="text" name="company" required autocomplete="organization" maxlength="120" placeholder="Acme GmbH">
+            </label>
+            <label>Plan
+              <select name="plan">
+                <option value="pro">ClearInvoice EU Pro ($49/mo)</option>
+                <option value="starter">Starter Implementation ($329)</option>
+                <option value="multi-format">Multi-Format Implementation ($649)</option>
+                <option value="automated">Automated Integration ($1,089)</option>
+                <option value="b2b_invoice">Custom B2B Invoice</option>
+              </select>
+            </label>
+            <label>Invoice currency
+              <select name="currency" id="wise-currency-select">
+                <option value="EUR">EUR</option>
+                <option value="GBP">GBP</option>
+                <option value="USD">USD</option>
+                <option value="CAD">CAD</option>
+              </select>
+            </label>
+            <label class="wide">Notes (optional)
+              <textarea name="notes" rows="2" maxlength="1000" placeholder="Billing entity, VAT ID, or target invoice volume"></textarea>
+            </label>
+            <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="visually-hidden">
+            <button type="submit" id="wise-lead-submit" class="btn btn-dark wide">Request Wise B2B invoice</button>
+            <output id="wise-lead-status" class="wide" role="status"></output>
+          </form>
+        </details>
       </aside>
 
       <!-- Totals Summary Strip -->
@@ -1216,7 +1308,32 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     if (new URLSearchParams(location.search).get("checkout") === "success") {
       billing.open = true;
       confirmation.hidden = false;
+      announce("Checkout complete. Paste your Polar license key below to activate Pro.");
     }
+    fetch("/api/v1/config")
+      .then(res => res.ok ? res.json() : null)
+      .then(cfg => {
+        if (!cfg) return;
+        const proUrl = cfg.checkout?.pro;
+        if (typeof proUrl === "string" && proUrl.startsWith("https://buy.polar.sh/")) {
+          document.querySelectorAll('[data-ops-stage="upgrade_click"]').forEach(link => {
+            link.setAttribute("href", proUrl);
+          });
+        }
+        const currencySelect = document.getElementById("wise-currency-select");
+        if (currencySelect && Array.isArray(cfg.currencies) && cfg.currencies.length > 0) {
+          const prev = currencySelect.value;
+          currencySelect.innerHTML = "";
+          for (const code of cfg.currencies) {
+            const opt = document.createElement("option");
+            opt.value = code;
+            opt.textContent = code;
+            currencySelect.appendChild(opt);
+          }
+          if (cfg.currencies.includes(prev)) currencySelect.value = prev;
+        }
+      })
+      .catch(() => {});
     fetch("/api/v1/quota", { headers: authHeaders() })
       .then(res => res.ok ? res.json() : null)
       .then(data => updateQuotaBadge(data?.quota))
@@ -1326,11 +1443,27 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       return (Number.isFinite(n) ? n.toFixed(2) : "0.00") + " " + (ccy || "EUR");
     }
 
+    function fireIntent(tier, source, currency) {
+      const payload = { action: "upgrade_click" };
+      if (tier) payload.tier = tier;
+      if (source) payload.source = source;
+      if (currency) payload.currency = currency;
+      fetch("/api/v1/intent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => {});
+    }
+
     function trackAction(event) {
       // Skip beacon.js delegation when tracking directly with a fallback.
       const stage = event.currentTarget.dataset.opsStage;
       event.stopPropagation();
       const context = event.currentTarget.dataset.opsContext;
+      if (stage === "upgrade_click") {
+        fireIntent("pro", context);
+      }
       if (typeof window.PiStackOps?.track === "function") {
         window.PiStackOps.track(stage, context);
         return;
@@ -1344,6 +1477,58 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
 
     document.querySelectorAll('[data-ops-stage="upgrade_click"], [data-ops-stage="lead_intent"]').forEach(link => link.addEventListener("click", trackAction));
+
+    const wiseBox = document.getElementById("wise-invoice-box");
+    const wiseForm = document.getElementById("wise-lead-form");
+    const wiseStatus = document.getElementById("wise-lead-status");
+    const wiseSubmit = document.getElementById("wise-lead-submit");
+    document.getElementById("wise-invoice-trigger")?.addEventListener("click", () => {
+      if (wiseBox && !wiseBox.open) {
+        const ccy = document.getElementById("wise-currency-select")?.value || "EUR";
+        fireIntent("wise_b2b_invoice", "post-run-wise-cta", ccy);
+      }
+    });
+    wiseForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!wiseForm || !wiseStatus || !wiseSubmit) return;
+      wiseSubmit.disabled = true;
+      wiseStatus.textContent = "Sending your Wise B2B invoice request…";
+      const fd = new FormData(wiseForm);
+      const payload = {
+        email: String(fd.get("email") || "").trim(),
+        company: String(fd.get("company") || "").trim(),
+        plan: String(fd.get("plan") || "pro"),
+        currency: String(fd.get("currency") || "EUR"),
+        notes: String(fd.get("notes") || "").trim() || undefined,
+        website: String(fd.get("website") || ""),
+      };
+      try {
+        const res = await fetch("/api/v1/lead", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          wiseStatus.textContent = data.error || "Could not send request. Email nitin@pistacks.com directly.";
+          return;
+        }
+        wiseStatus.textContent = data.nextSteps || "Request received.";
+        if (data.delivered === false && typeof data.mailtoHref === "string") {
+          const fallback = document.createElement("a");
+          fallback.href = data.mailtoHref;
+          fallback.textContent = " Open prepared email →";
+          wiseStatus.appendChild(fallback);
+        } else {
+          wiseForm.reset();
+        }
+        announce(wiseStatus.textContent);
+      } catch {
+        wiseStatus.textContent = "Network error. Email nitin@pistacks.com directly.";
+      } finally {
+        wiseSubmit.disabled = false;
+      }
+    });
 
     const handoff = document.getElementById("handoff");
     const copyHandoff = document.getElementById("copy-handoff");
@@ -1480,6 +1665,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       } else if (rep.valid === true) {
         document.getElementById("pass-setup").href = "/setup?source=workbench_pass&profile=" + profile;
         document.getElementById("pass-offer").hidden = false;
+        showPro(true, rep.profile + " invoice");
       }
     }
 

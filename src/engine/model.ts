@@ -275,6 +275,20 @@ export function round2(value: number): number {
   return (sign * Math.round((abs + 1e-12) * 100)) / 100;
 }
 
+/** Exact integer minor-unit (cent) conversion using commercial half-up rounding. */
+export function toCents(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const sign = value < 0 ? -1 : 1;
+  const abs = Math.abs(value);
+  return sign * Math.round((abs + 1e-12) * 100);
+}
+
+/** Convert integer cents back to a 2-decimal major-unit number. */
+export function fromCents(cents: number): number {
+  if (!Number.isFinite(cents)) return 0;
+  return Math.round(cents) / 100;
+}
+
 /** Format a number deterministically with 2 decimal places for XML output */
 export function fmt2(value: number): string {
   return round2(value).toFixed(2);
@@ -291,6 +305,7 @@ export function fmtQty(value: number | undefined): string {
 /**
  * Deterministically recomputes line net amounts, VAT breakdown (BG-23), and document totals (BG-22)
  * from line quantities, unit prices, allowances/charges, and prepaid amounts.
+ * Uses integer-cent accumulation so BR-CO-10..BR-CO-17 and BR-S-08..BR-S-09 hold without float drift.
  */
 export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoice {
   const clone: EN16931Invoice = structuredClone(invoice);
@@ -298,9 +313,12 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
   const lines = clone.lines.map((line, idx) => {
     const qty = Number(line.quantity) || 0;
     const price = Number(line.unitPrice) || 0;
-    const allowance = round2(Number(line.allowanceAmount) || 0);
-    const charge = round2(Number(line.chargeAmount) || 0);
-    const lineNetAmount = round2(qty * price - allowance + charge);
+    const allowanceCents = toCents(Number(line.allowanceAmount) || 0);
+    const chargeCents = toCents(Number(line.chargeAmount) || 0);
+    const allowance = fromCents(allowanceCents);
+    const charge = fromCents(chargeCents);
+    const lineNetCents = toCents(qty * price) - allowanceCents + chargeCents;
+    const lineNetAmount = fromCents(lineNetCents);
     return {
       ...line,
       id: line.id?.trim() || String(idx + 1),
@@ -313,38 +331,52 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
   });
   clone.lines = lines;
 
-  const sumOfLineNetAmounts = round2(
-    lines.reduce((acc, line) => acc + line.lineNetAmount, 0)
-  );
+  const sumLineCents = lines.reduce((acc, line) => acc + toCents(line.lineNetAmount), 0);
+  const sumOfLineNetAmounts = fromCents(sumLineCents);
 
   const docItems = clone.allowancesCharges ?? [];
-  const allowancesTotal = round2(
-    docItems.filter((item) => !item.isCharge).reduce((acc, item) => acc + round2(item.amount), 0)
-  );
-  const chargesTotal = round2(
-    docItems.filter((item) => item.isCharge).reduce((acc, item) => acc + round2(item.amount), 0)
-  );
+  const allowancesCents = docItems
+    .filter((item) => !item.isCharge)
+    .reduce((acc, item) => acc + toCents(Number(item.amount) || 0), 0);
+  const chargesCents = docItems
+    .filter((item) => item.isCharge)
+    .reduce((acc, item) => acc + toCents(Number(item.amount) || 0), 0);
+  const allowancesTotal = fromCents(allowancesCents);
+  const chargesTotal = fromCents(chargesCents);
 
-  const taxMap = new Map<string, { category: TaxCategoryCode; percent: number; taxable: number; exemptionReason?: string; exemptionReasonCode?: string }>();
+  const taxMap = new Map<
+    string,
+    { category: TaxCategoryCode; percent: number; taxableCents: number; exemptionReason?: string; exemptionReasonCode?: string }
+  >();
 
   for (const line of lines) {
-    const pct = line.taxCategory === "Z" || line.taxCategory === "E" || line.taxCategory === "AE" || line.taxCategory === "K" || line.taxCategory === "G" || line.taxCategory === "O"
-      ? 0
-      : Number(line.taxPercent) || 0;
+    const cat = (String(line.taxCategory || "S").trim().toUpperCase() || "S") as TaxCategoryCode;
+    line.taxCategory = cat;
+    const pct =
+      cat === "Z" ||
+      cat === "E" ||
+      cat === "AE" ||
+      cat === "K" ||
+      cat === "G" ||
+      cat === "O"
+        ? 0
+        : Number(line.taxPercent) || 0;
     if (line.taxPercent != null) line.taxPercent = pct;
-    const key = `${line.taxCategory}:${pct.toFixed(2)}`;
-    const existing = taxMap.get(key) ?? { category: line.taxCategory, percent: pct, taxable: 0 };
-    existing.taxable = round2(existing.taxable + line.lineNetAmount);
+    const key = `${cat}:${pct.toFixed(2)}`;
+    const existing = taxMap.get(key) ?? { category: cat, percent: pct, taxableCents: 0 };
+    existing.taxableCents += toCents(line.lineNetAmount);
     taxMap.set(key, existing);
   }
 
   for (const ac of docItems) {
-    const pct = ac.taxCategory === "S" ? Number(ac.taxPercent) || 0 : 0;
+    const cat = (String(ac.taxCategory || "S").trim().toUpperCase() || "S") as TaxCategoryCode;
+    ac.taxCategory = cat;
+    const pct = cat === "S" ? Number(ac.taxPercent) || 0 : 0;
     if (ac.taxPercent != null) ac.taxPercent = pct;
-    const key = `${ac.taxCategory}:${pct.toFixed(2)}`;
-    const existing = taxMap.get(key) ?? { category: ac.taxCategory, percent: pct, taxable: 0 };
-    const delta = ac.isCharge ? round2(ac.amount) : -round2(ac.amount);
-    existing.taxable = round2(existing.taxable + delta);
+    const key = `${cat}:${pct.toFixed(2)}`;
+    const existing = taxMap.get(key) ?? { category: cat, percent: pct, taxableCents: 0 };
+    const deltaCents = ac.isCharge ? toCents(Number(ac.amount) || 0) : -toCents(Number(ac.amount) || 0);
+    existing.taxableCents += deltaCents;
     taxMap.set(key, existing);
   }
 
@@ -358,7 +390,8 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
   }
 
   const taxBreakdown: VatBreakdown[] = Array.from(taxMap.entries()).map(([key, bucket]) => {
-    const taxAmount = round2((bucket.taxable * bucket.percent) / 100);
+    const taxableAmount = fromCents(bucket.taxableCents);
+    const taxAmount = round2((taxableAmount * bucket.percent) / 100);
     const prev = oldReasons.get(key);
     const defaultExemptionReason =
       bucket.category === "AE"
@@ -375,7 +408,7 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
     return {
       taxCategory: bucket.category,
       taxPercent: bucket.percent,
-      taxableAmount: bucket.taxable,
+      taxableAmount,
       taxAmount,
       ...(prev?.reason || defaultExemptionReason
         ? { exemptionReason: prev?.reason ?? defaultExemptionReason }
@@ -385,14 +418,19 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
   });
   clone.taxBreakdown = taxBreakdown;
 
-  const taxExclusiveAmount = round2(sumOfLineNetAmounts - allowancesTotal + chargesTotal);
-  const taxTotalAmount = round2(
-    taxBreakdown.reduce((acc, tb) => acc + tb.taxAmount, 0)
-  );
-  const taxInclusiveAmount = round2(taxExclusiveAmount + taxTotalAmount);
-  const prepaidAmount = round2(Number(clone.totals?.prepaidAmount) || 0);
-  const roundingAmount = round2(Number(clone.totals?.roundingAmount) || 0);
-  const payableAmount = round2(taxInclusiveAmount - prepaidAmount + roundingAmount);
+  const taxExclusiveCents = sumLineCents - allowancesCents + chargesCents;
+  const taxTotalCents = taxBreakdown.reduce((acc, tb) => acc + toCents(tb.taxAmount), 0);
+  const taxInclusiveCents = taxExclusiveCents + taxTotalCents;
+  const prepaidCents = toCents(Number(clone.totals?.prepaidAmount) || 0);
+  const roundingCents = toCents(Number(clone.totals?.roundingAmount) || 0);
+  const payableCents = taxInclusiveCents - prepaidCents + roundingCents;
+
+  const taxExclusiveAmount = fromCents(taxExclusiveCents);
+  const taxTotalAmount = fromCents(taxTotalCents);
+  const taxInclusiveAmount = fromCents(taxInclusiveCents);
+  const prepaidAmount = fromCents(prepaidCents);
+  const roundingAmount = fromCents(roundingCents);
+  const payableAmount = fromCents(payableCents);
 
   clone.totals = {
     sumOfLineNetAmounts,

@@ -179,6 +179,19 @@ export class BillingLedgerDO extends DurableObject<Env> {
     return attempts <= 5;
   }
 
+  async allowRateLimit(bucketKey: string, maxAttempts: number, windowMs: number): Promise<boolean> {
+    const sql = this.ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS rate_limits (bucket_key TEXT PRIMARY KEY, expires INTEGER, attempts INTEGER)");
+    const now = Date.now();
+    sql.exec("DELETE FROM rate_limits WHERE expires <= ?", now);
+    const { attempts } = sql.exec<{ attempts: number }>(
+      `INSERT INTO rate_limits VALUES (?, ?, 1)
+       ON CONFLICT(bucket_key) DO UPDATE SET attempts = attempts + 1 RETURNING attempts`,
+      bucketKey, now + windowMs
+    ).one();
+    return attempts <= maxAttempts;
+  }
+
   async saveIntake(data: SetupIntake): Promise<string> {
     const reference = crypto.randomUUID();
     const sql = this.ctx.storage.sql;

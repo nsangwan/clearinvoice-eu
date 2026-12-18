@@ -240,7 +240,10 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
     if (internal !== null && internal !== undefined) headers["X-PiStack-Internal"] = internal;
     if (ua) headers["User-Agent"] = ua;
     // Intake referrers may contain private project or checkout details.
-    const ref = event.route === "/api/v1/setup-intake" ? null : request?.headers.get("referer");
+    const ref =
+      event.route === "/api/v1/setup-intake" || event.route === "/api/v1/lead"
+        ? null
+        : request?.headers.get("referer");
     if (ref) headers["Referer"] = ref;
 
     const opsTask = fetch(OPS_INGEST_URL, {

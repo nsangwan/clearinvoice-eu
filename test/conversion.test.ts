@@ -1,0 +1,422 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import { SAMPLE_BROKEN_XRECHNUNG_XML } from "../src/ai/samples";
+import { validatePolarCheckoutUrl } from "../src/conversion";
+
+const origin = "https://clearinvoice.pistacks.com";
+const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+
+function jsonReq(path: string, body: unknown, headers: Record<string, string> = {}) {
+  return new Request(origin + path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-ops-telemetry-test": "1",
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("BR-CO-15 deterministic rounding & reconciliation on /api/v1/map", () => {
+  it("reconciles multi-line VAT rounding drift where per-line VAT differs from BG-23 bucket VAT", async () => {
+    // 3 lines of 33.33 EUR @ 19%:
+    // Per-line VAT sum = 3 * 6.33 = 18.99; BG-23 bucket VAT = round2(99.99 * 0.19) = 19.00.
+    // ERP sent drifted totals (taxTotalAmount: 18.99, taxInclusiveAmount: 119.04 -> 5c BR-CO-15 drift).
+    const multiLineErp = {
+      invoiceNumber: "INV-ROUND-01",
+      issueDate: "2026-12-18",
+      currencyCode: "EUR",
+      seller: {
+        name: "Nordic Cloud GmbH",
+        vatId: "DE136695976",
+        address: { line1: "Torstr. 10", city: "Berlin", postalCode: "10119", countryCode: "DE" },
+      },
+      buyer: {
+        name: "Atelier Paris SAS",
+        vatId: "FR40303265045",
+        address: { line1: "12 Rue de Rivoli", city: "Paris", postalCode: "75001", countryCode: "FR" },
+      },
+      payment: { meansCode: "58", iban: "DE89370400440532013000", paymentTerms: "Net 30 days" },
+      lines: [
+        { id: "1", name: "Seat A", quantity: 1, unitCode: "C62", unitPrice: 33.33, lineNetAmount: 33.33, taxCategory: "S", taxPercent: 19 },
+        { id: "2", name: "Seat B", quantity: 1, unitCode: "C62", unitPrice: 33.33, lineNetAmount: 33.33, taxCategory: "S", taxPercent: 19 },
+        { id: "3", name: "Seat C", quantity: 1, unitCode: "C62", unitPrice: 33.33, lineNetAmount: 33.33, taxCategory: "S", taxPercent: 19 },
+      ],
+      taxBreakdown: [{ taxCategory: "S", taxPercent: 19, taxableAmount: 99.99, taxAmount: 18.99 }],
+      totals: {
+        sumOfLineNetAmounts: 99.99,
+        taxExclusiveAmount: 99.99,
+        taxTotalAmount: 18.99,
+        taxInclusiveAmount: 119.04,
+        payableAmount: 119.04,
+      },
+    };
+
+    // Strict /api/v1/validate MUST still catch BR-CO-15 and BR-CO-17
+    const valRes = await worker.fetch(
+      jsonReq("/api/v1/validate", { invoice: multiLineErp, profile: "EN16931" }, { "CF-Connecting-IP": "198.51.100.10" }),
+      env,
+      ctx
+    );
+    expect(valRes.status).toBe(200);
+    const valJson = (await valRes.json()) as any;
+    expect(valJson.validation.valid).toBe(false);
+    expect(valJson.validation.errors.map((e: any) => e.ruleId)).toEqual(
+      expect.arrayContaining(["BR-CO-15", "BR-CO-17"])
+    );
+
+    // /api/v1/map reconciles deterministically on Turn 2 to exact BG-23 bucket cents
+    const mapRes = await worker.fetch(
+      jsonReq("/api/v1/map", { input: multiLineErp, profile: "EN16931", allowAi: false }, { "CF-Connecting-IP": "198.51.100.10" }),
+      env,
+      ctx
+    );
+    expect(mapRes.status).toBe(200);
+    const mapJson = (await mapRes.json()) as any;
+    expect(mapJson.validation.valid).toBe(true);
+    expect(mapJson.invoice.totals).toMatchObject({
+      sumOfLineNetAmounts: 99.99,
+      taxExclusiveAmount: 99.99,
+      taxTotalAmount: 19,
+      taxInclusiveAmount: 118.99,
+      payableAmount: 118.99,
+    });
+  });
+
+  it("reconciles mixed VAT rates (19%, 7%, 0% AE) with document allowance using exact integer cents", async () => {
+    const mixedRates = {
+      invoiceNumber: "INV-MIXED-02",
+      issueDate: "2026-12-18",
+      currencyCode: "EUR",
+      seller: {
+        name: "Nordic Cloud GmbH",
+        vatId: "DE136695976",
+        address: { city: "Berlin", postalCode: "10119", countryCode: "DE" },
+      },
+      buyer: {
+        name: "Mittelstand AG",
+        address: { city: "Munich", postalCode: "80331", countryCode: "DE" },
+      },
+      payment: { meansCode: "58", iban: "DE89370400440532013000", paymentTerms: "Net 30 days" },
+      lines: [
+        { id: "1", name: "Item 1", quantity: 1, unitCode: "C62", unitPrice: 19.99, taxCategory: "s", taxPercent: 19 },
+        { id: "2", name: "Item 2", quantity: 1, unitCode: "C62", unitPrice: 19.99, taxCategory: "s", taxPercent: 19 },
+        { id: "3", name: "Item 3", quantity: 1, unitCode: "C62", unitPrice: 19.99, taxCategory: "S", taxPercent: 19 },
+        { id: "4", name: "Book A", quantity: 1, unitCode: "C62", unitPrice: 14.33, taxCategory: "S", taxPercent: 7 },
+        { id: "5", name: "Book B", quantity: 1, unitCode: "C62", unitPrice: 14.33, taxCategory: "S", taxPercent: 7 },
+        { id: "6", name: "Reverse Charge Consulting", quantity: 1, unitCode: "HUR", unitPrice: 100.0, taxCategory: "AE", taxPercent: 0 },
+      ],
+      allowancesCharges: [
+        { isCharge: false, amount: 5.0, reason: "Volume discount", taxCategory: "s", taxPercent: 19 },
+      ],
+    };
+
+    const mapRes = await worker.fetch(
+      jsonReq("/api/v1/map", { input: mixedRates, profile: "EN16931", allowAi: false }, { "CF-Connecting-IP": "198.51.100.11" }),
+      env,
+      ctx
+    );
+    expect(mapRes.status).toBe(200);
+    const mapJson = (await mapRes.json()) as any;
+    expect(mapJson.validation.valid).toBe(true);
+    // 19% bucket: 59.97 - 5.00 = 54.97 -> VAT = round2(10.4443) = 10.44
+    // 7% bucket: 28.66 -> VAT = round2(2.0062) = 2.01
+    // AE bucket: 100.00 -> VAT = 0.00
+    // TaxExclusive = 188.63 - 5.00 = 183.63; TaxTotal = 12.45; TaxInclusive = 196.08
+    expect(mapJson.invoice.totals).toMatchObject({
+      sumOfLineNetAmounts: 188.63,
+      allowancesTotal: 5,
+      taxExclusiveAmount: 183.63,
+      taxTotalAmount: 12.45,
+      taxInclusiveAmount: 196.08,
+      payableAmount: 196.08,
+    });
+  });
+
+  it("repairs 5-cent BR-CO-15 drift in XML on /api/v1/map by default while keeping /api/v1/validate strict", async () => {
+    const mapRes = await worker.fetch(
+      jsonReq(
+        "/api/v1/map",
+        { input: SAMPLE_BROKEN_XRECHNUNG_XML, profile: "XRECHNUNG", allowAi: false },
+        { "CF-Connecting-IP": "198.51.100.12" }
+      ),
+      env,
+      ctx
+    );
+    expect(mapRes.status).toBe(200);
+    const mapJson = (await mapRes.json()) as any;
+    expect(mapJson.verificationTurns[0].remainingRules).toContain("BR-CO-15");
+    expect(mapJson.validation.errors.map((e: any) => e.ruleId)).not.toContain("BR-CO-15");
+    expect(mapJson.validation.errors.map((e: any) => e.ruleId)).not.toContain("BR-CO-17");
+    expect(mapJson.invoice.totals).toMatchObject({
+      taxExclusiveAmount: 1000,
+      taxTotalAmount: 190,
+      taxInclusiveAmount: 1190,
+      payableAmount: 1190,
+    });
+
+    const valRes = await worker.fetch(
+      jsonReq("/api/v1/validate", { xml: SAMPLE_BROKEN_XRECHNUNG_XML, profile: "XRECHNUNG" }, { "CF-Connecting-IP": "198.51.100.12" }),
+      env,
+      ctx
+    );
+    const valJson = (await valRes.json()) as any;
+    expect(valJson.validation.errors.map((e: any) => e.ruleId)).toContain("BR-CO-15");
+  });
+});
+
+describe("GET /api/v1/config", () => {
+  it("returns validated buy.polar.sh checkout URL and supported billing currencies", async () => {
+    const res = await worker.fetch(new Request(origin + "/api/v1/config"), env, ctx);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const body = (await res.json()) as any;
+    expect(body).toEqual({
+      ok: true,
+      checkout: {
+        pro: env.POLAR_CHECKOUT_URL,
+      },
+      currencies: ["EUR", "GBP", "USD", "CAD"],
+    });
+  });
+
+  it("rejects non-buy.polar.sh or malformed checkout URLs", async () => {
+    expect(validatePolarCheckoutUrl("https://evil.example/polar_cl_123")).toBeNull();
+    expect(validatePolarCheckoutUrl("https://polar.sh/checkout/abc")).toBeNull();
+    expect(validatePolarCheckoutUrl("http://buy.polar.sh/polar_cl_123")).toBeNull();
+    expect(validatePolarCheckoutUrl("https://buy.polar.sh/")).toBeNull();
+    expect(validatePolarCheckoutUrl("https://user:pass@buy.polar.sh/polar_cl_123")).toBeNull();
+    expect(validatePolarCheckoutUrl("https://buy.polar.sh:8443/polar_cl_123")).toBeNull();
+
+    const res = await worker.fetch(
+      new Request(origin + "/api/v1/config"),
+      { ...env, POLAR_CHECKOUT_URL: "https://evil.example/phish" },
+      ctx
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      checkout: { pro: null },
+      currencies: ["EUR", "GBP", "USD", "CAD"],
+    });
+  });
+});
+
+describe("POST /api/v1/intent", () => {
+  it("forwards valid upgrade_click intent to pistack-ops and rejects invalid payloads", async () => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const res = await worker.fetch(
+        jsonReq(
+          "/api/v1/intent",
+          { action: "upgrade_click", tier: "pro", source: "post-run-result", currency: "EUR" },
+          { "CF-Connecting-IP": "198.51.100.20" }
+        ),
+        env,
+        ctx
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+
+      const opsEvents = mock.mock.calls
+        .filter(([u]) => String(u) === "https://ops.pistacks.com/v1/ingest")
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(opsEvents).toContainEqual(
+        expect.objectContaining({
+          app: "clearinvoice-eu",
+          kind: "funnel",
+          stage: "upgrade_click",
+          route: "/api/v1/intent",
+          context: "tier=pro|source=post-run-result|currency=EUR",
+        })
+      );
+
+      // Invalid action -> 422
+      const bad = await worker.fetch(
+        jsonReq("/api/v1/intent", { action: "unknown" }, { "CF-Connecting-IP": "198.51.100.20" }),
+        env,
+        ctx
+      );
+      expect(bad.status).toBe(422);
+
+      // Wrong method -> 405
+      const getRes = await worker.fetch(new Request(origin + "/api/v1/intent"), env, ctx);
+      expect(getRes.status).toBe(405);
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
+  it("rate-limits excessive intent requests per IP", async () => {
+    const ip = "198.51.100.29";
+    let lastStatus = 200;
+    for (let i = 0; i < 31; i++) {
+      const res = await worker.fetch(
+        jsonReq("/api/v1/intent", { action: "upgrade_click", tier: "pro" }, { "CF-Connecting-IP": ip }),
+        env,
+        ctx
+      );
+      lastStatus = res.status;
+    }
+    expect(lastStatus).toBe(429);
+  });
+});
+
+describe("POST /api/v1/lead (Multi-Currency Wise B2B Invoice Intake)", () => {
+  it("delivers email via INTAKE_EMAIL and emits lead_intent ONLY after confirmed delivery", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const res = await worker.fetch(
+        jsonReq(
+          "/api/v1/lead",
+          {
+            email: "finance@nordic.eu",
+            company: "Nordic Cloud GmbH",
+            plan: "pro",
+            currency: "GBP",
+            notes: "Monthly Wise invoice for 2 teams",
+          },
+          { "CF-Connecting-IP": "198.51.100.30", Referer: "https://clearinvoice.pistacks.com/?secret=1" }
+        ),
+        { ...env, INTAKE_EMAIL: { send } as unknown as SendEmail },
+        ctx
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as any;
+      expect(body).toMatchObject({
+        ok: true,
+        delivered: true,
+        currency: "GBP",
+        plan: "pro",
+      });
+      expect(body.referenceId).toMatch(/^ref_[a-f0-9]{24}$/);
+      expect(body.mailtoHref).toContain("mailto:nitin@pistacks.com?");
+      expect(send).toHaveBeenCalledOnce();
+      expect(send.mock.calls[0][0]).toMatchObject({
+        from: "intake@pistacks.com",
+        to: "nitin.sngwn@gmail.com",
+        replyTo: "finance@nordic.eu",
+      });
+
+      const opsEvents = mock.mock.calls
+        .filter(([u]) => String(u) === "https://ops.pistacks.com/v1/ingest")
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(opsEvents).toContainEqual(
+        expect.objectContaining({
+          kind: "funnel",
+          stage: "lead_intent",
+          route: "/api/v1/lead",
+          context: "wise_b2b:pro:GBP",
+        })
+      );
+      // Referer must be scrubbed for /api/v1/lead
+      expect(opsEvents[0].referrer).toBeUndefined();
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
+  it("never emits lead_intent when email delivery fails and reports LeadEmailDeliveryError", async () => {
+    const send = vi.fn().mockRejectedValue(new Error("SMTP downstream rejected"));
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const res = await worker.fetch(
+        jsonReq(
+          "/api/v1/lead",
+          { email: "ap@acme.de", company: "Acme GmbH", tier: "starter", currency: "EUR" },
+          { "CF-Connecting-IP": "198.51.100.31" }
+        ),
+        { ...env, INTAKE_EMAIL: { send } as unknown as SendEmail },
+        ctx
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as any;
+      expect(body.delivered).toBe(false);
+      expect(body.mailtoHref).toContain("mailto:nitin@pistacks.com?");
+
+      const opsEvents = mock.mock.calls
+        .filter(([u]) => String(u) === "https://ops.pistacks.com/v1/ingest")
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(opsEvents.some((e) => e.stage === "lead_intent")).toBe(false);
+      expect(opsEvents).toContainEqual(
+        expect.objectContaining({
+          kind: "error",
+          route: "/api/v1/lead",
+          errorName: "LeadEmailDeliveryError",
+        })
+      );
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
+  it("silently accepts honeypot submissions with 200 without sending email or emitting lead_intent", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const res = await worker.fetch(
+        jsonReq(
+          "/api/v1/lead",
+          {
+            email: "bot@spam.example",
+            company: "Spam Bot LLC",
+            currency: "USD",
+            website: "https://spam.example",
+          },
+          { "CF-Connecting-IP": "198.51.100.32" }
+        ),
+        { ...env, INTAKE_EMAIL: { send } as unknown as SendEmail },
+        ctx
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, delivered: true });
+      expect(send).not.toHaveBeenCalled();
+      const opsEvents = mock.mock.calls.filter(([u]) => String(u) === "https://ops.pistacks.com/v1/ingest");
+      expect(opsEvents).toHaveLength(0);
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
+  it("enforces per-IP rate limiting on /api/v1/lead", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const ip = "198.51.100.33";
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const res = await worker.fetch(
+        jsonReq(
+          "/api/v1/lead",
+          { email: `buyer${i}@acme.eu`, company: "Acme GmbH", currency: "CAD" },
+          { "CF-Connecting-IP": ip }
+        ),
+        { ...env, INTAKE_EMAIL: { send } as unknown as SendEmail },
+        ctx
+      );
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 5)).toEqual([200, 200, 200, 200, 200]);
+    expect(statuses[5]).toBe(429);
+    expect(send).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe("Conversion UI markup on /", () => {
+  it("includes ?checkout=success banner, /api/v1/config hydration, /api/v1/intent keepalive, and Wise B2B lead form", async () => {
+    const html = await (await worker.fetch(new Request(origin + "/"), env, ctx)).text();
+    expect(html).toContain('id="checkout-success"');
+    expect(html).toContain('get("checkout") === "success"');
+    expect(html).toContain('fetch("/api/v1/config")');
+    expect(html).toContain('fetch("/api/v1/intent"');
+    expect(html).toContain("keepalive: true");
+    expect(html).toContain('id="wise-lead-form"');
+    expect(html).toContain('action="/api/v1/lead"');
+    expect(html).toContain('name="website"');
+    for (const ccy of ["EUR", "GBP", "USD", "CAD"]) {
+      expect(html).toContain(`<option value="${ccy}">${ccy}</option>`);
+    }
+    expect(html).toContain('showPro(true, rep.profile + " invoice")');
+  });
+});
