@@ -799,7 +799,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
  */
 function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931Invoice {
   const invMatch =
-    /(?:invoice|facture|rechnung(?:snummer)?)\s*(?:(?:#|id|no\.?|n°|number|nr\.?)\s*[:#=-]?|[:#=-])\s*([A-Z0-9][A-Z0-9/_-]{0,30})/i.exec(
+    /(?:invoice|facture|rechnung(?:snummer)?)[ \t]*(?:(?:#|id|no\.?|n°|number|nr\.?)[ \t]*[:#=-]?|[:#=-])[ \t]*([A-Z0-9][A-Z0-9/_-]{0,30})/i.exec(
       text
     );
   const invCandidate = invMatch?.[1]?.trim() ?? "";

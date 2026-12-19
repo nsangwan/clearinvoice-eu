@@ -3,47 +3,62 @@ import type { EN16931Invoice } from "./model";
 type Fields = Record<string, unknown>;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const WRAPPER_KEYS = ["invoice", "payload", "data", "json", "document", "body"] as const;
+const TOP_LEVEL_INVOICE_KEYS = ["seller", "buyer", "lines", "line_items", "items"] as const;
+const MAX_JSON_DEPTH = 64;
 
 const isObject = (v: unknown): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
 const nonblank = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : undefined;
 const identifier = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? String(v) : nonblank(v);
 
-/** Recursively strips prototype-pollution keys from plain objects and arrays. */
-export function sanitizePlainValue<T>(value: T): T {
+/** Recursively strips prototype-pollution keys from plain objects and arrays with depth & cycle guards. */
+export function sanitizePlainValue<T>(value: T, depth = 0, seen = new WeakSet<object>()): T {
+  if (depth > MAX_JSON_DEPTH) {
+    throw new Error("Payload exceeds maximum nesting depth.");
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizePlainValue(item)) as unknown as T;
+    if (seen.has(value)) throw new Error("Circular reference in payload.");
+    seen.add(value);
+    const out = value.map((item) => sanitizePlainValue(item, depth + 1, seen));
+    seen.delete(value);
+    return out as unknown as T;
   }
   if (!isObject(value)) return value;
+  if (seen.has(value)) throw new Error("Circular reference in payload.");
+  seen.add(value);
   const clean: Fields = {};
   for (const key of Object.keys(value)) {
     if (FORBIDDEN_KEYS.has(key)) continue;
-    clean[key] = sanitizePlainValue(value[key]);
+    clean[key] = sanitizePlainValue(value[key], depth + 1, seen);
   }
+  seen.delete(value);
   return clean as T;
 }
 
 function stripJsonFence(text: string): string {
   const trimmed = text.trim();
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  return fenced ? fenced[1].trim() : trimmed;
+  if (!trimmed.startsWith("```") || !trimmed.endsWith("```") || trimmed.length < 6) {
+    return trimmed;
+  }
+  return trimmed.slice(3, -3).replace(/^json(?=\s|$)/i, "").trim();
 }
 
 /**
  * Safely parses JSON (including markdown-fenced or double-stringified JSON)
- * while stripping `__proto__`, `constructor`, and `prototype` keys.
+ * while stripping `__proto__`, `constructor`, and `prototype` keys and enforcing depth limits.
  */
 export function safeJsonParse(raw: string): unknown {
   const cleaned = stripJsonFence(raw);
-  const reviver = (key: string, value: unknown) => (FORBIDDEN_KEYS.has(key) ? undefined : value);
-  const first = JSON.parse(cleaned, reviver);
+  const first = sanitizePlainValue(JSON.parse(cleaned));
   if (typeof first === "string") {
     const inner = stripJsonFence(first);
     if (inner.startsWith("{") || inner.startsWith("[")) {
+      let second: unknown;
       try {
-        return JSON.parse(inner, reviver);
+        second = JSON.parse(inner);
       } catch {
         return first;
       }
+      return sanitizePlainValue(second);
     }
   }
   return first;
@@ -64,7 +79,12 @@ export function parseJsonObjectString(value: unknown): Fields | undefined {
 
 export function unwrapInvoice(source: Fields): Fields {
   const clean = sanitizePlainValue(source);
-  if (identifier(clean.invoiceNumber)) return clean;
+  if (
+    invoiceNumberOf({ ...clean, id: undefined }) ||
+    TOP_LEVEL_INVOICE_KEYS.some((key) => clean[key] !== undefined)
+  ) {
+    return clean;
+  }
   for (const key of WRAPPER_KEYS) {
     const candidate = clean[key];
     if (isObject(candidate)) return candidate;

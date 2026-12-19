@@ -285,24 +285,24 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
 
   if (method === "tools/call") {
     const toolName = String(body?.params?.name ?? "");
+    const invalidParams = (message: string) => Response.json({
+      jsonrpc: "2.0", id: rpcId, error: { code: -32602, message },
+    });
+
     const rawArgs = body?.params?.arguments;
     let args: Record<string, any> = {};
-    if (typeof rawArgs === "string") {
-      try {
+    try {
+      if (typeof rawArgs === "string") {
         const parsedArgs = safeJsonParse(rawArgs);
         if (parsedArgs && typeof parsedArgs === "object" && !Array.isArray(parsedArgs)) {
           args = parsedArgs as Record<string, any>;
         }
-      } catch {
-        args = {};
+      } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+        args = sanitizePlainValue(rawArgs) as Record<string, any>;
       }
-    } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
-      args = sanitizePlainValue(rawArgs) as Record<string, any>;
+    } catch {
+      return invalidParams("Invalid tool arguments.");
     }
-
-    const invalidParams = (message: string) => Response.json({
-      jsonrpc: "2.0", id: rpcId, error: { code: -32602, message },
-    });
     const funnel = (stage: "mcp_call" | "sample_run" | "own_data_success") => deps.onOpsEvent?.({
       app: OPS_APP,
       kind: "funnel",

@@ -441,4 +441,49 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(body.validation.valid).toBe(true);
     expect(body.invoice.invoiceNumber).toBe("INV-2026-001");
   });
+
+  it("handles large unclosed markdown fences in linear time without ReDoS", async () => {
+    const start = Date.now();
+    const unclosed = "```json\n" + " ".repeat(50_000) + "{";
+    const { result } = await call(validate, { invoice: unclosed });
+    expect(result.isError).toBe(true);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it("returns JSON-RPC -32602 for excessively deep JSON nesting instead of throwing 500", async () => {
+    let deep: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 70; i++) deep = { nested: deep };
+    const { error, meterCalls } = await call(validate, { invoice: deep });
+    expect(error).toMatchObject({ code: -32602, message: "Invalid tool arguments." });
+    expect(meterCalls).toBe(0);
+  });
+
+  it("does not unwrap a snake_case invoice that also contains a document metadata sub-object", async () => {
+    const invoiceWithDocMeta = {
+      invoice_number: "INV-2026-555",
+      issue_date: "2026-05-01",
+      currency: "EUR",
+      seller_name: "Example SAS",
+      seller_vat_id: "FR40303265045",
+      seller_country: "FR",
+      buyer_name: "Demo SAS",
+      buyer_country: "FR",
+      document: { type: "pdf", version: 2 },
+      lines: [{ name: "Audit", quantity: 1, unit_price: 100, tax_rate: 20 }],
+    };
+    const { data } = await call(map, { input: invoiceWithDocMeta, profile: "FACTUR-X", outputFormat: "ubl" });
+    expect(data.validation.valid).toBe(true);
+    expect(data.invoice.invoiceNumber).toBe("INV-2026-555");
+    expect(data.invoice.seller.name).toBe("Example SAS");
+  });
+
+  it("does not capture next-line company name when plain-text Invoice: label is blank", async () => {
+    const { data } = await call(map, {
+      input: "Invoice:\nAcme GmbH\nSeller: Acme GmbH\nBuyer: Client AG\nTotal: 100 EUR",
+      profile: "EN16931",
+      outputFormat: "ubl",
+    });
+    expect(data.invoice.invoiceNumber).toBe("");
+    expect(data.validation.errors.map((e: { ruleId: string }) => e.ruleId)).toContain("BR-02");
+  });
 });
