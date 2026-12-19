@@ -420,3 +420,146 @@ describe("Conversion UI markup on /", () => {
     expect(html).toContain('showPro(true, rep.profile + " invoice")');
   });
 });
+
+describe("/api/v1/compile and /api/v1/validate alias normalization, recalculateTotals, and error handling", () => {
+  const snakeCaseInvoice = {
+    invoice_number: "INV-COMPILE-99",
+    issue_date: "2026-12-19",
+    type_code: "380",
+    currency: "EUR",
+    seller_name: "Nordic Cloud GmbH",
+    seller_vat_id: "DE136695976",
+    seller_country: "DE",
+    buyer_name: "Atelier Paris SAS",
+    buyer_vat_id: "FR40303265045",
+    buyer_country: "FR",
+    payment: { means_code: "58", iban: "DE89370400440532013000", payment_terms: "Net 30 days" },
+    line_items: [
+      { line_id: "1", item_name: "Seat A", qty: 1, unit_code: "C62", unit_price: 33.33, line_net_amount: 33.33, tax_category: "S", tax_rate: 19 },
+      { line_id: "2", item_name: "Seat B", qty: 1, unit_code: "C62", unit_price: 33.33, line_net_amount: 33.33, tax_category: "S", tax_rate: 19 },
+      { line_id: "3", item_name: "Seat C", qty: 1, unit_code: "C62", unit_price: 33.33, line_net_amount: 33.33, tax_category: "S", tax_rate: 19 },
+    ],
+    tax_breakdown: [{ tax_category: "S", tax_rate: 19, taxable_amount: 99.99, tax_amount: 19 }],
+    totals: {
+      sum_of_line_net_amounts: 99.99,
+      tax_exclusive_amount: 99.99,
+      tax_total_amount: 19,
+      tax_inclusive_amount: 118.99,
+      payable_amount: 118.99,
+    },
+  };
+
+  it("compiles snake_case payloads wrapped in payload/data/json or stringified JSON on /api/v1/compile", async () => {
+    const res = await worker.fetch(
+      jsonReq(
+        "/api/v1/compile",
+        { payload: JSON.stringify(snakeCaseInvoice), profile: "EN16931", format: "ubl" },
+        { "CF-Connecting-IP": "198.51.100.40" }
+      ),
+      env,
+      ctx
+    );
+    expect(res.status).toBe(200);
+    const xml = await res.text();
+    expect(xml).toContain("<cbc:ID>INV-COMPILE-99</cbc:ID>");
+  });
+
+  it("supports recalculateTotals on /api/v1/compile to repair BR-CO-15 drift while failing closed by default", async () => {
+    const drifted = {
+      ...snakeCaseInvoice,
+      totals: {
+        ...snakeCaseInvoice.totals,
+        tax_inclusive_amount: 119.04,
+        payable_amount: 119.04,
+      },
+    };
+
+    const strictRes = await worker.fetch(
+      jsonReq(
+        "/api/v1/compile",
+        { invoice: drifted, profile: "EN16931", format: "ubl" },
+        { "CF-Connecting-IP": "198.51.100.41" }
+      ),
+      env,
+      ctx
+    );
+    expect(strictRes.status).toBe(422);
+    const strictJson = (await strictRes.json()) as any;
+    expect(strictJson.validation.errors.map((e: any) => e.ruleId)).toContain("BR-CO-15");
+
+    const repairedRes = await worker.fetch(
+      jsonReq(
+        "/api/v1/compile",
+        { invoice: drifted, profile: "EN16931", format: "ubl", recalculateTotals: true },
+        { "CF-Connecting-IP": "198.51.100.41" }
+      ),
+      env,
+      ctx
+    );
+    expect(repairedRes.status).toBe(200);
+    expect(await repairedRes.text()).toContain("118.99");
+  });
+
+  it("accepts direct top-level invoice bodies, strips control keys, handles non-array lines safely, and returns 400 on malformed JSON", async () => {
+    const directVal = await worker.fetch(
+      jsonReq(
+        "/api/v1/validate",
+        { ...snakeCaseInvoice, profile: "EN16931", recalculateTotals: true, isSample: false, data: { note: "extra" } },
+        { "CF-Connecting-IP": "198.51.100.42" }
+      ),
+      env,
+      ctx
+    );
+    expect(directVal.status).toBe(200);
+    const directValJson = (await directVal.json()) as any;
+    expect(directValJson.validation.valid).toBe(true);
+    expect(directValJson.invoice.recalculateTotals).toBeUndefined();
+    expect(directValJson.invoice.isSample).toBeUndefined();
+
+    const directCompile = await worker.fetch(
+      jsonReq(
+        "/api/v1/compile",
+        { ...snakeCaseInvoice, profile: "EN16931", format: "ubl" },
+        { "CF-Connecting-IP": "198.51.100.42" }
+      ),
+      env,
+      ctx
+    );
+    expect(directCompile.status).toBe(200);
+    expect(await directCompile.text()).toContain("<cbc:ID>INV-COMPILE-99</cbc:ID>");
+
+    const nonArrayLines = await worker.fetch(
+      jsonReq(
+        "/api/v1/validate",
+        {
+          invoice: {
+            ...snakeCaseInvoice,
+            lines: "not-an-array",
+            line_items: undefined,
+            seller: { name: "Nordic Cloud GmbH", address: { countryCode: 49 } },
+          },
+          recalculateTotals: true,
+        },
+        { "CF-Connecting-IP": "198.51.100.42" }
+      ),
+      env,
+      ctx
+    );
+    expect(nonArrayLines.status).toBe(200);
+    expect(((await nonArrayLines.json()) as any).validation.valid).toBe(false);
+
+    const badVal = await worker.fetch(
+      jsonReq("/api/v1/validate", { invoice: "{not valid json" }, { "CF-Connecting-IP": "198.51.100.42" }),
+      env,
+      ctx
+    );
+    expect(badVal.status).toBe(400);
+
+    const badCompile = await worker.fetch(
+      jsonReq("/api/v1/compile", { invoice: "{not valid json" }, { "CF-Connecting-IP": "198.51.100.42" }),
+      env,
+      ctx
+    );
+    expect(badCompile.status).toBe(400);
+  });
+});

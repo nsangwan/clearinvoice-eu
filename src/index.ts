@@ -1,4 +1,4 @@
-import { normalizeInvoiceAliases } from "./engine/normalize";
+import { invoiceNumberOf, normalizeInvoiceAliases } from "./engine/normalize";
 import {
   EN16931Invoice,
   InvoiceProfile,
@@ -828,6 +828,43 @@ const routes = {
           if (!isSample && valid) emitOps(ctx, request, { ...event, stage: "own_data_success" });
         };
 
+const DIRECT_INVOICE_BODY_KEYS = [
+  "seller", "buyer", "lines", "line_items", "lineItems", "items",
+  "seller_name", "sellerName", "buyer_name", "buyerName", "supplier", "customer",
+] as const;
+
+function extractInvoiceTarget(
+  body: Record<string, unknown> | null,
+  allowXml: boolean
+): unknown {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
+  if (allowXml && body.xml !== undefined) return body.xml;
+  if (body.invoice !== undefined) return body.invoice;
+  if (
+    invoiceNumberOf({ ...body, id: undefined }) ||
+    DIRECT_INVOICE_BODY_KEYS.some((key) => body[key] !== undefined)
+  ) {
+    const { isSample: _s, format: _f, allowInvalidDraft: _a, recalculateTotals: _r, ...direct } = body;
+    return direct;
+  }
+  return body.payload ?? body.data ?? body.json ?? body.document ?? body.body;
+}
+
+function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
+  if (typeof inv.seller?.address?.countryCode === "string") {
+    inv.seller.address.countryCode = normalizeCountryCode(inv.seller.address.countryCode);
+  }
+  if (typeof inv.buyer?.address?.countryCode === "string") {
+    inv.buyer.address.countryCode = normalizeCountryCode(inv.buyer.address.countryCode);
+  }
+  if (!Array.isArray(inv.lines)) return inv;
+  inv.lines = inv.lines.map((ln) => ({
+    ...ln,
+    ...(typeof ln.unitCode === "string" ? { unitCode: normalizeUnitCode(ln.unitCode) } : {}),
+  }));
+  return recalculateInvoiceTotals(inv);
+}
+
         // 8A. POST /api/v1/validate
         if (pathname === "/api/v1/validate") {
           const body = parsedBody as {
@@ -837,13 +874,13 @@ const routes = {
             payload?: unknown;
             data?: unknown;
             json?: unknown;
+            document?: unknown;
+            body?: unknown;
             profile?: InvoiceProfile;
             recalculateTotals?: boolean;
           } | null;
 
-          const rawTarget =
-            body?.xml ??
-            (body?.invoice !== undefined ? body.invoice : body?.payload ?? body?.data ?? body?.json);
+          const rawTarget = extractInvoiceTarget(parsedBody, true);
           if (!rawTarget) {
             return withCors(
               Response.json(
@@ -910,21 +947,23 @@ const routes = {
             );
           }
 
-          const { invoice, normalizedKeys } = normalizeInvoiceAliases(rawTarget);
+          let normalized;
+          try {
+            normalized = normalizeInvoiceAliases(rawTarget);
+          } catch (parseErr) {
+            const parseMsg = parseErr instanceof Error ? parseErr.message : String(parseErr);
+            return withCors(
+              Response.json(
+                { error: "BAD_REQUEST", message: parseMsg, quota: check.snapshot },
+                { status: 400, headers: quotaHeaders }
+              )
+            );
+          }
+          const { invoice, normalizedKeys } = normalized;
           let inv = invoice;
           if (body?.profile) inv.profile = body.profile;
           if (body?.recalculateTotals) {
-            if (inv.seller?.address?.countryCode) {
-              inv.seller.address.countryCode = normalizeCountryCode(inv.seller.address.countryCode);
-            }
-            if (inv.buyer?.address?.countryCode) {
-              inv.buyer.address.countryCode = normalizeCountryCode(inv.buyer.address.countryCode);
-            }
-            inv.lines = (inv.lines || []).map((ln) => ({
-              ...ln,
-              unitCode: normalizeUnitCode(ln.unitCode),
-            }));
-            inv = recalculateInvoiceTotals(inv);
+            inv = applyRecalculateTotals(inv);
           }
 
           const validation = validateInvoice(inv, { profile: body?.profile ?? inv.profile });
@@ -1063,7 +1102,7 @@ const routes = {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, steered.aiTokensUsed));
           }
 
-          if (!steered.validation.valid && steered.validation.errors.length > 0) {
+          if (!isSample && !steered.validation.valid && steered.validation.errors.length > 0) {
             const first = steered.validation.errors[0];
             emitOps(ctx, request, {
               app: OPS_APP,
@@ -1089,13 +1128,21 @@ const routes = {
         if (pathname === "/api/v1/compile") {
           const body = parsedBody as {
             isSample?: boolean;
-            invoice?: EN16931Invoice;
+            invoice?: EN16931Invoice | string;
+            payload?: unknown;
+            data?: unknown;
+            json?: unknown;
+            document?: unknown;
+            body?: unknown;
             profile?: InvoiceProfile;
             format?: "facturx-pdf" | "ubl" | "cii" | "all";
             allowInvalidDraft?: boolean;
+            recalculateTotals?: boolean;
           } | null;
 
-          if (!body?.invoice) {
+          const rawTarget = extractInvoiceTarget(parsedBody, false);
+
+          if (!rawTarget) {
             return withCors(
               Response.json(
                 { error: "BAD_REQUEST", message: "Provide 'invoice' to compile." },
@@ -1104,12 +1151,28 @@ const routes = {
             );
           }
 
-          const format = body.format ?? "facturx-pdf";
+          let normalized;
+          try {
+            normalized = normalizeInvoiceAliases(rawTarget);
+          } catch (parseErr) {
+            const parseMsg = parseErr instanceof Error ? parseErr.message : String(parseErr);
+            return withCors(
+              Response.json(
+                { error: "BAD_REQUEST", message: parseMsg, quota: check.snapshot },
+                { status: 400, headers: quotaHeaders }
+              )
+            );
+          }
+
+          const format = body?.format ?? "facturx-pdf";
           const targetProfile: InvoiceProfile =
-            body.profile ??
-            body.invoice.profile ??
+            body?.profile ??
+            normalized.invoice.profile ??
             (format === "ubl" ? "PEPPOL-BIS-3" : "FACTUR-X");
-          const inv: EN16931Invoice = { ...body.invoice, profile: targetProfile };
+          let inv: EN16931Invoice = { ...normalized.invoice, profile: targetProfile };
+          if (body?.recalculateTotals) {
+            inv = applyRecalculateTotals(inv);
+          }
 
           const validation = validateInvoice(inv, { profile: targetProfile });
           if (!isSample && !validation.valid && validation.errors.length > 0) {
@@ -1125,7 +1188,7 @@ const routes = {
               ),
             });
           }
-          if (!validation.valid && !body.allowInvalidDraft) {
+          if (!validation.valid && !body?.allowInvalidDraft) {
             recordRun(false);
             return withCors(
               Response.json(

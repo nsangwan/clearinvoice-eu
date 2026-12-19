@@ -8,11 +8,12 @@ import {
   validateInvoice,
 } from "../engine";
 
-export const FRESHBOOKS_AUTHORIZE_URL = "https://auth.freshbooks.com/service/auth/oauth/authorize";
+export const FRESHBOOKS_AUTHORIZE_URL = "https://auth.freshbooks.com/oauth/authorize";
 export const FRESHBOOKS_TOKEN_URL = "https://api.freshbooks.com/auth/oauth/token";
 export const FRESHBOOKS_IDENTITY_URL = "https://api.freshbooks.com/auth/api/v1/users/me";
 export const FRESHBOOKS_API_BASE = "https://api.freshbooks.com/accounting/account";
 export const FRESHBOOKS_SCOPES = ["user:profile:read", "user:invoices:read"] as const;
+const FRESHBOOKS_USER_AGENT = "ClearInvoice-EU/1.0 (+https://clearinvoice.pistacks.com)";
 
 export const FRESHBOOKS_STATE_COOKIE = "fb_oauth_state";
 export const FRESHBOOKS_SESSION_COOKIE = "fb_session";
@@ -344,6 +345,7 @@ export async function exchangeFreshBooksCode(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
+      "User-Agent": FRESHBOOKS_USER_AGENT,
     },
     body: JSON.stringify({
       grant_type: "authorization_code",
@@ -387,6 +389,7 @@ export async function refreshFreshBooksToken(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
+      "User-Agent": FRESHBOOKS_USER_AGENT,
     },
     body: JSON.stringify({
       grant_type: "refresh_token",
@@ -429,6 +432,7 @@ export async function fetchFreshBooksIdentity(
       Authorization: `Bearer ${accessToken}`,
       Accept: "application/json",
       "Api-Version": "alpha",
+      "User-Agent": FRESHBOOKS_USER_AGENT,
     },
   });
   const data = (await res.json().catch(() => null)) as Record<string, any> | null;
@@ -567,6 +571,7 @@ export async function listFreshBooksInvoices(
     headers: {
       Authorization: `Bearer ${session.accessToken}`,
       Accept: "application/json",
+      "User-Agent": FRESHBOOKS_USER_AGENT,
     },
   });
   const data = (await res.json().catch(() => null)) as Record<string, any> | null;
@@ -604,6 +609,7 @@ export async function fetchFreshBooksInvoice(
     headers: {
       Authorization: `Bearer ${session.accessToken}`,
       Accept: "application/json",
+      "User-Agent": FRESHBOOKS_USER_AGENT,
     },
   });
   const data = (await res.json().catch(() => null)) as Record<string, any> | null;
@@ -688,14 +694,19 @@ function jsonWithCookie(body: unknown, status: number, setCookie?: string): Resp
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-function errorResponse(err: unknown): Response {
+function errorResponse(err: unknown, isHttps?: boolean, refreshedCookie?: string): Response {
   if (err instanceof FreshBooksApiError) {
-    return jsonWithCookie({ ok: false, error: err.code, message: err.message }, err.status);
+    const clearSession =
+      isHttps !== undefined && err.status === 401 && err.code !== "FRESHBOOKS_NOT_CONNECTED"
+        ? clearFreshBooksCookie(FRESHBOOKS_SESSION_COOKIE, isHttps)
+        : refreshedCookie;
+    return jsonWithCookie({ ok: false, error: err.code, message: err.message }, err.status, clearSession);
   }
   const msg = err instanceof Error ? err.message : String(err);
   return jsonWithCookie(
     { ok: false, error: "FRESHBOOKS_INTEGRATION_ERROR", message: msg || "Unexpected FreshBooks error." },
-    500
+    500,
+    refreshedCookie
   );
 }
 
@@ -890,8 +901,11 @@ export async function handleFreshBooksInvoicesList(
       503
     );
   }
+  let refreshedCookie: string | undefined;
   try {
-    const { session, refreshedCookie } = await ensureFreshSession(request, config, fetcher);
+    const fresh = await ensureFreshSession(request, config, fetcher);
+    const session = fresh.session;
+    refreshedCookie = fresh.refreshedCookie;
     const page = Number(url.searchParams.get("page") || "1");
     const perPage = Number(url.searchParams.get("per_page") || "20");
     const list = await listFreshBooksInvoices(session, { page, perPage }, fetcher);
@@ -905,7 +919,7 @@ export async function handleFreshBooksInvoicesList(
       refreshedCookie
     );
   } catch (err) {
-    return errorResponse(err);
+    return errorResponse(err, url.protocol === "https:", refreshedCookie);
   }
 }
 
@@ -928,8 +942,11 @@ export async function handleFreshBooksInvoiceGet(
       503
     );
   }
+  let refreshedCookie: string | undefined;
   try {
-    const { session, refreshedCookie } = await ensureFreshSession(request, config, fetcher);
+    const fresh = await ensureFreshSession(request, config, fetcher);
+    const session = fresh.session;
+    refreshedCookie = fresh.refreshedCookie;
     const profileParam = (url.searchParams.get("profile") || "XRECHNUNG").toUpperCase();
     const profile: InvoiceProfile =
       profileParam === "FACTUR-X" || profileParam === "PEPPOL-BIS-3" || profileParam === "EN16931"
@@ -951,7 +968,7 @@ export async function handleFreshBooksInvoiceGet(
       refreshedCookie
     );
   } catch (err) {
-    return errorResponse(err);
+    return errorResponse(err, url.protocol === "https:", refreshedCookie);
   }
 }
 
@@ -1004,8 +1021,11 @@ export async function handleFreshBooksConvert(
     );
   }
 
+  let refreshedCookie: string | undefined;
   try {
-    const { session, refreshedCookie } = await ensureFreshSession(request, config, fetcher);
+    const fresh = await ensureFreshSession(request, config, fetcher);
+    const session = fresh.session;
+    refreshedCookie = fresh.refreshedCookie;
     const rawInvoice = await fetchFreshBooksInvoice(session, String(body.invoiceId), fetcher);
     const targetProfile: InvoiceProfile =
       body.profile ?? (format === "ubl" ? "PEPPOL-BIS-3" : format === "facturx-pdf" ? "FACTUR-X" : "XRECHNUNG");
@@ -1095,6 +1115,6 @@ export async function handleFreshBooksConvert(
       refreshedCookie
     );
   } catch (err) {
-    return errorResponse(err);
+    return errorResponse(err, url.protocol === "https:", refreshedCookie);
   }
 }

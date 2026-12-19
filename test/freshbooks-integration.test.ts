@@ -93,14 +93,20 @@ function createMockFreshBooksFetcher(overrides?: {
   invoicesStatus?: number;
   invoiceStatus?: number;
   refreshedAccessToken?: string;
-}): { fetcher: FetchLike; calls: Array<{ url: string; method: string; auth?: string; body?: any }> } {
-  const calls: Array<{ url: string; method: string; auth?: string; body?: any }> = [];
+}): { fetcher: FetchLike; calls: Array<{ url: string; method: string; auth?: string; userAgent?: string; body?: any }> } {
+  const calls: Array<{ url: string; method: string; auth?: string; userAgent?: string; body?: any }> = [];
   const fetcher: FetchLike = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = init?.method || "GET";
     const hdrs = new Headers(init?.headers);
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    calls.push({ url, method, auth: hdrs.get("Authorization") || undefined, body });
+    calls.push({
+      url,
+      method,
+      auth: hdrs.get("Authorization") || undefined,
+      userAgent: hdrs.get("User-Agent") || undefined,
+      body,
+    });
 
     if (url === "https://api.freshbooks.com/auth/oauth/token") {
       if (overrides?.tokenStatus && overrides.tokenStatus >= 400) {
@@ -649,5 +655,38 @@ describe("FreshBooks end-to-end OAuth flow, live invoice fetch, compilation & er
       status: 400,
       code: "INVALID_ACCOUNT_ID",
     });
+
+    // Upstream 401 (revoked token in FreshBooks settings) clears fb_session cookie cleanly
+    expect(FRESHBOOKS_AUTHORIZE_URL).toBe("https://auth.freshbooks.com/oauth/authorize");
+    expect(calls.every((c) => c.userAgent?.startsWith("ClearInvoice-EU/"))).toBe(true);
+    const { fetcher: revokedFetcher } = createMockFreshBooksFetcher({ invoicesStatus: 401 });
+    const revokedRes = await handleFreshBooksInvoicesList(
+      new Request(`${ORIGIN}/api/integrations/freshbooks/invoices`, {
+        headers: { Cookie: rotatedCookie },
+      }),
+      TEST_ENV,
+      revokedFetcher
+    );
+    expect(revokedRes.status).toBe(401);
+    expect((await revokedRes.json()) as any).toMatchObject({
+      ok: false,
+      error: "FRESHBOOKS_INVOICES_FETCH_FAILED",
+    });
+    expect(revokedRes.headers.get("Set-Cookie")).toContain(`${FRESHBOOKS_SESSION_COOKIE}=;`);
+    expect(revokedRes.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    // Refresh failure (401 from token endpoint) also clears fb_session
+    const { fetcher: failedRefreshFetcher } = createMockFreshBooksFetcher({ tokenStatus: 400 });
+    const failedRefreshRes = await handleFreshBooksInvoiceGet(
+      new Request(`${ORIGIN}/api/integrations/freshbooks/invoices/4206`, {
+        headers: { Cookie: expiredCookie },
+      }),
+      TEST_ENV,
+      "4206",
+      failedRefreshFetcher
+    );
+    expect(failedRefreshRes.status).toBe(401);
+    expect(failedRefreshRes.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    // Unauthenticated 401 (no cookie) does not emit a clear cookie
+    expect(unauth.headers.get("Set-Cookie")).toBeNull();
   });
 });
