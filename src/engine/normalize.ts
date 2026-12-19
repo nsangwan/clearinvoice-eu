@@ -2,23 +2,37 @@ import type { EN16931Invoice } from "./model";
 
 type Fields = Record<string, unknown>;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const WRAPPER_KEYS = ["invoice", "payload", "data", "json", "document", "body"] as const;
-const TOP_LEVEL_INVOICE_KEYS = ["seller", "buyer", "lines", "line_items", "items"] as const;
+const WRAPPER_KEYS = ["invoice", "input", "payload", "data", "json", "document", "body"] as const;
+const TOP_LEVEL_INVOICE_KEYS = [
+  "seller", "buyer", "lines", "line_items", "lineItems", "items",
+  "seller_name", "sellerName", "buyer_name", "buyerName", "BT-27", "bt27",
+] as const;
 const MAX_JSON_DEPTH = 64;
+const MAX_JSON_CHARS = 512_000;
+const MAX_SANITIZE_NODES = 10_000;
 
 const isObject = (v: unknown): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
 const nonblank = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : undefined;
 const identifier = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? String(v) : nonblank(v);
 
-/** Recursively strips prototype-pollution keys from plain objects and arrays with depth & cycle guards. */
-export function sanitizePlainValue<T>(value: T, depth = 0, seen = new WeakSet<object>()): T {
+/** Recursively strips prototype-pollution keys from plain objects and arrays with depth, node-count & cycle guards. */
+export function sanitizePlainValue<T>(
+  value: T,
+  depth = 0,
+  seen = new WeakSet<object>(),
+  budget = { nodes: 0 }
+): T {
   if (depth > MAX_JSON_DEPTH) {
     throw new Error("Payload exceeds maximum nesting depth.");
+  }
+  budget.nodes += 1;
+  if (budget.nodes > MAX_SANITIZE_NODES) {
+    throw new Error("Payload exceeds maximum allowed size.");
   }
   if (Array.isArray(value)) {
     if (seen.has(value)) throw new Error("Circular reference in payload.");
     seen.add(value);
-    const out = value.map((item) => sanitizePlainValue(item, depth + 1, seen));
+    const out = value.map((item) => sanitizePlainValue(item, depth + 1, seen, budget));
     seen.delete(value);
     return out as unknown as T;
   }
@@ -28,7 +42,7 @@ export function sanitizePlainValue<T>(value: T, depth = 0, seen = new WeakSet<ob
   const clean: Fields = {};
   for (const key of Object.keys(value)) {
     if (FORBIDDEN_KEYS.has(key)) continue;
-    clean[key] = sanitizePlainValue(value[key], depth + 1, seen);
+    clean[key] = sanitizePlainValue(value[key], depth + 1, seen, budget);
   }
   seen.delete(value);
   return clean as T;
@@ -47,9 +61,15 @@ function stripJsonFence(text: string): string {
  * while stripping `__proto__`, `constructor`, and `prototype` keys and enforcing depth limits.
  */
 export function safeJsonParse(raw: string): unknown {
+  if (raw.length > MAX_JSON_CHARS) {
+    throw new Error("Payload exceeds maximum allowed size.");
+  }
   const cleaned = stripJsonFence(raw);
   const first = sanitizePlainValue(JSON.parse(cleaned));
   if (typeof first === "string") {
+    if (first.length > MAX_JSON_CHARS) {
+      throw new Error("Payload exceeds maximum allowed size.");
+    }
     const inner = stripJsonFence(first);
     if (inner.startsWith("{") || inner.startsWith("[")) {
       let second: unknown;
@@ -99,12 +119,14 @@ export function invoiceNumberOf(source: Fields) {
     "invoiceNumber", "invoice_number", "invoiceNo", "invoice_no",
     "invNumber", "inv_number", "invNo", "inv_no",
     "invoiceNum", "invoice_num", "invNum", "inv_num",
+    "invoiceCode", "invoice_code",
     "documentNumber", "document_number", "docNumber", "doc_number",
     "documentId", "document_id", "docId", "doc_id",
     "billNumber", "bill_number", "billId", "bill_id",
     "receiptNumber", "receipt_number",
-    "facture_number", "rechnungsnummer", "Rechnungsnummer",
-    "invoiceRef", "invoice_ref", "BT-1", "bt1",
+    "facture_number", "factureNumber", "factureNo", "facture_no", "numero_facture", "numeroFacture",
+    "rechnungsnummer", "Rechnungsnummer", "rechnung_nr", "rechnungs_nr", "rechnungNr", "rechnungsNr",
+    "invoiceRef", "invoice_ref", "BT-1", "bt1", "BT1", "bt_1", "bt-1", "BT_1",
     "invoice_id", "invoiceId", "number", "id", "reference",
   ]) {
     const value = identifier(source[key]);
@@ -128,23 +150,33 @@ export function issueDateOf(source: Fields) {
 }
 
 const sellerAliases = [
-  "seller_name", "sellerName", "supplier_name", "supplierName", "vendor_name", "vendorName",
+  "seller_name", "sellerName", "seller_legal_name", "sellerLegalName",
+  "supplier_name", "supplierName", "supplier_legal_name", "supplierLegalName",
+  "vendor_name", "vendorName",
   "merchant_name", "merchantName", "account_name", "accountName", "issuer_name", "issuerName",
   "from_name", "fromName", "company_name", "companyName", "business_name", "businessName",
   "sender_name", "senderName", "biller_name", "billerName", "provider_name", "providerName",
+  "BT-27", "bt27", "BT27", "bt_27", "bt-27", "BT_27",
   "from", "issuer", "company", "vendor", "supplier", "merchant", "sender", "biller", "provider",
+  "vendeur", "verkaeufer", "verkäufer",
 ];
 const buyerAliases = [
-  "buyer_name", "buyerName", "customer_name", "customerName", "client_name", "clientName",
+  "buyer_name", "buyerName", "buyer_legal_name", "buyerLegalName",
+  "customer_name", "customerName", "customer_legal_name", "customerLegalName",
+  "client_name", "clientName",
   "recipient_name", "recipientName", "to_name", "toName",
   "buyer_company", "buyerCompany", "customer_company", "customerCompany",
+  "BT-44", "bt44", "BT44", "bt_44", "bt-44", "BT_44",
   "bill_to", "billTo", "to", "recipient", "customer", "client",
+  "acheteur", "kaeufer", "käufer",
 ];
 
 const partyNameFields = [
   "name", "legalName", "legal_name", "companyName", "company_name",
   "registrationName", "registration_name", "tradingName", "trading_name",
   "businessName", "business_name", "organization", "org_name",
+  "displayName", "display_name", "fullName", "full_name",
+  "BT-27", "bt27", "BT-44", "bt44",
 ] as const;
 
 function extractPartyName(candidate: unknown): string | undefined {

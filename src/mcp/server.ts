@@ -1,4 +1,4 @@
-import { normalizeInvoiceAliases, safeJsonParse, sanitizePlainValue } from "../engine/normalize";
+import { invoiceNumberOf, normalizeInvoiceAliases, safeJsonParse, sanitizePlainValue } from "../engine/normalize";
 import { validatePolarCheckoutUrl } from "../conversion";
 import { validationExample } from "./example";
 import registry from "../../server.json";
@@ -44,13 +44,13 @@ const validateInvoiceTool = {
   name: "validate_en16931_invoice",
   title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
   description:
-    `Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Required JSON fields: invoiceNumber (BT-1), issueDate (BT-2), typeCode (BT-3), currencyCode (BT-5), seller ({ name, address: { countryCode } }), buyer ({ name, address: { countryCode } }), lines, taxBreakdown, totals. Accepts camelCase/snake_case aliases, flat party fields, stringified JSON, or a single invoice/payload/data/json wrapper. Returns a rule report and a repairHint on failure. Example arguments: ${JSON.stringify(validationExample)}. For XML, set invoice to the full UBL or CII XML string starting with <.`,
+    `Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Required JSON fields: invoiceNumber (BT-1), issueDate (BT-2), typeCode (BT-3), currencyCode (BT-5), seller ({ name, address: { countryCode } }), buyer ({ name, address: { countryCode } }), lines, taxBreakdown, totals. Accepts camelCase/snake_case/BT-code aliases, flat party fields, stringified JSON, direct top-level fields, or a single invoice/input/payload/data/json wrapper. Returns a rule report and a repairHint (with minimalValidExample on BR-02/BR-06) on failure. Example arguments: ${JSON.stringify(validationExample)}. For XML, set invoice to the full UBL or CII XML string starting with <.`,
   inputSchema: {
     type: "object",
     properties: {
       invoice: {
         description:
-          "EN16931Invoice object or JSON string (required: invoiceNumber, issueDate, typeCode, currencyCode, seller.name, seller.address.countryCode, buyer.name, buyer.address.countryCode, lines, taxBreakdown, totals; camelCase/snake_case aliases and one invoice/payload/data/json wrapper are accepted) or raw UBL 2.1 / CII XML starting with <. For messy data or auto-calculated totals, use map_and_compile_einvoice.",
+          "EN16931Invoice object or JSON string (required: invoiceNumber, issueDate, typeCode, currencyCode, seller.name, seller.address.countryCode, buyer.name, buyer.address.countryCode, lines, taxBreakdown, totals; camelCase/snake_case/BT-code aliases and one invoice/input/payload/data/json wrapper are accepted) or raw UBL 2.1 / CII XML starting with <. For messy data or auto-calculated totals, use map_and_compile_einvoice.",
         oneOf: [{ type: "object" }, { type: "string" }],
       },
       isSample: sampleProperty,
@@ -145,7 +145,11 @@ export const MCP_TOOLS_CATALOG: [
   typeof explainSchematronTool,
 ] = [validateInvoiceTool, mapAndCompileTool, explainSchematronTool];
 
-function repairHint(errors: ValidationIssue[], recommendedAction: string) {
+function repairHint(
+  errors: ValidationIssue[],
+  recommendedAction: string,
+  minimalValidExample?: Record<string, unknown>
+) {
   const missingOrInvalidFields = [];
   const seen = new Set<string>();
   for (const { ruleId, btCode, message } of errors) {
@@ -155,10 +159,18 @@ function repairHint(errors: ValidationIssue[], recommendedAction: string) {
     missingOrInvalidFields.push({ ruleId, btCode, message });
     if (missingOrInvalidFields.length === 5) break;
   }
-  if (errors.some(e => e.ruleId === "BR-02" || e.ruleId === "BR-06")) {
-    recommendedAction += ' Use the actual invoice number (BT-1) and seller name (BT-27). Example fields for these rules only: {"invoiceNumber":"INV-1","seller":{"name":"Example SAS"}}.';
+  const hasCoreIdentityError = errors.some((e) => e.ruleId === "BR-02" || e.ruleId === "BR-06");
+  if (hasCoreIdentityError) {
+    recommendedAction +=
+      ' Use the actual invoice number (BT-1) and seller name (BT-27). Example fields for these rules only: {"invoiceNumber":"INV-1","seller":{"name":"Example SAS"}}.';
   }
-  return { missingOrInvalidFields, recommendedAction };
+  return {
+    missingOrInvalidFields,
+    recommendedAction,
+    ...(minimalValidExample && (hasCoreIdentityError || errors.length === 0)
+      ? { minimalValidExample }
+      : {}),
+  };
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -198,6 +210,31 @@ export interface McpDeps {
   meterOperation: (operation: string, units: number) => Promise<QuotaCheckResult>;
   recordAiTokens: (tokens: number) => Promise<void>;
   onOpsEvent?: (event: OpsEventPayload) => void;
+}
+
+const DIRECT_MCP_INVOICE_KEYS = [
+  "seller", "buyer", "lines", "line_items", "lineItems", "items",
+  "seller_name", "sellerName", "buyer_name", "buyerName",
+  "supplier", "customer", "BT-27", "bt27", "bt_27",
+] as const;
+
+function extractMcpToolPayload(
+  args: Record<string, any>,
+  primaryKey: "invoice" | "input",
+  fallbackKeys: readonly string[]
+): unknown {
+  if (args[primaryKey] !== undefined) return args[primaryKey];
+  for (const key of fallbackKeys) {
+    if (args[key] !== undefined) return args[key];
+  }
+  if (
+    invoiceNumberOf({ ...args, id: undefined }) ||
+    DIRECT_MCP_INVOICE_KEYS.some((key) => args[key] !== undefined)
+  ) {
+    const { isSample: _s, profile: _p, outputFormat: _o, ...direct } = args;
+    return direct;
+  }
+  return undefined;
 }
 
 function isToolPayload(value: unknown): boolean {
@@ -394,10 +431,9 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     }
 
     if (toolName === "validate_en16931_invoice") {
-      const raw =
-        args.invoice !== undefined
-          ? args.invoice
-          : args.xml ?? args.payload ?? args.data ?? args.json ?? args.document ?? args.body;
+      const raw = extractMcpToolPayload(args, "invoice", [
+        "input", "xml", "payload", "data", "json", "document", "body",
+      ]);
       if (!isToolPayload(raw)) {
         return invalidParams("Expected 'invoice' to be an EN 16931 object or a UBL/CII XML string.");
       }
@@ -458,7 +494,8 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
               report.errors,
               detectedFormat === "EN16931-JSON" && report.errors.some(e => ["BR-02", "BR-05", "BR-06"].includes(e.ruleId))
                 ? "Fill the listed fields or pass messy Stripe, Shopify or ERP JSON to map_and_compile_einvoice for the exact humanInputGaps."
-                : "Apply the fixSuggestion for each report error and resubmit the corrected invoice."
+                : "Apply the fixSuggestion for each report error and resubmit the corrected invoice.",
+              validationExample.invoice
             ),
           }),
           quota: check.snapshot,
@@ -486,7 +523,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           result: {
             content: [{ type: "text", text: `Validation parse error: ${msg} ${recommendedAction}` }],
             structuredContent: {
-              repairHint: repairHint([], recommendedAction),
+              repairHint: repairHint([], recommendedAction, validationExample.invoice),
               ...(proUpgrade ? { proUpgrade } : {}),
             },
             isError: true,
@@ -496,10 +533,9 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     }
 
     if (toolName === "map_and_compile_einvoice") {
-      const rawInput =
-        args.input !== undefined
-          ? args.input
-          : args.invoice ?? args.payload ?? args.data ?? args.json ?? args.document ?? args.body ?? args.xml;
+      const rawInput = extractMcpToolPayload(args, "input", [
+        "invoice", "payload", "data", "json", "document", "body", "xml",
+      ]);
       if (!isToolPayload(rawInput)) {
         return invalidParams("Expected 'input' to be an object or non-empty string.");
       }
@@ -567,7 +603,8 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           repairHint: repairHint(
             mapped.validation.errors,
             mapped.humanInputGaps.find(gap => gap.ruleId === "UNSUPPORTED-XML")?.howToProvide ??
-            "Use humanInputGaps to correct the source fields for the failed rules and retry map_and_compile_einvoice."
+            "Use humanInputGaps to correct the source fields for the failed rules and retry map_and_compile_einvoice.",
+            mapCompileExample.input
           ),
         }),
         sourceKind: mapped.sourceKind,

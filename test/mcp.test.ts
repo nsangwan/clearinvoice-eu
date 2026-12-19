@@ -583,4 +583,130 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(noPolarBody.result.content[0].text).not.toContain("undefined");
     expect(noPolarBody.result.content[0].text).toContain("https://clearinvoice.pistacks.com/setup");
   });
+
+  it("unwraps input wrapper, accepts input alias and direct top-level MCP args, and normalizes BT-1/BT-27 aliases", async () => {
+    const base = MCP_TOOLS_CATALOG[0].inputSchema.examples![0].invoice;
+
+    // Single-layer `input` wrapper (both as top-level arg alias on validate and inner wrapper key)
+    const inputArgVal = await call(validate, {
+      input: { invoice: JSON.stringify(base) },
+    });
+    expect(inputArgVal.data.report.valid).toBe(true);
+
+    const innerInputMap = await call(map, {
+      payload: { input: MCP_TOOLS_CATALOG[1].inputSchema.examples![0].input },
+      profile: "FACTUR-X",
+      outputFormat: "ubl",
+    });
+    expect(innerInputMap.data.validation.valid).toBe(true);
+
+    // Direct top-level invoice fields on MCP arguments (without outer invoice/input key)
+    const directVal = await call(validate, {
+      ...base,
+      profile: "EN16931",
+      isSample: true,
+    });
+    expect(directVal.data.report.valid).toBe(true);
+
+    const directMap = await call(map, {
+      ...MCP_TOOLS_CATALOG[1].inputSchema.examples![0].input,
+      profile: "FACTUR-X",
+      outputFormat: "ubl",
+      isSample: true,
+    });
+    expect(directMap.data.validation.valid).toBe(true);
+
+    // BT-1 / BT-27 / French & German field aliases across validate & map
+    const { invoiceNumber: _inv, seller: _sel, buyer: _buy, ...rest } = base;
+    const btAliasInvoice = {
+      ...rest,
+      bt_1: "FR-2026-BT1",
+      bt27: "Atelier Lumiere SAS",
+      seller_vat_id: "FR40303265045",
+      seller_country: "FR",
+      bt44: "Client Nord SAS",
+      buyer_country: "FR",
+    };
+    const btVal = await call(validate, { invoice: btAliasInvoice });
+    expect(btVal.data.report.valid).toBe(true);
+    expect(btVal.data.normalizedKeys).toEqual(expect.arrayContaining(["invoiceNumber", "seller.name", "buyer.name"]));
+
+    const frMap = await call(map, {
+      input: {
+        numero_facture: "FAC-2026-09",
+        issue_date: "2026-05-01",
+        currency: "EUR",
+        vendeur: { displayName: "Atelier Lumiere SAS", vat_id: "FR40303265045", address: { country: "FR" } },
+        acheteur: { fullName: "Client Nord SAS", address: { country: "FR" } },
+        lines: [{ name: "Consulting", quantity: 1, unit_price: 100, tax_rate: 20 }],
+      },
+      profile: "FACTUR-X",
+      outputFormat: "ubl",
+    });
+    expect(frMap.data.validation.valid).toBe(true);
+    expect(frMap.data.invoice.invoiceNumber).toBe("FAC-2026-09");
+    expect(frMap.data.invoice.seller.name).toBe("Atelier Lumiere SAS");
+    expect(frMap.data.invoice.buyer.name).toBe("Client Nord SAS");
+  });
+
+  it("enforces bounded size/node-count guards and prototype-pollution safety across nested MCP wrappers", async () => {
+    const base = MCP_TOOLS_CATALOG[0].inputSchema.examples![0].invoice;
+
+    // Prototype pollution inside single wrapper + stringified JSON
+    const pollutedStr = JSON.stringify({
+      invoice: {
+        ...base,
+        ["__proto__"]: { polluted: true },
+        constructor: { prototype: { polluted: true } },
+      },
+    });
+    const res = await call(validate, { input: pollutedStr });
+    expect(res.data.report.valid).toBe(true);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    // Oversized JSON string (> 512 KB) returns parse error safely without throwing 500
+    const hugeString = `{"invoiceNumber":"${"A".repeat(520_000)}"}`;
+    const hugeRes = await call(validate, { invoice: hugeString });
+    expect(hugeRes.result.isError).toBe(true);
+    expect(hugeRes.result.content[0].text).toContain("maximum allowed size");
+
+    // Oversized node count (> 10,000 keys) returns JSON-RPC -32602 without metering
+    const wide: Record<string, number> = {};
+    for (let i = 0; i < 10_050; i++) wide[`k${i}`] = i;
+    const wideRes = await call(validate, { invoice: wide });
+    expect(wideRes.error).toMatchObject({ code: -32602, message: "Invalid tool arguments." });
+    expect(wideRes.meterCalls).toBe(0);
+  });
+
+  it("returns a copy-pasteable minimalValidExample and live Polar checkout URL on BR-02/BR-06 validation errors", async () => {
+    // 1) validate_en16931_invoice missing BT-1 and BT-27
+    const valFail = await call(validate, { invoice: { currencyCode: "EUR" }, profile: "FACTUR-X" });
+    expect(valFail.data.report.valid).toBe(false);
+    expect(valFail.data.repairHint.minimalValidExample).toBeDefined();
+    expect(valFail.data.proUpgrade).toMatchObject({
+      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      setupUrl: "https://clearinvoice.pistacks.com/setup",
+    });
+
+    // Re-submitting the returned minimalValidExample passes validation cleanly
+    const valRetry = await call(validate, { invoice: valFail.data.repairHint.minimalValidExample });
+    expect(valRetry.data.report.valid).toBe(true);
+
+    // 2) map_and_compile_einvoice missing BT-1 and BT-27
+    const mapFail = await call(map, { input: { currency: "EUR" }, profile: "FACTUR-X", outputFormat: "ubl" });
+    expect(mapFail.data.validation.valid).toBe(false);
+    expect(mapFail.data.repairHint.minimalValidExample).toBeDefined();
+    expect(mapFail.data.proUpgrade).toMatchObject({
+      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      setupUrl: "https://clearinvoice.pistacks.com/setup",
+    });
+
+    // Re-submitting the returned minimalValidExample passes FACTUR-X mapping cleanly
+    const mapRetry = await call(map, {
+      input: mapFail.data.repairHint.minimalValidExample,
+      profile: "FACTUR-X",
+      outputFormat: "ubl",
+    });
+    expect(mapRetry.data.validation.valid).toBe(true);
+  });
 });

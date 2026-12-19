@@ -88,16 +88,23 @@ function shopifyRate(value: unknown) {
 
 const sellerKeys = [
   "seller", "supplier", "vendor", "from", "merchant", "sender", "biller", "provider",
-  "sellerName", "seller_name", "supplierName", "supplier_name", "vendorName", "vendor_name",
+  "vendeur", "verkaeufer", "verkäufer",
+  "sellerName", "seller_name", "sellerLegalName", "seller_legal_name",
+  "supplierName", "supplier_name", "supplierLegalName", "supplier_legal_name",
+  "vendorName", "vendor_name",
   "merchantName", "merchant_name", "issuerName", "issuer_name", "issuer", "accountName", "account_name",
   "fromName", "from_name", "companyName", "company_name", "company", "businessName", "business_name",
   "senderName", "sender_name", "billerName", "biller_name", "providerName", "provider_name",
+  "BT-27", "bt27", "BT27", "bt_27", "bt-27", "BT_27",
 ];
 const buyerKeys = [
-  "buyer", "customer", "client", "to",
-  "buyerName", "buyer_name", "customerName", "customer_name", "clientName", "client_name",
+  "buyer", "customer", "client", "to", "acheteur", "kaeufer", "käufer",
+  "buyerName", "buyer_name", "buyerLegalName", "buyer_legal_name",
+  "customerName", "customer_name", "customerLegalName", "customer_legal_name",
+  "clientName", "client_name",
   "recipientName", "recipient_name", "recipient", "billTo", "bill_to", "toName", "to_name",
   "buyerCompany", "buyer_company", "customerCompany", "customer_company",
+  "BT-44", "bt44", "BT44", "bt_44", "bt-44", "BT_44",
 ];
 
 function firstNonBlank(...values: unknown[]): string {
@@ -112,8 +119,13 @@ function partyName(source: Record<string, any>, keys: string[]): string {
     const party = source[key];
     const name = firstNonBlank(
       party, party?.name, party?.legalName, party?.legal_name, party?.companyName,
-      party?.company_name, party?.registrationName, party?.tradingName,
-      party?.businessName, party?.business_name
+      party?.company_name, party?.registrationName, party?.registration_name,
+      party?.tradingName, party?.trading_name,
+      party?.businessName, party?.business_name,
+      party?.organization, party?.org_name,
+      party?.displayName, party?.display_name,
+      party?.fullName, party?.full_name,
+      party?.["BT-27"], party?.bt27, party?.["BT-44"], party?.bt44
     );
     if (name) return name;
   }
@@ -434,8 +446,8 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
  */
 function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): EN16931Invoice {
   const sellerSrc =
-    obj.seller ?? obj.supplier ?? obj.vendor ?? obj.from ?? obj.issuer ?? obj.company ?? obj.merchant ?? obj.sender ?? {};
-  const buyerSrc = obj.buyer ?? obj.customer ?? obj.client ?? obj.to ?? obj.recipient ?? obj.bill_to ?? obj.billTo ?? {};
+    obj.seller ?? obj.supplier ?? obj.vendor ?? obj.from ?? obj.issuer ?? obj.company ?? obj.merchant ?? obj.sender ?? obj.biller ?? obj.provider ?? obj.vendeur ?? obj.verkaeufer ?? obj["verkäufer"] ?? {};
+  const buyerSrc = obj.buyer ?? obj.customer ?? obj.client ?? obj.to ?? obj.recipient ?? obj.bill_to ?? obj.billTo ?? obj.acheteur ?? obj.kaeufer ?? obj["käufer"] ?? {};
   const sellerAddr = sellerSrc.address ?? {};
   const buyerAddr = buyerSrc.address ?? {};
   const endpoint = buyerEndpoint(buyerSrc);
