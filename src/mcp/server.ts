@@ -1,4 +1,5 @@
 import { normalizeInvoiceAliases, safeJsonParse, sanitizePlainValue } from "../engine/normalize";
+import { validatePolarCheckoutUrl } from "../conversion";
 import { validationExample } from "./example";
 import registry from "../../server.json";
 import {
@@ -16,6 +17,8 @@ import { QuotaCheckResult } from "../billing/ledger-do";
 import { OPS_APP, OpsEventPayload, sanitizeOpsMessage } from "../opsTelemetry";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
+const CANONICAL_ORIGIN = registry.websiteUrl;
+const SETUP_URL = `${CANONICAL_ORIGIN}/setup`;
 
 const sampleProperty = {
   type: "boolean",
@@ -167,17 +170,24 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function handleMcpGetDiscovery(origin: string): Response {
+export function handleMcpGetDiscovery(origin: string, env?: Env): Response {
+  const checkoutUrl = validatePolarCheckoutUrl(env?.POLAR_CHECKOUT_URL);
   return Response.json({
     name: "clearinvoice-eu-mcp",
     version: registry.version,
     protocolVersion: MCP_PROTOCOL_VERSION,
     transport: "streamable-http",
     endpoint: `${origin}/mcp`,
+    serverCard: `${origin}/.well-known/mcp/server-card.json`,
     authentication: {
       header: "Authorization: Bearer ci_live_<workspace>_<secret>",
       sandboxKeyEndpoint: `${origin}/api/v1/keys`,
       freeQuotaMonthly: 25,
+    },
+    upgrade: {
+      plan: "ClearInvoice EU Pro ($49/mo)",
+      ...(checkoutUrl ? { checkoutUrl } : {}),
+      setupUrl: SETUP_URL,
     },
     tools: MCP_TOOLS_CATALOG,
   });
@@ -196,8 +206,10 @@ function isToolPayload(value: unknown): boolean {
     : value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = true) {
-  const proUpgrade = check.snapshot.plan === "free" ? {
+function buildProUpgrade(check: QuotaCheckResult, env: Env, metered = true) {
+  if (check.snapshot.plan !== "free") return undefined;
+  const checkoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+  return {
     plan: "ClearInvoice EU Pro ($49/mo)",
     ...(metered ? { remainingFreeQuota: check.snapshot.quotaRemaining } : {}),
     deliverables: [
@@ -205,10 +217,49 @@ function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = tr
       "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
       "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp)",
     ],
-    checkoutUrl: env.POLAR_CHECKOUT_URL,
-  } : undefined;
+    ...(checkoutUrl ? { checkoutUrl } : {}),
+    setupUrl: SETUP_URL,
+  };
+}
+
+function formatProUpgradeSummary(proUpgrade: NonNullable<ReturnType<typeof buildProUpgrade>>): string {
+  const links = [
+    proUpgrade.checkoutUrl,
+    `B2B Wise EUR/USD setup: ${proUpgrade.setupUrl}`,
+  ].filter(Boolean);
+  return `${proUpgrade.plan} · 10,000 runs/month · ${links.join(" · ")}`;
+}
+
+function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: Env): Response {
+  const checkoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+  const upgradeLinks = [
+    checkoutUrl ? `Upgrade to Pro ($49/mo): ${checkoutUrl}` : null,
+    `B2B Wise EUR/USD setup: ${SETUP_URL}`,
+  ].filter(Boolean).join(" | ");
+  return Response.json(
+    {
+      jsonrpc: "2.0",
+      id: rpcId,
+      error: {
+        code: -32002,
+        message: `Payment Required: Monthly free quota (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}. ${upgradeLinks}`,
+        data: {
+          httpStatus: 402,
+          quota: check.snapshot,
+          ...(checkoutUrl ? { polarCheckoutUrl: checkoutUrl } : {}),
+          setupUrl: SETUP_URL,
+          dodoCheckoutUrl: env.DODO_CHECKOUT_URL,
+        },
+      },
+    },
+    { status: 402 }
+  );
+}
+
+function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = true) {
+  const proUpgrade = buildProUpgrade(check, env, metered);
   const payload = proUpgrade
-    ? { ...out, proUpgrade: `${proUpgrade.plan} · 10,000 runs/month · ${proUpgrade.checkoutUrl}` }
+    ? { ...out, proUpgrade: formatProUpgradeSummary(proUpgrade) }
     : out;
   return {
     content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
@@ -332,7 +383,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           { status: 401 }
         );
       }
-      if (!check.allowed) return Response.json({ jsonrpc: "2.0", id: rpcId, error: { code: -32002, message: "Quota exhausted." } }, { status: 402 });
+      if (!check.allowed) return quotaExhaustedResponse(rpcId, check, deps.env);
       const explanation = explainSchematronError(ruleOrError);
       funnel("mcp_call");
       return Response.json({
@@ -346,7 +397,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       const raw =
         args.invoice !== undefined
           ? args.invoice
-          : args.xml ?? args.payload ?? args.data ?? args.json;
+          : args.xml ?? args.payload ?? args.data ?? args.json ?? args.document ?? args.body;
       if (!isToolPayload(raw)) {
         return invalidParams("Expected 'invoice' to be an EN 16931 object or a UBL/CII XML string.");
       }
@@ -364,23 +415,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         );
       }
       if (!check.allowed) {
-        return Response.json(
-          {
-            jsonrpc: "2.0",
-            id: rpcId,
-            error: {
-              code: -32002,
-              message: `Payment Required: Monthly free quota (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}.`,
-              data: {
-                httpStatus: 402,
-                quota: check.snapshot,
-                polarCheckoutUrl: deps.env.POLAR_CHECKOUT_URL,
-                dodoCheckoutUrl: deps.env.DODO_CHECKOUT_URL,
-              },
-            },
-          },
-          { status: 402 }
-        );
+        return quotaExhaustedResponse(rpcId, check, deps.env);
       }
 
       if (args.isSample === true) funnel("sample_run");
@@ -444,12 +479,16 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
           message: sanitizeOpsMessage(msg),
         });
         const recommendedAction = "Provide invoice as a valid EN 16931 JSON object or a UBL/CII XML string starting with '<', or use map_and_compile_einvoice for messy inputs.";
+        const proUpgrade = buildProUpgrade(check, deps.env);
         return Response.json({
           jsonrpc: "2.0",
           id: rpcId,
           result: {
             content: [{ type: "text", text: `Validation parse error: ${msg} ${recommendedAction}` }],
-            structuredContent: { repairHint: repairHint([], recommendedAction) },
+            structuredContent: {
+              repairHint: repairHint([], recommendedAction),
+              ...(proUpgrade ? { proUpgrade } : {}),
+            },
             isError: true,
           },
         });
@@ -460,7 +499,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       const rawInput =
         args.input !== undefined
           ? args.input
-          : args.invoice ?? args.payload ?? args.data ?? args.json;
+          : args.invoice ?? args.payload ?? args.data ?? args.json ?? args.document ?? args.body ?? args.xml;
       if (!isToolPayload(rawInput)) {
         return invalidParams("Expected 'input' to be an object or non-empty string.");
       }
@@ -477,23 +516,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         );
       }
       if (!check.allowed) {
-        return Response.json(
-          {
-            jsonrpc: "2.0",
-            id: rpcId,
-            error: {
-              code: -32002,
-              message: `Payment Required: Monthly free quota (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}.`,
-              data: {
-                httpStatus: 402,
-                quota: check.snapshot,
-                polarCheckoutUrl: deps.env.POLAR_CHECKOUT_URL,
-                dodoCheckoutUrl: deps.env.DODO_CHECKOUT_URL,
-              },
-            },
-          },
-          { status: 402 }
-        );
+        return quotaExhaustedResponse(rpcId, check, deps.env);
       }
 
       const profile: InvoiceProfile = (args.profile as InvoiceProfile) ?? "FACTUR-X";

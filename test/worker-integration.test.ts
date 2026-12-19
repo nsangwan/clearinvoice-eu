@@ -465,6 +465,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       expect(proUpgrade).toEqual({
         plan: "ClearInvoice EU Pro ($49/mo)",
         checkoutUrl: env.POLAR_CHECKOUT_URL,
+        setupUrl: "https://clearinvoice.pistacks.com/setup",
         deliverables: [
           "10,000 validations/compilations per month",
           "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
@@ -474,6 +475,8 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       });
       const payload = JSON.parse(result.content[0].text);
       expect(payload.proUpgrade).toContain(proUpgrade.plan);
+      expect(payload.proUpgrade).toContain(env.POLAR_CHECKOUT_URL);
+      expect(payload.proUpgrade).toContain("https://clearinvoice.pistacks.com/setup");
       expect({ ...payload, proUpgrade }).toEqual(result.structuredContent);
     }
   });

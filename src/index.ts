@@ -38,6 +38,7 @@ import {
   CLEARINVOICE_CANONICAL_ORIGIN,
   CLEARINVOICE_INDEXNOW_KEY,
   buildMcpRegistryManifest,
+  buildMcpServerCard,
   renderLlmsFullTxt,
   renderLlmsTxt,
   renderRobotsTxt,
@@ -423,6 +424,9 @@ const routes = {
       }
 
       // 1B. MCP Registry Discovery, AI-Search (llms.txt), Crawlers & IndexNow
+      if (method === "GET" && pathname === "/.well-known/mcp/server-card.json") {
+        return withCors(Response.json(buildMcpServerCard(env)));
+      }
       if (method === "GET" && (pathname === "/.well-known/mcp.json" || pathname === "/mcp.json")) {
         return withCors(Response.json(buildMcpRegistryManifest(env)));
       }
@@ -717,7 +721,7 @@ const routes = {
       // 7. Streamable HTTP / JSON-RPC MCP Server (`/mcp`)
       if (pathname === "/mcp") {
         if (method === "GET") {
-          return withCors(handleMcpGetDiscovery(url.origin));
+          return withCors(handleMcpGetDiscovery(url.origin, env));
         }
         if (method === "POST") {
           const tenant = await resolveTenantAndStub(request, env);

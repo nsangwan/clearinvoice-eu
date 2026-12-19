@@ -103,7 +103,8 @@ export function invoiceNumberOf(source: Fields) {
     "documentId", "document_id", "docId", "doc_id",
     "billNumber", "bill_number", "billId", "bill_id",
     "receiptNumber", "receipt_number",
-    "facture_number", "rechnungsnummer",
+    "facture_number", "rechnungsnummer", "Rechnungsnummer",
+    "invoiceRef", "invoice_ref", "BT-1", "bt1",
     "invoice_id", "invoiceId", "number", "id", "reference",
   ]) {
     const value = identifier(source[key]);

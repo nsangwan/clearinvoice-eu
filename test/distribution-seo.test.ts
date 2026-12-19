@@ -6,6 +6,7 @@ import {
   CLEARINVOICE_CANONICAL_ORIGIN,
   CLEARINVOICE_INDEXNOW_KEY,
   CLEARINVOICE_SITEMAP_ENTRIES,
+  buildMcpServerCard,
 } from "../src/distribution";
 
 function extractJsonLd(html: string): any {
@@ -255,12 +256,70 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(manifest.authentication.freeTier.monthlyQuota).toBe(25);
       expect(manifest.authentication.proTier.priceMonthlyUsd).toBe(49);
       expect(manifest.authentication.proTier.checkoutUrl).toBe(env.POLAR_CHECKOUT_URL);
+      expect(manifest.authentication.proTier.setupUrl).toBe("https://clearinvoice.pistacks.com/setup");
+      expect(manifest.serverCardUrl).toBe("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
       expect(manifest.tools.map((t: any) => t.name)).toEqual([
         "validate_en16931_invoice",
         "map_and_compile_einvoice",
         "explain_schematron_error",
       ]);
     }
+  });
+
+  it("43b. serves GET and HEAD /.well-known/mcp/server-card.json with CORS *, serverInfo, mcpEndpoint, live tools, Polar checkout URL & Wise /setup link", async () => {
+    const res = await exports.default.fetch("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(res.headers.get("Content-Type")).toContain("application/json");
+
+    const card = (await res.json()) as any;
+    expect(card.serverInfo).toMatchObject({
+      name: registry.name,
+      title: registry.title,
+      version: registry.version,
+      description: registry.description,
+      websiteUrl: "https://clearinvoice.pistacks.com",
+    });
+    expect(card.mcpEndpoint).toBe("https://clearinvoice.pistacks.com/mcp");
+    expect(card.transport).toEqual({
+      type: "streamable-http",
+      endpoint: "https://clearinvoice.pistacks.com/mcp",
+    });
+    expect(card.capabilities).toEqual({ tools: { listChanged: false } });
+    expect(card.pricing).toMatchObject({
+      freeTier: { monthlyQuota: 25, priceUsd: 0, signupRequired: false },
+      proTier: {
+        name: "ClearInvoice EU Pro",
+        monthlyQuota: 10000,
+        priceMonthlyUsd: 49,
+        checkoutUrl: env.POLAR_CHECKOUT_URL,
+      },
+      setupUrl: "https://clearinvoice.pistacks.com/setup",
+    });
+    expect(card.pricing.setupNotes).toContain("Wise");
+    expect(card.tools.map((t: any) => t.name)).toEqual([
+      "validate_en16931_invoice",
+      "map_and_compile_einvoice",
+      "explain_schematron_error",
+    ]);
+    for (const tool of card.tools) {
+      expect(typeof tool.description).toBe("string");
+      expect(tool.description.length).toBeGreaterThan(20);
+    }
+
+    const headRes = await exports.default.fetch(
+      "https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json",
+      { method: "HEAD" }
+    );
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get("Content-Type")).toContain("application/json");
+    expect(headRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(await headRes.text()).toBe("");
+
+    // Omits checkoutUrl safely when POLAR_CHECKOUT_URL is unset or invalid
+    const cardNoPolar = buildMcpServerCard({ ...env, POLAR_CHECKOUT_URL: "" } as Env);
+    expect(cardNoPolar.pricing.proTier).not.toHaveProperty("checkoutUrl");
+    expect(cardNoPolar.pricing.setupUrl).toBe("https://clearinvoice.pistacks.com/setup");
   });
 
   it("44. serves GET /llms.txt and GET /llms-full.txt documenting REST endpoints, MCP tools, formats, and 41 deterministic rules", async () => {
@@ -272,7 +331,13 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(llmsTxt).toContain(`${CLEARINVOICE_CANONICAL_ORIGIN}/white-label`);
     expect(llmsTxt).toContain(`${CLEARINVOICE_CANONICAL_ORIGIN}/samples/freshbooks`);
     expect(llmsTxt).toContain("# ClearInvoice EU");
+    expect(llmsTxt).toContain("XRechnung 3.0.2");
+    expect(llmsTxt).toContain("ZUGFeRD 2.3");
     expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/mcp");
+    expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
+    expect(llmsTxt).toContain(env.POLAR_CHECKOUT_URL);
+    expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/setup");
+    expect(llmsTxt).toContain("Wise");
     expect(llmsTxt).toContain("validate_en16931_invoice");
     expect(llmsTxt).toContain("map_and_compile_einvoice");
     expect(llmsTxt).toContain("January 1, 2027");
@@ -280,6 +345,8 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     const fullRes = await exports.default.fetch("https://clearinvoice.pistacks.com/llms-full.txt");
     expect(fullRes.status).toBe(200);
     const fullTxt = await fullRes.text();
+    expect(fullTxt).toContain("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
+    expect(fullTxt).toContain("https://clearinvoice.pistacks.com/setup");
     expect(fullTxt).toContain("Complete 41-Rule Deterministic Verification Catalog");
     expect(fullTxt).toContain("BR-IBAN-MOD97");
     expect(fullTxt).toContain("BR-DE-17");

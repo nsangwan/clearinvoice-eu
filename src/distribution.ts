@@ -1,5 +1,6 @@
 import { samplePacks } from "./sample-packs";
 import registry from "../server.json";
+import { validatePolarCheckoutUrl } from "./conversion";
 import { MCP_PROTOCOL_VERSION, MCP_TOOLS_CATALOG } from "./mcp/server";
 import { CLEARINVOICE_ICON_PATH } from "./ui/icon";
 
@@ -48,9 +49,7 @@ export function buildMcpRegistryManifest(env: Env) {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "25", 10) || 25;
-  const polarCheckoutUrl =
-    env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const polarCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
 
   return {
     schemaVersion: "1.0",
@@ -68,6 +67,8 @@ export function buildMcpRegistryManifest(env: Env) {
     icons: [{ src: `${origin}${CLEARINVOICE_ICON_PATH}`, mimeType: "image/svg+xml", sizes: ["any"] }],
     documentationUrl: `${origin}/docs`,
     pricingUrl: `${origin}/pricing`,
+    setupUrl: `${origin}/setup`,
+    serverCardUrl: `${origin}/.well-known/mcp/server-card.json`,
     llmsTxtUrl: `${origin}/llms.txt`,
     llmsFullTxtUrl: `${origin}/llms-full.txt`,
     transport: {
@@ -101,7 +102,8 @@ export function buildMcpRegistryManifest(env: Env) {
         name: "ClearInvoice EU Pro",
         monthlyQuota: 10000,
         priceMonthlyUsd: 49,
-        checkoutUrl: polarCheckoutUrl,
+        ...(polarCheckoutUrl ? { checkoutUrl: polarCheckoutUrl } : {}),
+        setupUrl: `${origin}/setup`,
       },
     },
     capabilities: {
@@ -118,6 +120,57 @@ export function buildMcpRegistryManifest(env: Env) {
         },
       },
     },
+  };
+}
+
+export function buildMcpServerCard(env: Env) {
+  const origin = CLEARINVOICE_CANONICAL_ORIGIN;
+  const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "25", 10) || 25;
+  const polarCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+  const remote = registry.remotes[0];
+
+  return {
+    serverInfo: {
+      name: registry.name,
+      title: registry.title,
+      version: registry.version,
+      description: registry.description,
+      websiteUrl: registry.websiteUrl,
+      icons: registry.icons,
+    },
+    mcpEndpoint: remote.url,
+    protocolVersion: MCP_PROTOCOL_VERSION,
+    transport: {
+      type: remote.type,
+      endpoint: remote.url,
+    },
+    capabilities: {
+      tools: {
+        listChanged: false,
+      },
+    },
+    authentication: {
+      type: "bearer",
+      optionalForFreeTier: true,
+      header: "Authorization: Bearer ci_live_<workspace>_<secret>",
+      sandboxKeyEndpoint: `${origin}/api/v1/keys`,
+    },
+    pricing: {
+      freeTier: {
+        monthlyQuota: freeQuota,
+        priceUsd: 0,
+        signupRequired: false,
+      },
+      proTier: {
+        name: "ClearInvoice EU Pro",
+        monthlyQuota: 10000,
+        priceMonthlyUsd: 49,
+        ...(polarCheckoutUrl ? { checkoutUrl: polarCheckoutUrl } : {}),
+      },
+      setupUrl: `${origin}/setup`,
+      setupNotes: "One-time setup packages & B2B EUR/USD Wise bank transfer intake",
+    },
+    tools: MCP_TOOLS_CATALOG,
   };
 }
 
@@ -171,14 +224,15 @@ ${items}
 
 export function renderLlmsTxt(env: Env): string {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
-  const polarUrl =
-    env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const polarUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
+  const proPricingNote = polarUrl
+    ? `ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl})`
+    : `ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${origin}/pricing)`;
 
   return `# ClearInvoice EU
 
-> ClearInvoice EU (${origin}) is a deterministic European B2B e-invoicing validator, compiler, REST v1 API, and Streamable HTTP MCP server built by PiStack on Cloudflare Workers. It converts Stripe Invoices, Shopify B2B Orders, CSV rows, and custom ERP JSON into EN 16931 files: German KoSIT XRechnung 3.0 XML, French/German ZUGFeRD & Factur-X 1.0.07 Hybrid PDF/A-3 (with embedded \`factur-x.xml\`), and Peppol BIS Billing 3.0 OASIS UBL 2.1 XML.
+> ClearInvoice EU (${origin}) is a deterministic European B2B e-invoicing validator, compiler, REST v1 API, and Streamable HTTP MCP server built by PiStack on Cloudflare Workers. It converts Stripe Invoices, Shopify B2B Orders, CSV rows, and custom ERP JSON into EN 16931 files: German KoSIT XRechnung 3.0.2 XML, French/German ZUGFeRD 2.3 & Factur-X 1.0.07 Hybrid PDF/A-3 (with embedded \`factur-x.xml\`), and Peppol BIS Billing 3.0 OASIS UBL 2.1 XML.
 
 ## Why This Matters Right Now (January 1, 2027 German Mandate)
 
@@ -194,15 +248,16 @@ ${diagnosticLinks}
 - [Free Factur-X, XRechnung & Peppol 41-Rule Validator](${origin}/factur-x-validator): Validate UBL 2.1 XML, UN/CEFACT CII XML, and EN 16931 JSON against 41 deterministic rules.
 - [E-Rechnung Generator & Validator ab Januar 2027 (Deutsch)](${origin}/de/e-rechnung-generator): Native German B2B XRechnung & ZUGFeRD generator and validator for the Jan 1, 2027 mandate.
 - [Verified invoice samples](${origin}/samples) includes XRechnung UBL and CII, Factur-X PDFs and vendor validation reports. See the [FreshBooks sample](${origin}/samples/freshbooks) for a JSON invoice with supplemental billing details.
-- [Setup packages](${origin}/setup) cover mapping, validation and automated integration for a one-time fee starting at $329.
+- [Setup packages & Wise B2B EUR/USD intake](${origin}/setup) cover mapping, validation and automated integration for a one-time fee starting at $329 (B2B invoice / Wise EUR & USD bank transfer intake).
 - [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Inspect ${samplePacks.length} verified vendor sample packs covering ${samplePacks.map(pack => pack.vendor).join(", ")}. Try six live JSON mappers. Native mapping also supports Stripe.
-- [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, no registration required) and ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl}).
+- [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, no registration required) and ${proPricingNote}.
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.
 - [Full Technical LLM & Agent Specification](${origin}/llms-full.txt): Complete schemas, 41-rule catalog, and JSON-RPC 2.0 MCP payloads.
 
 ## Streamable HTTP MCP Server (Claude Desktop, Cursor, Windsurf, AI Agents)
 
 - **MCP Endpoint:** \`${origin}/mcp\` (Transport: \`streamable-http\`, Protocol: \`${MCP_PROTOCOL_VERSION}\`)
+- **MCP Server Card:** \`${origin}/.well-known/mcp/server-card.json\`
 - **MCP Registry Manifest:** \`${origin}/.well-known/mcp.json\` (also at \`${origin}/mcp.json\`)
 - **Tools Exposed:**
   1. \`validate_en16931_invoice\` — Deterministically validates EN 16931 JSON, OASIS UBL 2.1 XML, or UN/CEFACT D16B CII XML against \`EN16931\`, \`FACTUR-X\`, \`XRECHNUNG\`, or \`PEPPOL-BIS-3\`.
@@ -230,15 +285,14 @@ ${diagnosticLinks}
 
 export function renderLlmsFullTxt(env: Env): string {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
-  const polarUrl =
-    env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const polarUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
 
   return `# ClearInvoice EU — Complete LLM, Agent & Developer Technical Specification
 
 > Production Endpoint: ${origin}
 > Streamable HTTP MCP Endpoint: ${origin}/mcp
+> MCP Server Card: ${origin}/.well-known/mcp/server-card.json
 > MCP Registry Discovery: ${origin}/.well-known/mcp.json
 > Publisher: PiStack (${supportEmail})
 
@@ -355,7 +409,8 @@ curl -X POST ${origin}/mcp \\
 ## 4. Quotas, Pricing & Billing
 
 - **Free Sandbox:** \`25\` validations/compilations per calendar month per workspace (anonymous IP or self-serve \`POST /api/v1/keys\`), \`$0/mo\`.
-- **ClearInvoice EU Pro:** \`10,000\` validations/compilations per month, full Factur-X PDF/A-3 + XRechnung 3.0 + Peppol UBL 2.1 + Workers AI Mapper, \`$49/mo\` via Polar.sh: ${polarUrl}
+- **ClearInvoice EU Pro:** \`10,000\` validations/compilations per month, full Factur-X PDF/A-3 + XRechnung 3.0.2 + Peppol UBL 2.1 + Workers AI Mapper, \`$49/mo\`${polarUrl ? ` via Polar.sh: ${polarUrl}` : ` (${origin}/pricing)`}
+- **B2B Wise EUR/USD Setup Intake:** ${origin}/setup (one-time setup packages & B2B bank transfer invoicing)
 - **HTTP 402 x402 Upgrade Contract:** When free quota is exhausted, REST and MCP endpoints return structured \`HTTP 402 Payment Required\` with workspace-tagged upgrade URLs; Polar webhook (\`POST /api/webhooks/polar\`) unlocks \`10,000/mo\` instantaneously inside \`BillingLedgerDO\`.
 `;
 }

@@ -486,4 +486,101 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(data.invoice.invoiceNumber).toBe("");
     expect(data.validation.errors.map((e: { ruleId: string }) => e.ruleId)).toContain("BR-02");
   });
+
+  it("normalizes Rechnungsnummer, BT-1, invoiceRef and top-level document/body MCP argument wrappers", async () => {
+    const base = MCP_TOOLS_CATALOG[0].inputSchema.examples![0].invoice;
+    const { invoiceNumber: _ignored, ...rest } = base;
+    for (const alias of ["Rechnungsnummer", "BT-1", "bt1", "invoiceRef", "invoice_ref"]) {
+      const candidate = { ...rest, [alias]: "DE-2026-42" };
+      const val = await call(validate, { invoice: candidate });
+      expect(val.data.report.valid).toBe(true);
+      expect(val.data.normalizedKeys).toContain("invoiceNumber");
+    }
+
+    for (const wrapper of ["document", "body"] as const) {
+      const val = await call(validate, { [wrapper]: base });
+      expect(val.data.report.valid).toBe(true);
+      const mapped = await call(map, { [wrapper]: base, profile: "EN16931", outputFormat: "ubl" });
+      expect(mapped.data.validation.valid).toBe(true);
+    }
+  });
+
+  it("surfaces live Polar checkout URL and Wise /setup link on GET /mcp, tool results, parse errors, and 402 quota errors", async () => {
+    // 1) GET /mcp discovery
+    const getRes = await exports.default.fetch("https://clearinvoice.pistacks.com/mcp");
+    expect(getRes.status).toBe(200);
+    const disc = (await getRes.json()) as any;
+    expect(disc.serverCard).toBe("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
+    expect(disc.upgrade).toEqual({
+      plan: "ClearInvoice EU Pro ($49/mo)",
+      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      setupUrl: "https://clearinvoice.pistacks.com/setup",
+    });
+
+    // 2) Free-tier parse error still surfaces proUpgrade guidance in structuredContent
+    const parseErr = await call(validate, { invoice: "not-json-or-xml" });
+    expect(parseErr.result.isError).toBe(true);
+    expect(parseErr.data.proUpgrade).toMatchObject({
+      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      setupUrl: "https://clearinvoice.pistacks.com/setup",
+    });
+
+    // 3) 402 quota-exhausted responses across all 3 tools include Polar checkout URL + /setup URL
+    const exhaustedSnapshot = {
+      workspaceId: "ws_exhausted", plan: "free" as const, periodMonth: "2026-12",
+      quotaLimit: 25, quotaUsed: 25, quotaRemaining: 0,
+      aiTokenCap: 0, aiTokensUsed: 0, aiTokensRemaining: 0,
+      billingProvider: null, externalSubscriptionId: null,
+    };
+    const toolCalls: Array<[string, object]> = [
+      ["explain_schematron_error", { ruleOrError: "BR-02" }],
+      [validate, { invoice: MCP_TOOLS_CATALOG[0].inputSchema.examples![0].invoice }],
+      [map, { input: SAMPLE_STRIPE_INVOICE_JSON, outputFormat: "ubl" }],
+    ];
+    for (const [toolName, toolArgs] of toolCalls) {
+      const req = new Request("https://clearinvoice.pistacks.com/mcp", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: toolName, arguments: toolArgs } }),
+      });
+      const res = await handleMcpPostJsonRpc(req, {
+        env,
+        meterOperation: async () => ({
+          authenticated: true, allowed: false, allowAi: false, snapshot: exhaustedSnapshot,
+        }),
+        recordAiTokens: async () => {},
+      });
+      expect(res.status).toBe(402);
+      const body = (await res.json()) as any;
+      expect(body.error.code).toBe(-32002);
+      expect(body.error.message).toContain(env.POLAR_CHECKOUT_URL);
+      expect(body.error.message).toContain("https://clearinvoice.pistacks.com/setup");
+      expect(body.error.data).toMatchObject({
+        httpStatus: 402,
+        polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+        setupUrl: "https://clearinvoice.pistacks.com/setup",
+      });
+    }
+
+    // 4) When POLAR_CHECKOUT_URL is unset, toolResult omits checkoutUrl cleanly without "undefined"
+    const reqNoPolar = new Request("https://clearinvoice.pistacks.com/mcp", {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 10, method: "tools/call",
+        params: { name: "explain_schematron_error", arguments: { ruleOrError: "BR-02" } },
+      }),
+    });
+    const resNoPolar = await handleMcpPostJsonRpc(reqNoPolar, {
+      env: { ...env, POLAR_CHECKOUT_URL: "" } as Env,
+      meterOperation: async () => ({
+        authenticated: true, allowed: true, allowAi: false,
+        snapshot: { ...exhaustedSnapshot, quotaUsed: 1, quotaRemaining: 24 },
+      }),
+      recordAiTokens: async () => {},
+    });
+    const noPolarBody = (await resNoPolar.json()) as any;
+    expect(noPolarBody.result.structuredContent.proUpgrade).not.toHaveProperty("checkoutUrl");
+    expect(noPolarBody.result.structuredContent.proUpgrade.setupUrl).toBe("https://clearinvoice.pistacks.com/setup");
+    expect(noPolarBody.result.content[0].text).not.toContain("undefined");
+    expect(noPolarBody.result.content[0].text).toContain("https://clearinvoice.pistacks.com/setup");
+  });
 });
