@@ -477,6 +477,10 @@ export function renderClockifySidebarPage(origin: string): string {
               <span>SEPA IBAN</span>
               <input id="opt-seller-iban" type="text" placeholder="DE89370400440532013000" autocomplete="off">
             </label>
+            <label class="field" for="opt-seller-contact-name">
+              <span>Seller contact name</span>
+              <input id="opt-seller-contact-name" type="text" placeholder="Lena Brandt" autocomplete="off">
+            </label>
             <label class="field" for="opt-seller-email">
               <span>Seller billing email</span>
               <input id="opt-seller-email" type="email" placeholder="billing@agency.de" autocomplete="off">
@@ -484,6 +488,26 @@ export function renderClockifySidebarPage(origin: string): string {
             <label class="field" for="opt-seller-phone">
               <span>Seller phone</span>
               <input id="opt-seller-phone" type="tel" placeholder="+49 30 55578910" autocomplete="off">
+            </label>
+            <label class="field" for="opt-seller-city">
+              <span>Seller city</span>
+              <input id="opt-seller-city" type="text" placeholder="Berlin" autocomplete="off">
+            </label>
+            <label class="field" for="opt-seller-postal">
+              <span>Seller postal code</span>
+              <input id="opt-seller-postal" type="text" placeholder="10119" autocomplete="off">
+            </label>
+            <label class="field" for="opt-buyer-city">
+              <span>Buyer city</span>
+              <input id="opt-buyer-city" type="text" placeholder="Muenchen" autocomplete="off">
+            </label>
+            <label class="field" for="opt-buyer-postal">
+              <span>Buyer postal code</span>
+              <input id="opt-buyer-postal" type="text" placeholder="80539" autocomplete="off">
+            </label>
+            <label class="field" for="opt-buyer-email">
+              <span>Buyer email / Endpoint ID</span>
+              <input id="opt-buyer-email" type="email" placeholder="ap@client.de" autocomplete="off">
             </label>
             <label class="field" for="opt-buyer-ref">
               <span>Buyer Reference / Leitweg-ID</span>
@@ -559,8 +583,14 @@ export function renderClockifySidebarPage(origin: string): string {
     var euFieldsPanel = document.getElementById("eu-fields-panel");
     var optSellerVat = document.getElementById("opt-seller-vat");
     var optSellerIban = document.getElementById("opt-seller-iban");
+    var optSellerContactName = document.getElementById("opt-seller-contact-name");
     var optSellerEmail = document.getElementById("opt-seller-email");
     var optSellerPhone = document.getElementById("opt-seller-phone");
+    var optSellerCity = document.getElementById("opt-seller-city");
+    var optSellerPostal = document.getElementById("opt-seller-postal");
+    var optBuyerCity = document.getElementById("opt-buyer-city");
+    var optBuyerPostal = document.getElementById("opt-buyer-postal");
+    var optBuyerEmail = document.getElementById("opt-buyer-email");
     var optBuyerRef = document.getElementById("opt-buyer-ref");
     var genXrechnungBtn = document.getElementById("gen-xrechnung-btn");
     var genZugferdBtn = document.getElementById("gen-zugferd-btn");
@@ -658,8 +688,14 @@ export function renderClockifySidebarPage(origin: string): string {
 
       optSellerVat.value = (payload.seller && payload.seller.vatId) || "";
       optSellerIban.value = (payload.payment && payload.payment.iban) || "";
+      optSellerContactName.value = (payload.seller && payload.seller.contact && payload.seller.contact.name) || "";
       optSellerEmail.value = (payload.seller && payload.seller.contact && payload.seller.contact.email) || "";
       optSellerPhone.value = (payload.seller && payload.seller.contact && payload.seller.contact.phone) || "";
+      optSellerCity.value = (payload.seller && payload.seller.address && payload.seller.address.city) || "";
+      optSellerPostal.value = (payload.seller && payload.seller.address && payload.seller.address.postalCode) || "";
+      optBuyerCity.value = (payload.buyer && payload.buyer.address && payload.buyer.address.city) || "";
+      optBuyerPostal.value = (payload.buyer && payload.buyer.address && payload.buyer.address.postalCode) || "";
+      optBuyerEmail.value = (payload.buyer && (payload.buyer.endpointId || (payload.buyer.contact && payload.buyer.contact.email))) || "";
       optBuyerRef.value = payload.buyerReference || "";
 
       convertCard.hidden = false;
@@ -670,14 +706,26 @@ export function renderClockifySidebarPage(origin: string): string {
       var clone = JSON.parse(JSON.stringify(base));
       var vat = optSellerVat.value.trim();
       var iban = optSellerIban.value.trim();
+      var contactName = optSellerContactName.value.trim();
       var email = optSellerEmail.value.trim();
       var phone = optSellerPhone.value.trim();
+      var sellerCity = optSellerCity.value.trim();
+      var sellerPostal = optSellerPostal.value.trim();
+      var buyerCity = optBuyerCity.value.trim();
+      var buyerPostal = optBuyerPostal.value.trim();
+      var buyerEmail = optBuyerEmail.value.trim();
       var ref = optBuyerRef.value.trim();
       var changed = false;
 
       if (vat && (!clone.seller || clone.seller.vatId !== vat)) {
         clone.seller = clone.seller || {};
         clone.seller.vatId = vat;
+        changed = true;
+      }
+      if (contactName && (!clone.seller || !clone.seller.contact || clone.seller.contact.name !== contactName)) {
+        clone.seller = clone.seller || {};
+        clone.seller.contact = clone.seller.contact || {};
+        clone.seller.contact.name = contactName;
         changed = true;
       }
       if (email && (!clone.seller || !clone.seller.contact || clone.seller.contact.email !== email)) {
@@ -694,6 +742,36 @@ export function renderClockifySidebarPage(origin: string): string {
         clone.seller = clone.seller || {};
         clone.seller.contact = clone.seller.contact || {};
         clone.seller.contact.phone = phone;
+        changed = true;
+      }
+      if (sellerCity && (!clone.seller || !clone.seller.address || clone.seller.address.city !== sellerCity)) {
+        clone.seller = clone.seller || {};
+        clone.seller.address = clone.seller.address || { countryCode: "DE" };
+        clone.seller.address.city = sellerCity;
+        changed = true;
+      }
+      if (sellerPostal && (!clone.seller || !clone.seller.address || clone.seller.address.postalCode !== sellerPostal)) {
+        clone.seller = clone.seller || {};
+        clone.seller.address = clone.seller.address || { countryCode: "DE" };
+        clone.seller.address.postalCode = sellerPostal;
+        changed = true;
+      }
+      if (buyerCity && (!clone.buyer || !clone.buyer.address || clone.buyer.address.city !== buyerCity)) {
+        clone.buyer = clone.buyer || {};
+        clone.buyer.address = clone.buyer.address || { countryCode: "DE" };
+        clone.buyer.address.city = buyerCity;
+        changed = true;
+      }
+      if (buyerPostal && (!clone.buyer || !clone.buyer.address || clone.buyer.address.postalCode !== buyerPostal)) {
+        clone.buyer = clone.buyer || {};
+        clone.buyer.address = clone.buyer.address || { countryCode: "DE" };
+        clone.buyer.address.postalCode = buyerPostal;
+        changed = true;
+      }
+      if (buyerEmail && (!clone.buyer || clone.buyer.endpointId !== buyerEmail)) {
+        clone.buyer = clone.buyer || {};
+        clone.buyer.endpointId = buyerEmail;
+        clone.buyer.endpointScheme = "EM";
         changed = true;
       }
       if (iban && (!clone.payment || clone.payment.iban !== iban)) {

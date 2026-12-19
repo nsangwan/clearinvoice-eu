@@ -178,7 +178,26 @@ export function validateClockifyBackendUrl(rawUrl?: unknown): string | null {
   if (!CLOCKIFY_HOST_RE.test(parsed.hostname)) return null;
 
   const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  if (cleanPath !== "" && cleanPath !== "/api") return null;
   return `${parsed.origin}${cleanPath}`;
+}
+
+export function verifyClockifyLifecycleSignature(signatureHeader: string | null): boolean {
+  if (!signatureHeader || typeof signatureHeader !== "string") return false;
+  const token = signatureHeader.trim();
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return false;
+
+  const payload = decodeClockifyJwtPayload(token);
+  if (!payload) return false;
+  if (payload.iss !== "clockify") return false;
+  if (payload.sub !== CLOCKIFY_ADDON_KEY) return false;
+  if (payload.type !== "addon") return false;
+  if (payload.exp !== undefined) {
+    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) return false;
+    if (payload.exp <= Math.floor(Date.now() / 1000)) return false;
+  }
+  return true;
 }
 
 /**
@@ -222,15 +241,71 @@ function toFiniteNumber(value: unknown, fallback = 0): number {
 }
 
 function parseClockifyMoney(value: unknown): number {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const rec = value as Record<string, unknown>;
-    return toFiniteNumber(rec.amount ?? rec.value, 0);
-  }
-  return toFiniteNumber(value, 0);
+  const raw =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? toFiniteNumber((value as Record<string, unknown>).amount ?? (value as Record<string, unknown>).value, 0)
+      : toFiniteNumber(value, 0);
+  return Math.round(raw) / 100;
 }
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export function parseClockifyAddress(rawAddress: unknown): {
+  line1?: string;
+  postalCode?: string;
+  city?: string;
+  countryCode: string;
+} {
+  if (typeof rawAddress !== "string" || !rawAddress.trim()) {
+    return { countryCode: "DE" };
+  }
+  const parts = rawAddress
+    .split(/[\r\n,]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  let line1: string | undefined;
+  let postalCode: string | undefined;
+  let city: string | undefined;
+  let countryCode = "DE";
+
+  for (const part of parts) {
+    if (/^(?:DE|AT|CH|FR|NL|BE|LU|IT|ES|PL|DK|SE|NO|FI|IE|PT|CZ)$/i.test(part)) {
+      countryCode = part.toUpperCase();
+      continue;
+    }
+    if (/^(?:germany|deutschland)$/i.test(part)) {
+      countryCode = "DE";
+      continue;
+    }
+    const zipCity = /^(?:[A-Z]{1,2}-)?(\d{4,5})\s+(.+)$/i.exec(part);
+    if (zipCity && !postalCode) {
+      postalCode = zipCity[1];
+      city = zipCity[2].trim();
+      continue;
+    }
+    if (!line1) {
+      line1 = part;
+    }
+  }
+
+  return {
+    ...(line1 ? { line1 } : {}),
+    ...(postalCode ? { postalCode } : {}),
+    ...(city ? { city } : {}),
+    countryCode,
+  };
+}
+
+function itemHasTax1(applyTaxes: unknown): boolean {
+  if (applyTaxes === undefined || applyTaxes === null) return true;
+  if (typeof applyTaxes === "boolean") return applyTaxes;
+  if (Array.isArray(applyTaxes)) {
+    return applyTaxes.some((t) => String(t).includes("TAX1"));
+  }
+  return String(applyTaxes).includes("TAX1");
 }
 
 export function mapClockifyInvoice(raw: Record<string, unknown>, index = 0): ClockifyInvoiceSummary {
@@ -266,17 +341,24 @@ export function mapClockifyInvoice(raw: Record<string, unknown>, index = 0): Clo
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
     .map((item, idx) => {
       const qty = toFiniteNumber(item.quantity, 1) || 1;
-      const unitPrice = parseClockifyMoney(item.unitPrice ?? item.rate ?? item.amount);
-      const itemTax =
-        item.tax !== undefined || item.taxPercent !== undefined || item.taxRate !== undefined
+      const unitPrice =
+        item.unitPrice != null
+          ? parseClockifyMoney(item.unitPrice)
+          : item.rate != null
+            ? parseClockifyMoney(item.rate)
+            : round2(parseClockifyMoney(item.amount) / qty);
+      const itemTax = !itemHasTax1(item.applyTaxes)
+        ? 0
+        : item.tax !== undefined || item.taxPercent !== undefined || item.taxRate !== undefined
           ? toFiniteNumber(item.tax ?? item.taxPercent ?? item.taxRate, defaultTaxRate)
           : defaultTaxRate;
       const itemName = String(item.description ?? item.itemType ?? item.name ?? `Service item ${idx + 1}`).trim();
+      const itemTypeStr = String(item.itemType ?? "");
       return {
         id: String(idx + 1),
         name: itemName || `Service item ${idx + 1}`,
         quantity: qty,
-        unitCode: String(item.itemType ?? "").toUpperCase().includes("TIME") ? "HUR" : "C62",
+        unitCode: itemTypeStr === "Service" || itemTypeStr.toUpperCase().includes("TIME") ? "HUR" : "C62",
         unitPrice: round2(unitPrice),
         taxCategory: itemTax > 0 ? "S" : "Z",
         taxPercent: itemTax,
@@ -310,17 +392,11 @@ export function mapClockifyInvoice(raw: Record<string, unknown>, index = 0): Clo
     currency,
     seller: {
       name: sellerName,
-      address: {
-        line1: typeof raw.companyAddress === "string" ? raw.companyAddress : undefined,
-        countryCode: "DE",
-      },
+      address: parseClockifyAddress(raw.companyAddress),
     },
     buyer: {
       name: clientName,
-      address: {
-        line1: typeof raw.clientAddress === "string" ? raw.clientAddress : undefined,
-        countryCode: "DE",
-      },
+      address: parseClockifyAddress(raw.clientAddress),
     },
     lines,
     ...(typeof raw.note === "string" && raw.note.trim() ? { notes: [raw.note.trim()] } : {}),
@@ -345,11 +421,20 @@ export async function handleClockifyLifecycle(
   ctx: ExecutionContext,
   eventType: "INSTALLED" | "DELETED"
 ): Promise<Response> {
+  const noStore = { "Cache-Control": "no-store" };
+
+  if (!verifyClockifyLifecycleSignature(request.headers.get("Clockify-Signature"))) {
+    return Response.json(
+      { ok: false, error: "UNAUTHORIZED", message: "Missing or invalid Clockify-Signature header." },
+      { status: 401, headers: noStore }
+    );
+  }
+
   const rawText = await request.text().catch(() => "");
   if (!rawText.trim()) {
     return Response.json(
       { ok: false, error: "BAD_REQUEST", message: "Expected a non-empty JSON object payload." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      { status: 400, headers: noStore }
     );
   }
 
@@ -359,25 +444,48 @@ export async function handleClockifyLifecycle(
   } catch {
     return Response.json(
       { ok: false, error: "BAD_REQUEST", message: "Malformed JSON payload." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      { status: 400, headers: noStore }
     );
   }
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return Response.json(
       { ok: false, error: "BAD_REQUEST", message: "Lifecycle payload must be a JSON object." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      { status: 400, headers: noStore }
+    );
+  }
+
+  const rec = parsed as Record<string, unknown>;
+  const addonId = typeof rec.addonId === "string" ? rec.addonId.trim() : "";
+  const workspaceId = typeof rec.workspaceId === "string" ? rec.workspaceId.trim() : "";
+  if (!addonId || !workspaceId) {
+    return Response.json(
+      {
+        ok: false,
+        error: "BAD_REQUEST",
+        message: "Lifecycle payload must include non-empty addonId and workspaceId.",
+      },
+      { status: 400, headers: noStore }
     );
   }
 
   const pathname = new URL(request.url).pathname;
-  emitOps(ctx, request, {
-    app: OPS_APP,
-    kind: "funnel",
-    stage: "lead_intent",
-    route: pathname,
-    context: eventType === "INSTALLED" ? "clockify_lifecycle_installed" : "clockify_lifecycle_deleted",
-  });
+  if (eventType === "INSTALLED") {
+    emitOps(ctx, request, {
+      app: OPS_APP,
+      kind: "funnel",
+      stage: "lead_intent",
+      route: pathname,
+      context: "clockify_lifecycle_installed",
+    });
+  } else {
+    console.log(
+      JSON.stringify({
+        message: "clockify_lifecycle_deleted",
+        addonKey: CLOCKIFY_ADDON_KEY,
+      })
+    );
+  }
 
   return Response.json(
     {
@@ -385,7 +493,7 @@ export async function handleClockifyLifecycle(
       event: eventType,
       addonKey: CLOCKIFY_ADDON_KEY,
     },
-    { status: 200, headers: { "Cache-Control": "no-store" } }
+    { status: 200, headers: noStore }
   );
 }
 
@@ -466,8 +574,20 @@ export async function handleClockifyInvoices(
         "X-Addon-Token": authToken,
         Accept: "application/json",
       },
+      redirect: "manual",
       signal: controller.signal,
     });
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      return Response.json(
+        {
+          ok: false,
+          error: "CLOCKIFY_UPSTREAM_ERROR",
+          message: "Clockify API returned an unexpected redirect.",
+        },
+        { status: 502, headers: noStore }
+      );
+    }
 
     if (upstream.status === 401 || upstream.status === 403) {
       return Response.json(

@@ -447,6 +447,7 @@ const routes = {
           "Content-Security-Policy",
           "frame-ancestors https://*.clockify.me https://app.clockify.me https://*.cake.com 'self'"
         );
+        resp.headers.set("Referrer-Policy", "no-referrer");
         resp.headers.set("Cache-Control", "no-store");
         resp.headers.delete("X-Frame-Options");
         return resp;

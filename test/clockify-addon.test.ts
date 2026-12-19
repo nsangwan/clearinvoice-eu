@@ -4,6 +4,7 @@ import {
   CLOCKIFY_ADDON_KEY,
   SAMPLE_CLOCKIFY_GERMAN_AGENCY_INVOICE,
   handleClockifyInvoices,
+  parseClockifyAddress,
   validateClockifyBackendUrl,
 } from "../src/integrations/clockify";
 
@@ -13,6 +14,16 @@ function makeFakeJwt(payload: Record<string, unknown>): string {
   const b64url = (obj: Record<string, unknown>) =>
     btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `${b64url({ alg: "RS256", typ: "JWT" })}.${b64url(payload)}.fake_signature`;
+}
+
+function makeLifecycleSignature(overrides: Record<string, unknown> = {}): string {
+  return makeFakeJwt({
+    iss: "clockify",
+    sub: CLOCKIFY_ADDON_KEY,
+    type: "addon",
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    ...overrides,
+  });
 }
 
 describe("Clockify Marketplace Add-on manifest & icon", () => {
@@ -78,12 +89,42 @@ describe("Clockify Marketplace Add-on manifest & icon", () => {
 });
 
 describe("Clockify lifecycle endpoints", () => {
-  it("accepts valid INSTALLED payload and never echoes authToken", async () => {
+  it("rejects missing, malformed, wrong-claim, or expired Clockify-Signature headers with 401", async () => {
+    const badHeaders: Array<Record<string, string>> = [
+      {},
+      { "Clockify-Signature": "not-a-jwt" },
+      { "Clockify-Signature": makeLifecycleSignature({ iss: "attacker" }) },
+      { "Clockify-Signature": makeLifecycleSignature({ sub: "other-addon" }) },
+      { "Clockify-Signature": makeLifecycleSignature({ type: "user" }) },
+      { "Clockify-Signature": makeLifecycleSignature({ exp: Math.floor(Date.now() / 1000) - 10 }) },
+    ];
+    for (const extraHeaders of badHeaders) {
+      const res = await exports.default.fetch(
+        new Request(`${ORIGIN}/clockify/lifecycle/installed`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...extraHeaders },
+          body: JSON.stringify({
+            addonId: "addon_123",
+            workspaceId: "65f1a2b3c4d5e6f7a8b9c0d1",
+          }),
+        })
+      );
+      expect(res.status).toBe(401);
+      const json = (await res.json()) as { ok: boolean; error: string };
+      expect(json.ok).toBe(false);
+      expect(json.error).toBe("UNAUTHORIZED");
+    }
+  });
+
+  it("accepts valid INSTALLED payload with Clockify-Signature and never echoes authToken", async () => {
     const secretToken = "eyJhbGciOiJSUzI1NiJ9.super_secret_clockify_token.sig";
     const res = await exports.default.fetch(
       new Request(`${ORIGIN}/clockify/lifecycle/installed`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Clockify-Signature": makeLifecycleSignature(),
+        },
         body: JSON.stringify({
           addonId: "addon_123",
           authToken: secretToken,
@@ -102,12 +143,15 @@ describe("Clockify lifecycle endpoints", () => {
     });
   });
 
-  it("accepts valid DELETED payload and never echoes authToken", async () => {
+  it("accepts valid DELETED payload with Clockify-Signature and never echoes authToken", async () => {
     const secretToken = "clk_delete_secret_token_999";
     const res = await exports.default.fetch(
       new Request(`${ORIGIN}/clockify/lifecycle/deleted`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Clockify-Signature": makeLifecycleSignature(),
+        },
         body: JSON.stringify({
           addonId: "addon_123",
           authToken: secretToken,
@@ -125,18 +169,21 @@ describe("Clockify lifecycle endpoints", () => {
     });
   });
 
-  it("returns 400 on empty, malformed, or non-object lifecycle payloads", async () => {
+  it("returns 400 on empty, malformed, non-object, or missing addonId/workspaceId lifecycle payloads", async () => {
+    const sig = makeLifecycleSignature();
     const cases = [
       { path: "/clockify/lifecycle/installed", body: "" },
       { path: "/clockify/lifecycle/installed", body: "{not-json" },
       { path: "/clockify/lifecycle/deleted", body: "[]" },
       { path: "/clockify/lifecycle/deleted", body: "null" },
+      { path: "/clockify/lifecycle/installed", body: JSON.stringify({ workspaceId: "65f1a2b3c4d5e6f7a8b9c0d1" }) },
+      { path: "/clockify/lifecycle/deleted", body: JSON.stringify({ addonId: "addon_123" }) },
     ];
     for (const c of cases) {
       const res = await exports.default.fetch(
         new Request(`${ORIGIN}${c.path}`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "Clockify-Signature": sig },
           body: c.body,
         })
       );
@@ -148,11 +195,12 @@ describe("Clockify lifecycle endpoints", () => {
   });
 });
 
-describe("Clockify invoice proxy SSRF guard & happy path", () => {
-  it("validates Clockify backendUrl strictly and blocks SSRF vectors", () => {
+describe("Clockify invoice proxy SSRF guard, cent math & happy path", () => {
+  it("validates Clockify backendUrl strictly and blocks SSRF vectors and arbitrary paths", () => {
     expect(validateClockifyBackendUrl(undefined)).toBe("https://api.clockify.me/api");
     expect(validateClockifyBackendUrl("https://api.clockify.me/api/")).toBe("https://api.clockify.me/api");
     expect(validateClockifyBackendUrl("https://euc1.clockify.me/api")).toBe("https://euc1.clockify.me/api");
+    expect(validateClockifyBackendUrl("https://clockify.me")).toBe("https://clockify.me");
     expect(validateClockifyBackendUrl("https://clockify.me/api")).toBe("https://clockify.me/api");
 
     const blocked = [
@@ -163,6 +211,8 @@ describe("Clockify invoice proxy SSRF guard & happy path", () => {
       "https://user:pass@api.clockify.me/api",
       "https://api.clockify.me:8443/api",
       "https://api.clockify.me/api?foo=bar",
+      "https://api.clockify.me/other",
+      "https://api.clockify.me/api/v2",
       "file:///etc/passwd",
       "ftp://api.clockify.me/api",
     ];
@@ -179,6 +229,7 @@ describe("Clockify invoice proxy SSRF guard & happy path", () => {
       "https://evil.com",
       "https://clockify.me.evil.com",
       "https://admin:secret@api.clockify.me/api",
+      "https://api.clockify.me/other",
     ];
 
     for (const backendUrl of ssrfUrls) {
@@ -213,7 +264,33 @@ describe("Clockify invoice proxy SSRF guard & happy path", () => {
     expect(json.error).toBe("INVALID_BACKEND_URL");
   });
 
-  it("fetches and maps Clockify workspace invoices using JWT workspaceId & backendUrl", async () => {
+  it("rejects 3xx upstream redirects with 502 CLOCKIFY_UPSTREAM_ERROR using redirect: manual", async () => {
+    const token = makeFakeJwt({ workspaceId: "65f1a2b3c4d5e6f7a8b9c0d1" });
+    let capturedRedirect: string | undefined;
+    const mockFetch: typeof fetch = async (_input, init) => {
+      capturedRedirect = init?.redirect;
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://evil.com/steal" },
+      });
+    };
+
+    const res = await handleClockifyInvoices(
+      new Request(`${ORIGIN}/api/v1/clockify/invoices`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ authToken: token }),
+      }),
+      mockFetch
+    );
+    expect(capturedRedirect).toBe("manual");
+    expect(res.status).toBe(502);
+    const raw = await res.text();
+    expect(raw).not.toContain(token);
+    expect(JSON.parse(raw).error).toBe("CLOCKIFY_UPSTREAM_ERROR");
+  });
+
+  it("converts Clockify minor-unit cent amounts accurately and respects applyTaxes & German addresses", async () => {
     const token = makeFakeJwt({
       workspaceId: "65f1a2b3c4d5e6f7a8b9c0d1",
       backendUrl: "https://euc1.clockify.me/api",
@@ -231,19 +308,30 @@ describe("Clockify invoice proxy SSRF guard & happy path", () => {
           invoiceNumber: "INV-2026-042",
           status: "SENT",
           clientName: "AlpenTech GmbH",
+          clientAddress: "Maximilianstrasse 42\n80539 Muenchen\nGermany",
           companyName: "Spree Studio GmbH",
+          companyAddress: "Torstrasse 114, D-10119 Berlin",
           issuedDate: "2026-05-10T00:00:00Z",
           dueDate: "2026-06-09T00:00:00Z",
           currency: "EUR",
           tax: 19,
-          amount: 1600,
+          amount: 114240,
           items: [
             {
               description: "Backend Engineering",
-              itemType: "TIME",
-              quantity: 10,
-              unitPrice: 160,
-              tax: 19,
+              itemType: "Service",
+              quantity: 8,
+              unitPrice: 12000,
+              amount: 96000,
+              applyTaxes: ["TAX1"],
+            },
+            {
+              description: "Pass-through Filing Fee",
+              itemType: "Expense",
+              quantity: 1,
+              unitPrice: 5000,
+              amount: 5000,
+              applyTaxes: [],
             },
           ],
         },
@@ -277,11 +365,52 @@ describe("Clockify invoice proxy SSRF guard & happy path", () => {
     expect(data.ok).toBe(true);
     expect(data.workspaceId).toBe("65f1a2b3c4d5e6f7a8b9c0d1");
     expect(data.count).toBe(1);
-    expect(data.invoices[0].invoiceNumber).toBe("INV-2026-042");
-    expect(data.invoices[0].clientName).toBe("AlpenTech GmbH");
-    expect(data.invoices[0].issueDate).toBe("2026-05-10");
-    expect(data.invoices[0].totalAmount).toBe(1600);
-    expect(data.invoices[0].mapperPayload.lines[0].unitCode).toBe("HUR");
+    const inv = data.invoices[0];
+    expect(inv.invoiceNumber).toBe("INV-2026-042");
+    expect(inv.clientName).toBe("AlpenTech GmbH");
+    expect(inv.issueDate).toBe("2026-05-10");
+    // Exact minor-unit cent conversion (NOT 100x inflated!)
+    expect(inv.totalAmount).toBe(1142.4);
+    expect(inv.mapperPayload.lines[0]).toMatchObject({
+      unitCode: "HUR",
+      quantity: 8,
+      unitPrice: 120,
+      taxCategory: "S",
+      taxPercent: 19,
+    });
+    expect(inv.mapperPayload.lines[1]).toMatchObject({
+      unitCode: "C62",
+      quantity: 1,
+      unitPrice: 50,
+      taxCategory: "Z",
+      taxPercent: 0,
+    });
+    expect(inv.mapperPayload.seller.address).toEqual({
+      line1: "Torstrasse 114",
+      postalCode: "10119",
+      city: "Berlin",
+      countryCode: "DE",
+    });
+    expect(inv.mapperPayload.buyer.address).toEqual({
+      line1: "Maximilianstrasse 42",
+      postalCode: "80539",
+      city: "Muenchen",
+      countryCode: "DE",
+    });
+  });
+
+  it("parses German and EU postal addresses cleanly", () => {
+    expect(parseClockifyAddress("Torstrasse 114, D-10119 Berlin")).toEqual({
+      line1: "Torstrasse 114",
+      postalCode: "10119",
+      city: "Berlin",
+      countryCode: "DE",
+    });
+    expect(parseClockifyAddress("10115 Berlin")).toEqual({
+      postalCode: "10115",
+      city: "Berlin",
+      countryCode: "DE",
+    });
   });
 
   it("handles upstream 401 cleanly without leaking authToken", async () => {
@@ -303,13 +432,14 @@ describe("Clockify invoice proxy SSRF guard & happy path", () => {
 });
 
 describe("Clockify embedded sidebar UI & sample pipeline", () => {
-  it("serves /clockify/sidebar with Clockify frame-ancestors CSP and without X-Frame-Options", async () => {
+  it("serves /clockify/sidebar with frame-ancestors CSP, Referrer-Policy: no-referrer, and without X-Frame-Options", async () => {
     const res = await exports.default.fetch(new Request(`${ORIGIN}/clockify/sidebar`));
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
     expect(res.headers.get("content-security-policy")).toBe(
       "frame-ancestors https://*.clockify.me https://app.clockify.me https://*.cake.com 'self'"
     );
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
     expect(res.headers.get("x-frame-options")).toBeNull();
     expect(res.headers.get("cache-control")).toBe("no-store");
 
@@ -318,6 +448,12 @@ describe("Clockify embedded sidebar UI & sample pipeline", () => {
     expect(html).toContain("Try German Agency Sample Invoice");
     expect(html).toContain("Generate XRechnung XML");
     expect(html).toContain("Generate ZUGFeRD PDF/A-3");
+    expect(html).toContain("opt-seller-contact-name");
+    expect(html).toContain("opt-seller-city");
+    expect(html).toContain("opt-seller-postal");
+    expect(html).toContain("opt-buyer-city");
+    expect(html).toContain("opt-buyer-postal");
+    expect(html).toContain("opt-buyer-email");
     expect(html).toContain("/api/v1/clockify/invoices");
     expect(html).toContain("/api/v1/config");
     expect(html).toContain("/setup");
@@ -336,7 +472,10 @@ describe("Clockify embedded sidebar UI & sample pipeline", () => {
       })
     );
     expect(mapXr.status).toBe(200);
-    const xrMapped = (await mapXr.json()) as { invoice: Record<string, unknown>; validation: { valid: boolean; errors: unknown[] } };
+    const xrMapped = (await mapXr.json()) as {
+      invoice: Record<string, unknown>;
+      validation: { valid: boolean; errors: unknown[] };
+    };
     expect(xrMapped.validation.valid, JSON.stringify(xrMapped.validation.errors)).toBe(true);
 
     const compileXr = await exports.default.fetch(
