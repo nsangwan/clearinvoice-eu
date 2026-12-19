@@ -1,19 +1,89 @@
 import type { EN16931Invoice } from "./model";
 
 type Fields = Record<string, unknown>;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const WRAPPER_KEYS = ["invoice", "payload", "data", "json", "document", "body"] as const;
+
 const isObject = (v: unknown): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
 const nonblank = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : undefined;
 const identifier = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? String(v) : nonblank(v);
 
+/** Recursively strips prototype-pollution keys from plain objects and arrays. */
+export function sanitizePlainValue<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizePlainValue(item)) as unknown as T;
+  }
+  if (!isObject(value)) return value;
+  const clean: Fields = {};
+  for (const key of Object.keys(value)) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
+    clean[key] = sanitizePlainValue(value[key]);
+  }
+  return clean as T;
+}
+
+function stripJsonFence(text: string): string {
+  const trimmed = text.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  return fenced ? fenced[1].trim() : trimmed;
+}
+
+/**
+ * Safely parses JSON (including markdown-fenced or double-stringified JSON)
+ * while stripping `__proto__`, `constructor`, and `prototype` keys.
+ */
+export function safeJsonParse(raw: string): unknown {
+  const cleaned = stripJsonFence(raw);
+  const reviver = (key: string, value: unknown) => (FORBIDDEN_KEYS.has(key) ? undefined : value);
+  const first = JSON.parse(cleaned, reviver);
+  if (typeof first === "string") {
+    const inner = stripJsonFence(first);
+    if (inner.startsWith("{") || inner.startsWith("[")) {
+      try {
+        return JSON.parse(inner, reviver);
+      } catch {
+        return first;
+      }
+    }
+  }
+  return first;
+}
+
+/** Parses a JSON string (optionally fenced or double-stringified) into a sanitized plain object. */
+export function parseJsonObjectString(value: unknown): Fields | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = stripJsonFence(value);
+  if (!cleaned.startsWith("{") && !cleaned.startsWith('"')) return undefined;
+  try {
+    const parsed = safeJsonParse(cleaned);
+    return isObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function unwrapInvoice(source: Fields): Fields {
-  if (identifier(source.invoiceNumber)) return source;
-  return [source.invoice, source.payload, source.data].find(isObject) ?? source;
+  const clean = sanitizePlainValue(source);
+  if (identifier(clean.invoiceNumber)) return clean;
+  for (const key of WRAPPER_KEYS) {
+    const candidate = clean[key];
+    if (isObject(candidate)) return candidate;
+    const parsed = parseJsonObjectString(candidate);
+    if (parsed) return parsed;
+  }
+  return clean;
 }
 
 export function invoiceNumberOf(source: Fields) {
   for (const key of [
-    "invoiceNumber", "invoice_number", "invoiceNo", "invoice_no", "inv_no", "inv_number",
-    "documentNumber", "document_number", "docNumber", "doc_number", "billNumber", "bill_number",
+    "invoiceNumber", "invoice_number", "invoiceNo", "invoice_no",
+    "invNumber", "inv_number", "invNo", "inv_no",
+    "invoiceNum", "invoice_num", "invNum", "inv_num",
+    "documentNumber", "document_number", "docNumber", "doc_number",
+    "documentId", "document_id", "docId", "doc_id",
+    "billNumber", "bill_number", "billId", "bill_id",
+    "receiptNumber", "receipt_number",
+    "facture_number", "rechnungsnummer",
     "invoice_id", "invoiceId", "number", "id", "reference",
   ]) {
     const value = identifier(source[key]);
@@ -37,23 +107,61 @@ export function issueDateOf(source: Fields) {
 }
 
 const sellerAliases = [
-  "seller_name", "sellerName", "supplier_name", "vendor_name", "merchant_name", "account_name",
-  "from", "issuer", "company", "company_name", "vendor", "supplier",
+  "seller_name", "sellerName", "supplier_name", "supplierName", "vendor_name", "vendorName",
+  "merchant_name", "merchantName", "account_name", "accountName", "issuer_name", "issuerName",
+  "from_name", "fromName", "company_name", "companyName", "business_name", "businessName",
+  "sender_name", "senderName", "biller_name", "billerName", "provider_name", "providerName",
+  "from", "issuer", "company", "vendor", "supplier", "merchant", "sender", "biller", "provider",
 ];
 const buyerAliases = [
-  "buyer_name", "buyerName", "customer_name", "client_name", "to", "recipient", "customer", "client", "bill_to",
+  "buyer_name", "buyerName", "customer_name", "customerName", "client_name", "clientName",
+  "recipient_name", "recipientName", "to_name", "toName",
+  "buyer_company", "buyerCompany", "customer_company", "customerCompany",
+  "bill_to", "billTo", "to", "recipient", "customer", "client",
 ];
+
+const partyNameFields = [
+  "name", "legalName", "legal_name", "companyName", "company_name",
+  "registrationName", "registration_name", "tradingName", "trading_name",
+  "businessName", "business_name", "organization", "org_name",
+] as const;
+
+function extractPartyName(candidate: unknown): string | undefined {
+  if (typeof candidate === "string") return nonblank(candidate);
+  if (!isObject(candidate)) return undefined;
+  for (const field of partyNameFields) {
+    const value = nonblank(candidate[field]);
+    if (value) return value;
+  }
+  return undefined;
+}
+
+function currencyText(value: unknown): string | undefined {
+  if (isObject(value)) return nonblank(value.code)?.toUpperCase();
+  return nonblank(value)?.toUpperCase();
+}
+
+function toFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  const text = nonblank(value);
+  return text && Number.isFinite(Number(text)) ? Number(text) : undefined;
+}
 
 /** Validation accepts alternative spellings, never mapper defaults or inferred totals. */
 export function normalizeInvoiceAliases(raw: unknown) {
-  const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+  const parsed = typeof raw === "string" ? safeJsonParse(raw) : sanitizePlainValue(raw);
   if (!isObject(parsed)) throw new Error("Expected an invoice object.");
   const source = unwrapInvoice(parsed);
-  const invoice = { ...source };
+  const invoice: Fields = { ...source };
   const keys = new Set<string>();
 
-  function alias(fields: Fields, target: string, names: string[], prefix = "",
-                 convert: (value: unknown) => unknown = value => value) {
+  function alias(
+    fields: Fields,
+    target: string,
+    names: string[],
+    prefix = "",
+    convert: (value: unknown) => unknown = (value) => value
+  ) {
     const current = fields[target];
     if (current != null && (typeof current !== "string" || current.trim())) return;
     for (const name of names) {
@@ -77,41 +185,109 @@ export function normalizeInvoiceAliases(raw: unknown) {
   }
   alias(invoice, "dueDate", ["due_date"], "", nonblank);
   alias(invoice, "typeCode", ["type_code"], "", identifier);
-  alias(invoice, "currencyCode", ["currency_code", "currency"], "", v => nonblank(v)?.toUpperCase());
+  alias(invoice, "currencyCode", ["currency_code", "currency"], "", currencyText);
+  alias(invoice, "buyerReference", ["buyer_reference", "leitweg_id", "leitwegId"], "", nonblank);
+  alias(invoice, "orderReference", ["order_reference", "po_number", "poNumber"], "", nonblank);
 
-  for (const role of ["seller", "buyer"]) {
+  for (const role of ["seller", "buyer"] as const) {
     const party = source[role];
-    if (isObject(party) && nonblank(party.name)) continue;
-    const names = role === "seller" ? sellerAliases : buyerAliases;
-    for (const key of [role, ...names]) {
-      const candidate = source[key];
-      if (stripe && key === "customer" && typeof candidate === "string" && candidate.startsWith("cus_")) continue;
-      const name = nonblank(isObject(candidate) ? candidate.name : candidate);
-      if (!name) continue;
-      invoice[role] = { ...(isObject(candidate) ? candidate : {}), ...(isObject(party) ? party : {}), name };
-      keys.add(role + ".name");
-      break;
+    const hasCanonicalName = isObject(party) && !!nonblank(party.name);
+    if (!hasCanonicalName) {
+      const names = role === "seller" ? sellerAliases : buyerAliases;
+      for (const key of [role, ...names]) {
+        const candidate = source[key];
+        if (stripe && key === "customer" && typeof candidate === "string" && candidate.startsWith("cus_")) continue;
+        const name = extractPartyName(candidate);
+        if (!name) continue;
+        invoice[role] = { ...(isObject(candidate) ? candidate : {}), ...(isObject(party) ? party : {}), name };
+        keys.add(role + ".name");
+        break;
+      }
+    }
+
+    const flatVat =
+      role === "seller"
+        ? nonblank(source.sellerVatId ?? source.seller_vat_id ?? source.seller_vat)
+        : nonblank(source.buyerVatId ?? source.buyer_vat_id ?? source.buyer_vat);
+    const flatCountry =
+      role === "seller"
+        ? nonblank(source.sellerCountry ?? source.seller_country ?? source.seller_country_code ?? source.sellerCountryCode)
+        : nonblank(source.buyerCountry ?? source.buyer_country ?? source.buyer_country_code ?? source.buyerCountryCode);
+
+    if (isObject(invoice[role]) || flatVat || flatCountry) {
+      const roleObj: Fields = isObject(invoice[role]) ? { ...(invoice[role] as Fields) } : {};
+      alias(roleObj, "vatId", ["vat_id", "vat"], `${role}.`, (v) => nonblank(v)?.replace(/\s+/g, "").toUpperCase());
+      if (!nonblank(roleObj.vatId) && flatVat) {
+        roleObj.vatId = flatVat.replace(/\s+/g, "").toUpperCase();
+        keys.add(`${role}.vatId`);
+      }
+      alias(roleObj, "legalRegistrationId", ["legal_registration_id", "siret", "siren"], `${role}.`, nonblank);
+      alias(roleObj, "endpointId", ["endpoint_id"], `${role}.`, nonblank);
+      alias(roleObj, "endpointScheme", ["endpoint_scheme"], `${role}.`, nonblank);
+
+      const nestedCountry = nonblank(roleObj.countryCode ?? roleObj.country_code ?? roleObj.country);
+      if (isObject(roleObj.address) || nestedCountry || flatCountry) {
+        const addr: Fields = isObject(roleObj.address) ? { ...(roleObj.address as Fields) } : {};
+        alias(addr, "line1", ["street", "street_name", "address1"], `${role}.address.`, nonblank);
+        alias(addr, "postalCode", ["postal_code", "zip", "zip_code"], `${role}.address.`, nonblank);
+        alias(addr, "countryCode", ["country_code", "country"], `${role}.address.`, nonblank);
+        if (!nonblank(addr.countryCode) && (nestedCountry || flatCountry)) {
+          addr.countryCode = nestedCountry || flatCountry;
+          keys.add(`${role}.address.countryCode`);
+        }
+        roleObj.address = addr;
+      }
+      invoice[role] = roleObj;
     }
   }
 
-  alias(invoice, "lines", ["line_items", "lineItems", "items"], "", v => Array.isArray(v) ? v : undefined);
+  if (isObject(invoice.payment)) {
+    const payment: Fields = { ...(invoice.payment as Fields) };
+    alias(payment, "meansCode", ["means_code", "payment_means_code"], "payment.", identifier);
+    alias(payment, "paymentTerms", ["payment_terms"], "payment.", nonblank);
+    alias(payment, "remittanceInformation", ["remittance_information"], "payment.", nonblank);
+    alias(payment, "accountName", ["account_name"], "payment.", nonblank);
+    invoice.payment = payment;
+  }
+
+  alias(invoice, "taxBreakdown", ["tax_breakdown"], "", (v) => (Array.isArray(v) ? v : undefined));
+  if (Array.isArray(invoice.taxBreakdown)) {
+    invoice.taxBreakdown = invoice.taxBreakdown.map((item) => {
+      if (!isObject(item)) return item;
+      const bucket: Fields = { ...item };
+      alias(bucket, "taxCategory", ["tax_category", "vat_category"], "taxBreakdown[].", nonblank);
+      alias(bucket, "taxPercent", ["tax_percent", "tax_rate", "vat_rate", "vat_percent"], "taxBreakdown[].", toFiniteNumber);
+      alias(bucket, "taxableAmount", ["taxable_amount"], "taxBreakdown[].", toFiniteNumber);
+      alias(bucket, "taxAmount", ["tax_amount"], "taxBreakdown[].", toFiniteNumber);
+      return bucket;
+    });
+  }
+
+  if (isObject(invoice.totals)) {
+    const totals: Fields = { ...(invoice.totals as Fields) };
+    alias(totals, "sumOfLineNetAmounts", ["sum_of_line_net_amounts"], "totals.", toFiniteNumber);
+    alias(totals, "taxExclusiveAmount", ["tax_exclusive_amount"], "totals.", toFiniteNumber);
+    alias(totals, "taxTotalAmount", ["tax_total_amount"], "totals.", toFiniteNumber);
+    alias(totals, "taxInclusiveAmount", ["tax_inclusive_amount"], "totals.", toFiniteNumber);
+    alias(totals, "payableAmount", ["payable_amount"], "totals.", toFiniteNumber);
+    alias(totals, "prepaidAmount", ["prepaid_amount"], "totals.", toFiniteNumber);
+    invoice.totals = totals;
+  }
+
+  alias(invoice, "lines", ["line_items", "lineItems", "items"], "", (v) => (Array.isArray(v) ? v : undefined));
   if (isObject(invoice.lines) && Array.isArray(invoice.lines.data)) {
     invoice.lines = invoice.lines.data;
     keys.add("lines");
   }
   if (Array.isArray(invoice.lines)) {
-    invoice.lines = invoice.lines.map(item => {
+    invoice.lines = invoice.lines.map((item) => {
       if (!isObject(item)) throw new Error("Expected an invoice line object.");
-      const line = { ...item };
+      const line: Fields = { ...item };
       if (typeof line.id === "number") line.id = String(line.id);
       alias(line, "id", ["line_id"], "lines[].", identifier);
       alias(line, "name", ["item_name", "description", "title"], "lines[].", nonblank);
       function amount(target: string, names: string[]) {
-        alias(line, target, names, "lines[].", value => {
-          if (typeof value === "number") return value;
-          const text = nonblank(value);
-          return text && Number.isFinite(Number(text)) ? Number(text) : undefined;
-        });
+        alias(line, target, names, "lines[].", toFiniteNumber);
       }
       amount("quantity", ["qty"]);
       alias(line, "unitCode", ["unit_code", "unit", "uom"], "lines[].", nonblank);

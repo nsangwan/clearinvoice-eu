@@ -834,11 +834,16 @@ const routes = {
             isSample?: boolean;
             invoice?: EN16931Invoice | string;
             xml?: string;
+            payload?: unknown;
+            data?: unknown;
+            json?: unknown;
             profile?: InvoiceProfile;
             recalculateTotals?: boolean;
           } | null;
 
-          const rawTarget = body?.xml ?? body?.invoice;
+          const rawTarget =
+            body?.xml ??
+            (body?.invoice !== undefined ? body.invoice : body?.payload ?? body?.data ?? body?.json);
           if (!rawTarget) {
             return withCors(
               Response.json(
@@ -950,13 +955,22 @@ const routes = {
           const body = parsedBody as {
             isSample?: boolean;
             input?: unknown;
+            invoice?: unknown;
+            payload?: unknown;
+            data?: unknown;
+            json?: unknown;
             initialPreview?: boolean;
             profile?: InvoiceProfile;
             allowAi?: boolean;
             autoRepairXmlMath?: boolean;
           } | null;
 
-          if (!body || body.input === undefined || body.input === null || (typeof body.input === "string" && !body.input.trim())) {
+          const rawInput =
+            body?.input !== undefined
+              ? body.input
+              : body?.invoice ?? body?.payload ?? body?.data ?? body?.json;
+
+          if (!body || rawInput === undefined || rawInput === null || (typeof rawInput === "string" && !rawInput.trim())) {
             return withCors(
               Response.json(
                 {
@@ -968,7 +982,7 @@ const routes = {
             );
           }
 
-          const mapped = await mapMessyInputToEn16931(body.input, {
+          const mapped = await mapMessyInputToEn16931(rawInput, {
             profile: body.profile ?? "FACTUR-X",
             ai: env.AI,
             allowAi: check.allowAi && body.allowAi !== false,

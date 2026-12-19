@@ -69,7 +69,7 @@ it("returns a rule report for a partial invoice", async () => {
 describe.each([validate, map])("%s", name => {
   it("advertises an optional sample flag", () => {
     const schema = MCP_TOOLS_CATALOG.find(tool => tool.name === name)!.inputSchema;
-    expect(schema.properties.isSample).toMatchObject({ type: "boolean", default: false });
+    expect((schema.properties as Record<string, unknown>).isSample).toMatchObject({ type: "boolean", default: false });
     expect(schema.required).not.toContain("isSample");
   });
 
@@ -270,5 +270,175 @@ describe("external invoice shapes", () => {
       expect((data.report ?? data.validation).errors.map((e: { ruleId: string }) => e.ruleId))
         .toEqual(expect.arrayContaining(["BR-02", "BR-06"]));
     }
+  });
+});
+
+describe("MCP friction hardening & defensive normalization", () => {
+  it("maps and validates the advertised map_and_compile_einvoice example cleanly under FACTUR-X", async () => {
+    const example = MCP_TOOLS_CATALOG[1].inputSchema.examples[0];
+    const { data, stages } = await call(map, example);
+    expect(data.validation.valid).toBe(true);
+    expect(data.validation.errors).toEqual([]);
+    expect(data.validation.profile).toBe("FACTUR-X");
+    expect(stages.sort()).toEqual(["mcp_call", "sample_run"]);
+  });
+
+  it("accepts json/document/body wrappers and stringified JSON inside wrappers", async () => {
+    const base = MCP_TOOLS_CATALOG[0].inputSchema.examples[0].invoice;
+    for (const key of ["json", "document", "body", "payload", "data", "invoice"] as const) {
+      const wrappedObj = { [key]: base };
+      const wrappedStr = { [key]: JSON.stringify(base) };
+      for (const payload of [wrappedObj, wrappedStr]) {
+        const val = await call(validate, { invoice: payload });
+        expect(val.data.report.valid).toBe(true);
+        const mapped = await call(map, { input: payload, profile: "EN16931", outputFormat: "ubl" });
+        expect(mapped.data.validation.valid).toBe(true);
+      }
+    }
+  });
+
+  it("handles double-stringified JSON and markdown-fenced JSON in both MCP tools", async () => {
+    const base = MCP_TOOLS_CATALOG[0].inputSchema.examples[0].invoice;
+    const doubleStringified = JSON.stringify(JSON.stringify(base));
+    const fenced = "```json\n" + JSON.stringify(base, null, 2) + "\n```";
+    for (const payload of [doubleStringified, fenced]) {
+      const val = await call(validate, { invoice: payload });
+      expect(val.data.report.valid).toBe(true);
+      const mapped = await call(map, { input: payload, profile: "EN16931", outputFormat: "ubl" });
+      expect(mapped.data.validation.valid).toBe(true);
+    }
+  });
+
+  it("normalizes nested party legalName, flat country/VAT, snake_case totals/tax_breakdown, and currency objects", async () => {
+    const snakeFull = {
+      invNumber: "INV-2026-099",
+      issue_date: "2026-03-10",
+      due_date: "2026-04-09",
+      type_code: "380",
+      currency: { code: "eur" },
+      seller: { legalName: "Atelier Lumiere SAS", vat_id: "FR40303265045", country_code: "FR" },
+      buyer: { company_name: "Demo Client SAS", address: { country_code: "FR" } },
+      payment: { means_code: "48" },
+      line_items: [{
+        line_id: 1, item_name: "Advisory", qty: "2", unit_code: "HUR",
+        unit_price: "100", line_net_amount: 200, tax_category: "S", tax_percent: 20,
+      }],
+      tax_breakdown: [{ tax_category: "S", tax_percent: 20, taxable_amount: 200, tax_amount: 40 }],
+      totals: {
+        sum_of_line_net_amounts: 200,
+        tax_exclusive_amount: 200,
+        tax_total_amount: 40,
+        tax_inclusive_amount: 240,
+        payable_amount: 240,
+      },
+    };
+    const val = await call(validate, { invoice: snakeFull, profile: "FACTUR-X" });
+    expect(val.data.report.errors).toEqual([]);
+    expect(val.data.report.valid).toBe(true);
+
+    const flatMap = {
+      inv_num: "INV-2026-100",
+      issue_date: "2026-03-10",
+      currency_code: "eur",
+      merchant_name: "Atelier Lumiere SAS",
+      seller_vat_id: "FR40303265045",
+      seller_country: "FR",
+      customer_company: "Demo Client SAS",
+      buyer_country: "FR",
+      line_items: [{ item_name: "Advisory", qty: 2, unit_code: "HUR", unit_price: 100, tax_percent: 20 }],
+    };
+    const mapped = await call(map, { input: flatMap, profile: "FACTUR-X", outputFormat: "ubl" });
+    expect(mapped.data.validation.errors).toEqual([]);
+    expect(mapped.data.validation.valid).toBe(true);
+    expect(mapped.data.invoice.invoiceNumber).toBe("INV-2026-100");
+    expect(mapped.data.invoice.seller.name).toBe("Atelier Lumiere SAS");
+    expect(mapped.data.invoice.buyer.name).toBe("Demo Client SAS");
+  });
+
+  it("accepts top-level MCP argument aliases (xml/payload/invoice/rule) and stringified arguments", async () => {
+    const base = MCP_TOOLS_CATALOG[0].inputSchema.examples[0].invoice;
+    const xml = compileUblXml(base);
+    expect((await call(validate, { xml })).data.report.valid).toBe(true);
+    expect((await call(validate, { payload: base })).data.report.valid).toBe(true);
+    expect((await call(map, { invoice: base, profile: "EN16931", outputFormat: "ubl" })).data.validation.valid).toBe(true);
+    expect((await call("explain_schematron_error", { rule: "BR-02" })).data).toMatchObject({ ruleId: "BR-02", btCode: "BT-1" });
+
+    // Stringified params.arguments envelope
+    const req = new Request("https://clearinvoice.example/mcp", {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: validate, arguments: JSON.stringify({ invoice: base }) },
+      }),
+    });
+    const res = await handleMcpPostJsonRpc(req, {
+      env,
+      meterOperation: async () => ({
+        authenticated: true, allowed: true, allowAi: false,
+        snapshot: {
+          workspaceId: "test", plan: "free", periodMonth: "2026-12",
+          quotaLimit: 25, quotaUsed: 1, quotaRemaining: 24,
+          aiTokenCap: 0, aiTokensUsed: 0, aiTokensRemaining: 0,
+          billingProvider: null, externalSubscriptionId: null,
+        },
+      }),
+      recordAiTokens: async () => {},
+    });
+    const json = await res.json() as any;
+    expect(json.result.structuredContent.report.valid).toBe(true);
+  });
+
+  it("strips prototype-pollution keys safely without polluting Object.prototype", async () => {
+    const malicious = JSON.stringify({
+      ...MCP_TOOLS_CATALOG[0].inputSchema.examples[0].invoice,
+      __proto__: { polluted: "yes" },
+      constructor: { prototype: { polluted: "yes" } },
+      prototype: { polluted: "yes" },
+    });
+    const val = await call(validate, { invoice: malicious });
+    expect(val.data.report.valid).toBe(true);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    const mapped = await call(map, { input: malicious, profile: "EN16931", outputFormat: "ubl" });
+    expect(mapped.data.validation.valid).toBe(true);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it("maps CSV invoice_no / currency_code and plain-text slash invoice IDs while keeping missing IDs invalid", async () => {
+    const csv = "invoice_no,invoice_date,currency_code,seller_name,seller_vat_id,seller_country_code,buyer_name,buyer_country_code,item_name,qty,unit_price,tax_rate\nFA-99,2026-04-01,EUR,Example SAS,FR40303265045,FR,Demo SAS,FR,Audit,1,100,20";
+    const csvRes = await call(map, { input: csv, profile: "FACTUR-X", outputFormat: "ubl" });
+    expect(csvRes.data.validation.valid).toBe(true);
+    expect(csvRes.data.invoice.invoiceNumber).toBe("FA-99");
+
+    const txtRes = await call(map, {
+      input: "Invoice ID: FA/2026/001\nDate: 2026-04-01\nSeller: Example SAS\nBuyer: Demo SAS\nTotal: 100 EUR",
+      profile: "EN16931",
+      outputFormat: "ubl",
+    });
+    expect(txtRes.data.invoice.invoiceNumber).toBe("FA/2026/001");
+
+    // Must NOT treat stopword "from" in "Invoice from Acme" as an invoice number — BR-02 must still fail
+    const missingId = await call(map, {
+      input: "Invoice from Acme\nSeller: Acme GmbH\nBuyer: Client AG\nTotal: 100 EUR",
+      profile: "EN16931",
+      outputFormat: "ubl",
+    });
+    expect(missingId.data.invoice.invoiceNumber).toBe("");
+    expect(missingId.data.validation.errors.map((e: { ruleId: string }) => e.ruleId)).toContain("BR-02");
+  });
+
+  it("accepts REST /api/v1/map wrapper aliases (invoice/payload/json) while keeping {} 400", async () => {
+    const payload = MCP_TOOLS_CATALOG[1].inputSchema.examples[0].input;
+    const res = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/map", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.77" },
+      body: JSON.stringify({ json: JSON.stringify(payload), profile: "FACTUR-X", allowAi: false }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.validation.valid).toBe(true);
+    expect(body.invoice.invoiceNumber).toBe("INV-2026-001");
   });
 });

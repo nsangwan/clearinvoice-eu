@@ -1,4 +1,4 @@
-import { normalizeInvoiceAliases } from "../engine/normalize";
+import { normalizeInvoiceAliases, safeJsonParse, sanitizePlainValue } from "../engine/normalize";
 import { validationExample } from "./example";
 import registry from "../../server.json";
 import {
@@ -23,103 +23,124 @@ const sampleProperty = {
   description: "Set true for example or demo data to count this as a sample run.",
 };
 
-export const MCP_TOOLS_CATALOG = [
-  {
-    name: "validate_en16931_invoice",
+const mapCompileExample = {
+  isSample: true,
+  profile: "FACTUR-X" as const,
+  outputFormat: "ubl" as const,
+  input: {
+    invoice_number: "INV-2026-001",
+    issue_date: "2026-01-15",
+    currency: "EUR",
+    seller: { name: "Example SAS", vatId: "FR40303265045", address: { countryCode: "FR" } },
+    buyer: { name: "Demo SAS", address: { countryCode: "FR" } },
+    lines: [{ name: "Consulting", quantity: 1, unit_price: 100, tax_rate: 20 }],
+  },
+};
+
+const validateInvoiceTool = {
+  name: "validate_en16931_invoice",
+  title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
+  description:
+    `Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Required JSON fields: invoiceNumber (BT-1), issueDate (BT-2), typeCode (BT-3), currencyCode (BT-5), seller ({ name, address: { countryCode } }), buyer ({ name, address: { countryCode } }), lines, taxBreakdown, totals. Accepts camelCase/snake_case aliases, flat party fields, stringified JSON, or a single invoice/payload/data/json wrapper. Returns a rule report and a repairHint on failure. Example arguments: ${JSON.stringify(validationExample)}. For XML, set invoice to the full UBL or CII XML string starting with <.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      invoice: {
+        description:
+          "EN16931Invoice object or JSON string (required: invoiceNumber, issueDate, typeCode, currencyCode, seller.name, seller.address.countryCode, buyer.name, buyer.address.countryCode, lines, taxBreakdown, totals; camelCase/snake_case aliases and one invoice/payload/data/json wrapper are accepted) or raw UBL 2.1 / CII XML starting with <. For messy data or auto-calculated totals, use map_and_compile_einvoice.",
+        oneOf: [{ type: "object" }, { type: "string" }],
+      },
+      isSample: sampleProperty,
+      profile: {
+        type: "string",
+        enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
+        description:
+          "Compliance profile whose rule set is applied on top of core EN 16931: 'XRECHNUNG' adds German BR-DE-* rules and Leitweg-ID checks, 'FACTUR-X' the French Factur-X 1.0.07 rules, 'PEPPOL-BIS-3' Peppol BIS Billing 3.0. Omit to use the profile declared in the invoice (JSON 'profile' field or the XML specification identifier), falling back to core EN 16931.",
+      },
+    },
+    required: ["invoice"],
+    examples: [validationExample],
+  },
+  annotations: {
     title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
-    description:
-      `Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Returns a rule report and a repairHint on failure. Example arguments: ${JSON.stringify(validationExample)}. For XML, set invoice to the full UBL or CII XML string starting with <.`,
-    inputSchema: {
-      type: "object",
-      properties: {
-        invoice: {
-          description:
-            "EN16931Invoice object or JSON string (one invoice, payload or data wrapper is accepted) or raw UBL 2.1 / CII XML starting with <. For messy data use map_and_compile_einvoice.",
-          oneOf: [{ type: "object" }, { type: "string" }],
-        },
-        isSample: sampleProperty,
-        profile: {
-          type: "string",
-          enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
-          description:
-            "Compliance profile whose rule set is applied on top of core EN 16931: 'XRECHNUNG' adds German BR-DE-* rules and Leitweg-ID checks, 'FACTUR-X' the French Factur-X 1.0.07 rules, 'PEPPOL-BIS-3' Peppol BIS Billing 3.0. Omit to use the profile declared in the invoice (JSON 'profile' field or the XML specification identifier), falling back to core EN 16931.",
-        },
-      },
-      required: ["invoice"],
-      examples: [validationExample],
-    },
-    annotations: {
-      title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
   },
-  {
-    name: "map_and_compile_einvoice",
+};
+
+const mapAndCompileTool = {
+  name: "map_and_compile_einvoice",
+  title: "Map messy invoice data and compile UBL, CII or Factur-X PDF",
+  description:
+    `Map Stripe, Shopify or ERP JSON, CSV or invoice text to EN 16931 and compile UBL, CII or Factur-X PDF/A-3. Provide invoice_number (BT-1), issue_date (BT-2), currency (BT-5), seller (name, vatId, countryCode), buyer (name, countryCode), and lines; totals and taxBreakdown are calculated automatically. Check validation.valid before using artifacts and review humanInputGaps for missing fields. Minimal input example: ${JSON.stringify(GENERIC_JSON_EXAMPLE)}`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      input: {
+        description:
+          "Source invoice data to map: a Stripe invoice object, Shopify order object, custom ERP JSON object (snake_case or camelCase, flat or nested seller/buyer), a CSV string (header row plus line rows), or plain-English invoice text. JSON objects may also be stringified or wrapped once in invoice, payload, data, or json. For a valid FACTUR-X output include invoice_number, issue_date, currency, seller (name, vatId, address.countryCode), buyer (name, address.countryCode), and lines.",
+        oneOf: [{ type: "object" }, { type: "string" }],
+      },
+      isSample: sampleProperty,
+      profile: {
+        type: "string",
+        enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
+        default: "FACTUR-X",
+        description:
+          "Compliance profile the mapped invoice must pass before compiling. Use 'XRECHNUNG' for German public/B2B recipients (E-Rechnungspflicht), 'FACTUR-X' for French/hybrid PDF invoices, 'PEPPOL-BIS-3' for Peppol network delivery. Defaults to 'FACTUR-X'.",
+      },
+      outputFormat: {
+        type: "string",
+        enum: ["ubl", "cii", "facturx-pdf", "all"],
+        default: "all",
+        description:
+          "Artifacts to return: 'ubl' = OASIS UBL 2.1 XML (Peppol/XRechnung), 'cii' = UN/CEFACT CII XML (Factur-X/ZUGFeRD/XRechnung), 'facturx-pdf' = base64 Factur-X PDF/A-3 with embedded factur-x.xml, 'all' = every format. Defaults to 'all'; pick one to keep the response small.",
+      },
+    },
+    required: ["input"],
+    examples: [mapCompileExample],
+  },
+  annotations: {
     title: "Map messy invoice data and compile UBL, CII or Factur-X PDF",
-    description:
-      `Map Stripe, Shopify or ERP JSON, CSV or invoice text to EN 16931 and compile UBL, CII or Factur-X PDF/A-3. Check validation.valid before using artifacts and review humanInputGaps for missing fields. Minimal input example: ${JSON.stringify(GENERIC_JSON_EXAMPLE)}`,
-    inputSchema: {
-      type: "object",
-      properties: {
-        input: {
-          description:
-            "Source invoice data to map: a Stripe invoice object, Shopify order object, custom ERP JSON object, a CSV string (header row plus line rows), or plain-English invoice text. JSON objects may also be stringified or wrapped once in invoice, payload or data.",
-          oneOf: [{ type: "object" }, { type: "string" }],
-        },
-        isSample: sampleProperty,
-        profile: {
-          type: "string",
-          enum: ["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"],
-          default: "FACTUR-X",
-          description:
-            "Compliance profile the mapped invoice must pass before compiling. Use 'XRECHNUNG' for German public/B2B recipients (E-Rechnungspflicht), 'FACTUR-X' for French/hybrid PDF invoices, 'PEPPOL-BIS-3' for Peppol network delivery. Defaults to 'FACTUR-X'.",
-        },
-        outputFormat: {
-          type: "string",
-          enum: ["ubl", "cii", "facturx-pdf", "all"],
-          default: "all",
-          description:
-            "Artifacts to return: 'ubl' = OASIS UBL 2.1 XML (Peppol/XRechnung), 'cii' = UN/CEFACT CII XML (Factur-X/ZUGFeRD/XRechnung), 'facturx-pdf' = base64 Factur-X PDF/A-3 with embedded factur-x.xml, 'all' = every format. Defaults to 'all'; pick one to keep the response small.",
-        },
-      },
-      required: ["input"],
-    },
-    annotations: {
-      title: "Map messy invoice data and compile UBL, CII or Factur-X PDF",
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
   },
-  {
-    name: "explain_schematron_error",
+};
+
+const explainSchematronTool = {
+  name: "explain_schematron_error",
+  title: "Explain an EN 16931 / XRechnung / Peppol Schematron error",
+  description:
+    "Explains any EN 16931 (BR-*, BR-CO-*, BR-S-*), German XRechnung (BR-DE-*), or Peppol BIS 3.0 Schematron rule code or raw error log in plain English with exact BT-code mapping and deterministic remediation.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      ruleOrError: {
+        type: "string",
+        description:
+          "A single business-rule code (e.g. 'BR-CO-15', 'BR-DE-17', 'BR-IBAN-MOD97') or one raw Schematron/validator error line copied verbatim; the rule code is extracted from the line automatically.",
+      },
+    },
+    required: ["ruleOrError"],
+  },
+  annotations: {
     title: "Explain an EN 16931 / XRechnung / Peppol Schematron error",
-    description:
-      "Explains any EN 16931 (BR-*, BR-CO-*, BR-S-*), German XRechnung (BR-DE-*), or Peppol BIS 3.0 Schematron rule code or raw error log in plain English with exact BT-code mapping and deterministic remediation.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ruleOrError: {
-          type: "string",
-          description:
-            "A single business-rule code (e.g. 'BR-CO-15', 'BR-DE-17', 'BR-IBAN-MOD97') or one raw Schematron/validator error line copied verbatim; the rule code is extracted from the line automatically.",
-        },
-      },
-      required: ["ruleOrError"],
-    },
-    annotations: {
-      title: "Explain an EN 16931 / XRechnung / Peppol Schematron error",
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
   },
-];
+};
+
+export const MCP_TOOLS_CATALOG: [
+  typeof validateInvoiceTool,
+  typeof mapAndCompileTool,
+  typeof explainSchematronTool,
+] = [validateInvoiceTool, mapAndCompileTool, explainSchematronTool];
 
 function repairHint(errors: ValidationIssue[], recommendedAction: string) {
   const missingOrInvalidFields = [];
@@ -264,7 +285,20 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
 
   if (method === "tools/call") {
     const toolName = String(body?.params?.name ?? "");
-    const args = (body?.params?.arguments ?? {}) as Record<string, any>;
+    const rawArgs = body?.params?.arguments;
+    let args: Record<string, any> = {};
+    if (typeof rawArgs === "string") {
+      try {
+        const parsedArgs = safeJsonParse(rawArgs);
+        if (parsedArgs && typeof parsedArgs === "object" && !Array.isArray(parsedArgs)) {
+          args = parsedArgs as Record<string, any>;
+        }
+      } catch {
+        args = {};
+      }
+    } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+      args = sanitizePlainValue(rawArgs) as Record<string, any>;
+    }
 
     const invalidParams = (message: string) => Response.json({
       jsonrpc: "2.0", id: rpcId, error: { code: -32602, message },
@@ -278,7 +312,10 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     });
 
     if (toolName === "explain_schematron_error") {
-      const ruleOrError = args.ruleOrError;
+      const ruleOrError =
+        args.ruleOrError !== undefined
+          ? args.ruleOrError
+          : args.rule_or_error ?? args.rule ?? args.code ?? args.error;
       if (typeof ruleOrError !== "string" || !ruleOrError.trim()) {
         return invalidParams("Expected 'ruleOrError' to be a non-empty string.");
       }
@@ -306,7 +343,10 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     }
 
     if (toolName === "validate_en16931_invoice") {
-      const raw = args.invoice;
+      const raw =
+        args.invoice !== undefined
+          ? args.invoice
+          : args.xml ?? args.payload ?? args.data ?? args.json;
       if (!isToolPayload(raw)) {
         return invalidParams("Expected 'invoice' to be an EN 16931 object or a UBL/CII XML string.");
       }
@@ -417,7 +457,11 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     }
 
     if (toolName === "map_and_compile_einvoice") {
-      if (!isToolPayload(args.input)) {
+      const rawInput =
+        args.input !== undefined
+          ? args.input
+          : args.invoice ?? args.payload ?? args.data ?? args.json;
+      if (!isToolPayload(rawInput)) {
         return invalidParams("Expected 'input' to be an object or non-empty string.");
       }
 
@@ -456,7 +500,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       const outputFormat: string = args.outputFormat ?? "all";
 
       if (args.isSample === true) funnel("sample_run");
-      const mapped = await mapMessyInputToEn16931(args.input, {
+      const mapped = await mapMessyInputToEn16931(rawInput, {
         profile,
         ai: deps.env.AI,
         allowAi: check.allowAi,

@@ -1,4 +1,11 @@
-import { invoiceNumberOf, issueDateOf, unixDate, unwrapInvoice } from "../engine/normalize";
+import {
+  invoiceNumberOf,
+  issueDateOf,
+  safeJsonParse,
+  sanitizePlainValue,
+  unixDate,
+  unwrapInvoice,
+} from "../engine/normalize";
 import {
   buyerEndpoint,
   DocumentAllowanceCharge,
@@ -80,15 +87,17 @@ function shopifyRate(value: unknown) {
 }
 
 const sellerKeys = [
-  "seller", "supplier", "vendor", "from",
+  "seller", "supplier", "vendor", "from", "merchant", "sender", "biller", "provider",
   "sellerName", "seller_name", "supplierName", "supplier_name", "vendorName", "vendor_name",
-  "merchantName", "merchant_name", "issuerName", "issuer_name", "issuer", "account_name",
-  "fromName", "from_name", "companyName", "company_name", "company",
+  "merchantName", "merchant_name", "issuerName", "issuer_name", "issuer", "accountName", "account_name",
+  "fromName", "from_name", "companyName", "company_name", "company", "businessName", "business_name",
+  "senderName", "sender_name", "billerName", "biller_name", "providerName", "provider_name",
 ];
 const buyerKeys = [
   "buyer", "customer", "client", "to",
   "buyerName", "buyer_name", "customerName", "customer_name", "clientName", "client_name",
   "recipientName", "recipient_name", "recipient", "billTo", "bill_to", "toName", "to_name",
+  "buyerCompany", "buyer_company", "customerCompany", "customer_company",
 ];
 
 function firstNonBlank(...values: unknown[]): string {
@@ -424,19 +433,38 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
  * Deterministic mapper for generic/custom ERP JSON or partial canonical EN16931Invoice JSON.
  */
 function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): EN16931Invoice {
-  const sellerSrc = obj.seller ?? obj.supplier ?? obj.vendor ?? obj.from ?? obj.issuer ?? obj.company ?? {};
-  const buyerSrc = obj.buyer ?? obj.customer ?? obj.client ?? obj.to ?? obj.recipient ?? obj.bill_to ?? {};
+  const sellerSrc =
+    obj.seller ?? obj.supplier ?? obj.vendor ?? obj.from ?? obj.issuer ?? obj.company ?? obj.merchant ?? obj.sender ?? {};
+  const buyerSrc = obj.buyer ?? obj.customer ?? obj.client ?? obj.to ?? obj.recipient ?? obj.bill_to ?? obj.billTo ?? {};
   const sellerAddr = sellerSrc.address ?? {};
   const buyerAddr = buyerSrc.address ?? {};
   const endpoint = buyerEndpoint(buyerSrc);
 
   const sellerCC = normalizeCountryCode(
-    sellerAddr.countryCode ?? sellerAddr.country ?? sellerSrc.country ?? obj.sellerCountry
+    sellerAddr.countryCode ??
+      sellerAddr.country_code ??
+      sellerAddr.country ??
+      sellerSrc.countryCode ??
+      sellerSrc.country_code ??
+      sellerSrc.country ??
+      obj.sellerCountry ??
+      obj.seller_country ??
+      obj.sellerCountryCode ??
+      obj.seller_country_code
   );
   const buyerCC = normalizeCountryCode(
-    buyerAddr.countryCode ?? buyerAddr.country ?? buyerSrc.country ?? obj.buyerCountry
+    buyerAddr.countryCode ??
+      buyerAddr.country_code ??
+      buyerAddr.country ??
+      buyerSrc.countryCode ??
+      buyerSrc.country_code ??
+      buyerSrc.country ??
+      obj.buyerCountry ??
+      obj.buyer_country ??
+      obj.buyerCountryCode ??
+      obj.buyer_country_code
   );
-  const defaultVat = numeric(obj.vatRate ?? obj.taxPercent ?? obj.tax_rate);
+  const defaultVat = numeric(obj.vatRate ?? obj.taxPercent ?? obj.tax_rate ?? obj.tax_percent ?? obj.vat_rate);
 
   const rawLines: any[] =
     obj.lines ?? obj.items ?? obj.lineItems ?? obj.line_items ?? obj.rows ?? [];
@@ -444,26 +472,27 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
   const lines: InvoiceLine[] = (Array.isArray(rawLines) ? rawLines : []).map((ln: any, idx: number) => {
     const qty = Number(ln.quantity ?? ln.qty ?? 1);
     const unitPrice = Number(ln.unitPrice ?? ln.unit_price ?? ln.price ?? ln.rate ?? 0);
-    const allowanceAmount = Number(ln.allowanceAmount ?? ln.discount ?? 0) || 0;
-    const chargeAmount = Number(ln.chargeAmount ?? ln.surcharge ?? 0) || 0;
-    const pct = numeric(ln.taxPercent ?? ln.vatRate ?? ln.tax_rate) ?? defaultVat;
-    const rawCat = String(ln.taxCategory ?? (pct === 0 ? "Z" : "S"))
+    const allowanceAmount = Number(ln.allowanceAmount ?? ln.allowance_amount ?? ln.discount ?? 0) || 0;
+    const chargeAmount = Number(ln.chargeAmount ?? ln.charge_amount ?? ln.surcharge ?? 0) || 0;
+    const pct = numeric(ln.taxPercent ?? ln.tax_percent ?? ln.vatRate ?? ln.vat_rate ?? ln.vat_percent ?? ln.tax_rate) ?? defaultVat;
+    const rawCat = String(ln.taxCategory ?? ln.tax_category ?? ln.vat_category ?? (pct === 0 ? "Z" : "S"))
       .trim()
       .toUpperCase() as TaxCategoryCode;
+    const rawNet = ln.lineNetAmount ?? ln.line_net_amount ?? ln.net_amount;
 
     return {
-      id: String(ln.id ?? idx + 1),
+      id: String(ln.id ?? ln.line_id ?? idx + 1),
       ...(ln.sellerItemId ? { sellerItemId: String(ln.sellerItemId) } : {}),
-      name: String(ln.name ?? ln.description ?? ln.title ?? `Item ${idx + 1}`).trim(),
+      name: String(ln.name ?? ln.item_name ?? ln.description ?? ln.title ?? `Item ${idx + 1}`).trim(),
       ...(ln.description && ln.name ? { description: String(ln.description) } : {}),
       quantity: Number.isFinite(qty) ? qty : 1,
-      unitCode: normalizeUnitCode(ln.unitCode ?? ln.unit ?? ln.uom ?? "C62"),
+      unitCode: normalizeUnitCode(ln.unitCode ?? ln.unit_code ?? ln.unit ?? ln.uom ?? "C62"),
       unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
       ...(allowanceAmount > 0 ? { allowanceAmount } : {}),
       ...(chargeAmount > 0 ? { chargeAmount } : {}),
       lineNetAmount:
-        ln.lineNetAmount !== undefined && Number.isFinite(Number(ln.lineNetAmount))
-          ? Number(ln.lineNetAmount)
+        rawNet !== undefined && Number.isFinite(Number(rawNet))
+          ? Number(rawNet)
           : round2(qty * unitPrice - allowanceAmount + chargeAmount),
       taxCategory: rawCat,
       taxPercent: rawCat === "S" ? pct : 0,
@@ -472,8 +501,13 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
 
   const iban = obj.payment?.iban ?? obj.iban ?? sellerSrc.iban;
   const meansCode = String(
-    obj.payment?.meansCode ?? obj.paymentMeansCode ?? (iban ? "58" : "30")
+    obj.payment?.meansCode ?? obj.payment?.means_code ?? obj.paymentMeansCode ?? (iban ? "58" : "30")
   ).trim();
+  const rawCurrency = obj.currencyCode ?? obj.currency_code ?? obj.currency;
+  const resolvedCurrency =
+    rawCurrency && typeof rawCurrency === "object"
+      ? (rawCurrency as Record<string, unknown>).code ?? "EUR"
+      : rawCurrency ?? "EUR";
 
   const candidate: EN16931Invoice = {
     profile: (obj.profile as InvoiceProfile) ?? profile,
@@ -483,7 +517,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
     ...(obj.actualDeliveryDate ? { actualDeliveryDate: String(obj.actualDeliveryDate).trim() } : {}),
     ...(obj.dueDate || obj.due_date ? { dueDate: toIsoDate(obj.dueDate ?? obj.due_date) } : {}),
     typeCode: (String(obj.typeCode ?? obj.type_code ?? "380") as InvoiceTypeCode) || "380",
-    currencyCode: String(obj.currencyCode ?? obj.currency ?? "EUR").trim().toUpperCase(),
+    currencyCode: String(resolvedCurrency).trim().toUpperCase(),
     ...(obj.buyerReference ?? obj.buyer_reference ?? obj.leitwegId ?? obj.leitweg_id
       ? {
           buyerReference: String(
@@ -511,9 +545,9 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
               : {}),
           }
         : {}),
-      ...(sellerSrc.vatId ?? sellerSrc.vat_id ?? obj.sellerVatId
+      ...(sellerSrc.vatId ?? sellerSrc.vat_id ?? obj.sellerVatId ?? obj.seller_vat_id ?? obj.seller_vat
         ? {
-            vatId: String(sellerSrc.vatId ?? sellerSrc.vat_id ?? obj.sellerVatId)
+            vatId: String(sellerSrc.vatId ?? sellerSrc.vat_id ?? obj.sellerVatId ?? obj.seller_vat_id ?? obj.seller_vat)
               .replace(/\s+/g, "")
               .toUpperCase(),
           }
@@ -574,9 +608,9 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
               : {}),
           }
         : {}),
-      ...(buyerSrc.vatId ?? buyerSrc.vat_id ?? obj.buyerVatId
+      ...(buyerSrc.vatId ?? buyerSrc.vat_id ?? obj.buyerVatId ?? obj.buyer_vat_id ?? obj.buyer_vat
         ? {
-            vatId: String(buyerSrc.vatId ?? buyerSrc.vat_id ?? obj.buyerVatId)
+            vatId: String(buyerSrc.vatId ?? buyerSrc.vat_id ?? obj.buyerVatId ?? obj.buyer_vat_id ?? obj.buyer_vat)
               .replace(/\s+/g, "")
               .toUpperCase(),
           }
@@ -689,13 +723,13 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
   });
 
   const first = records[0];
-  const sellerCC = normalizeCountryCode(first.seller_country);
-  const buyerCC = normalizeCountryCode(first.buyer_country);
+  const sellerCC = normalizeCountryCode(first.seller_country || first.seller_country_code);
+  const buyerCC = normalizeCountryCode(first.buyer_country || first.buyer_country_code);
 
   const lines: InvoiceLine[] = records.map((rec, idx) => {
     const qty = Number(rec.quantity || rec.qty || 1) || 1;
     const price = Number(rec.unit_price || rec.price || 0) || 0;
-    const pct = numeric(rec.vat_rate || rec.tax_percent);
+    const pct = numeric(rec.vat_rate || rec.tax_percent || rec.tax_rate);
     return {
       id: String(idx + 1),
       name: rec.item_name || rec.description || rec.item || `Item ${idx + 1}`,
@@ -711,17 +745,19 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
   const iban = first.iban || first.seller_iban;
   return recalculateInvoiceTotals({
     profile,
-    invoiceNumber: first.invoice_number || first.invoice_id || "",
-    issueDate: toIsoDate(first.issue_date || first.date),
+    invoiceNumber: invoiceNumberOf(first),
+    issueDate: toIsoDate(issueDateOf(first)),
     ...(first.due_date ? { dueDate: toIsoDate(first.due_date) } : {}),
     typeCode: "380",
-    currencyCode: (first.currency || "EUR").toUpperCase(),
+    currencyCode: (first.currency_code || first.currency || "EUR").toUpperCase(),
     ...(first.buyer_reference || first.leitweg_id
       ? { buyerReference: first.buyer_reference || first.leitweg_id }
       : {}),
     seller: {
       name: partyName(first, sellerHeaders),
-      ...(first.seller_vat ? { vatId: first.seller_vat.replace(/\s+/g, "").toUpperCase() } : {}),
+      ...(first.seller_vat || first.seller_vat_id
+        ? { vatId: (first.seller_vat || first.seller_vat_id).replace(/\s+/g, "").toUpperCase() }
+        : {}),
       address: {
         ...(first.seller_street ? { line1: first.seller_street } : {}),
         ...(first.seller_city ? { city: first.seller_city } : {}),
@@ -731,7 +767,9 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
     },
     buyer: {
       name: partyName(first, buyerHeaders),
-      ...(first.buyer_vat ? { vatId: first.buyer_vat.replace(/\s+/g, "").toUpperCase() } : {}),
+      ...(first.buyer_vat || first.buyer_vat_id
+        ? { vatId: (first.buyer_vat || first.buyer_vat_id).replace(/\s+/g, "").toUpperCase() }
+        : {}),
       address: {
         ...(first.buyer_street ? { line1: first.buyer_street } : {}),
         ...(first.buyer_city ? { city: first.buyer_city } : {}),
@@ -760,9 +798,15 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
  * Deterministic heuristic plain-text extractor fallback when Workers AI is offline or token-capped.
  */
 function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931Invoice {
-  const invMatch = /(?:invoice|facture|rechnung)\s*(?:#|no\.?|number|nr\.?)?\s*[:#-]?\s*([A-Z0-9][A-Z0-9_-]{2,30})/i.exec(
-    text
-  );
+  const invMatch =
+    /(?:invoice|facture|rechnung(?:snummer)?)\s*(?:(?:#|id|no\.?|n°|number|nr\.?)\s*[:#=-]?|[:#=-])\s*([A-Z0-9][A-Z0-9/_-]{0,30})/i.exec(
+      text
+    );
+  const invCandidate = invMatch?.[1]?.trim() ?? "";
+  const invoiceNumber =
+    invCandidate && !/^(?:from|to|for|date|total|amount|seller|buyer|due)$/i.test(invCandidate)
+      ? invCandidate
+      : "";
   const dateMatch = /(\d{4}-\d{2}-\d{2}|\d{2}[./]\d{2}[./]\d{4})/.exec(text);
   const ccyMatch = /\b(EUR|USD|GBP|CHF|SEK|PLN|NOK|DKK)\b/i.exec(text);
   const vatMatches = Array.from(
@@ -825,7 +869,7 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
 
   return recalculateInvoiceTotals({
     profile,
-    invoiceNumber: invMatch ? invMatch[1] : "",
+    invoiceNumber,
     issueDate: toIsoDate(dateMatch?.[1]),
     typeCode: "380",
     currencyCode: ccyMatch ? ccyMatch[1].toUpperCase() : "EUR",
@@ -1049,17 +1093,27 @@ export async function mapMessyInputToEn16931(
   let parsedJson: Record<string, any> | null = null;
   if (typeof rawInput === "string") {
     rawString = rawInput.trim();
-    if (rawString.startsWith("{") || rawString.startsWith("[")) {
+    if (
+      rawString.startsWith("{") ||
+      rawString.startsWith("[") ||
+      rawString.startsWith("```") ||
+      rawString.startsWith('"')
+    ) {
       try {
-        const j = JSON.parse(rawString);
-        parsedJson = Array.isArray(j) ? { lines: j } : j;
+        const j = safeJsonParse(rawString);
+        if (Array.isArray(j)) {
+          parsedJson = { lines: j };
+        } else if (j && typeof j === "object") {
+          parsedJson = j as Record<string, any>;
+        }
       } catch {
         parsedJson = null;
       }
     }
   } else if (rawInput && typeof rawInput === "object") {
-    parsedJson = Array.isArray(rawInput) ? { lines: rawInput } : (rawInput as Record<string, any>);
-    rawString = JSON.stringify(rawInput);
+    const clean = sanitizePlainValue(rawInput);
+    parsedJson = Array.isArray(clean) ? { lines: clean } : (clean as Record<string, any>);
+    rawString = JSON.stringify(clean);
   }
 
   // Detect input archetype
