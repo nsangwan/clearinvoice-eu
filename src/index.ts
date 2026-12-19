@@ -76,6 +76,15 @@ import {
   readSessionCookie,
 } from "./integrations/freshbooks";
 import { renderFreshBooksIntegrationPage } from "./ui/freshbooks";
+import {
+  CLOCKIFY_ICON_SVG,
+  CLOCKIFY_PUBLIC_ASSET_HEADERS,
+  SAMPLE_CLOCKIFY_GERMAN_AGENCY_INVOICE,
+  buildClockifyManifest,
+  handleClockifyInvoices,
+  handleClockifyLifecycle,
+} from "./integrations/clockify";
+import { renderClockifySidebarPage } from "./ui/clockify-sidebar";
 import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
 import { CLEARINVOICE_ICON_PATH, CLEARINVOICE_ICON_SVG } from "./ui/icon";
 
@@ -192,6 +201,7 @@ function canonicalJsonValue(value: unknown): string {
 const BUILTIN_SAMPLE_JSON_CANONICAL = new Set<string>([
   canonicalJsonValue(SAMPLE_STRIPE_INVOICE_JSON),
   canonicalJsonValue(SAMPLE_SHOPIFY_B2B_ORDER_JSON),
+  canonicalJsonValue(SAMPLE_CLOCKIFY_GERMAN_AGENCY_INVOICE),
 ]);
 const BUILTIN_SAMPLE_XML_TRIMMED = SAMPLE_BROKEN_XRECHNUNG_XML.trim();
 const BUILTIN_SAMPLE_INVOICE_PAIRS: ReadonlyArray<readonly [string, string]> = [
@@ -199,6 +209,7 @@ const BUILTIN_SAMPLE_INVOICE_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["#B2B-2026-419", "RheinWerk Industrietechnik GmbH"],
   ["B2B-2026-419", "RheinWerk Industrietechnik GmbH"],
   ["XR-2026-BROKEN-07", "Spreebogen Digital Solutions GmbH"],
+  ["CLK-2026-0148", "Nordstern Digitalberatung GmbH"],
 ];
 
 function isVerifiedBuiltinSample(
@@ -403,6 +414,42 @@ const routes = {
       }
       if (method === "POST" && pathname === "/api/integrations/freshbooks/convert") {
         return handleFreshBooksConvert(request, env);
+      }
+
+      // 1A-CLK. CAKE.com / Clockify Marketplace Add-on Endpoints
+      if (method === "GET" && (pathname === "/clockify/manifest.json" || pathname === "/clockify/manifest")) {
+        return Response.json(buildClockifyManifest(), {
+          status: 200,
+          headers: CLOCKIFY_PUBLIC_ASSET_HEADERS,
+        });
+      }
+      if (method === "GET" && pathname === "/clockify/icon.svg") {
+        return new Response(CLOCKIFY_ICON_SVG, {
+          status: 200,
+          headers: {
+            "Content-Type": "image/svg+xml; charset=utf-8",
+            ...CLOCKIFY_PUBLIC_ASSET_HEADERS,
+          },
+        });
+      }
+      if (method === "POST" && pathname === "/clockify/lifecycle/installed") {
+        return withCors(await handleClockifyLifecycle(request, ctx, "INSTALLED"));
+      }
+      if (method === "POST" && pathname === "/clockify/lifecycle/deleted") {
+        return withCors(await handleClockifyLifecycle(request, ctx, "DELETED"));
+      }
+      if (method === "POST" && pathname === "/api/v1/clockify/invoices") {
+        return withCors(await handleClockifyInvoices(request));
+      }
+      if (method === "GET" && pathname === "/clockify/sidebar") {
+        const resp = htmlResponse(renderClockifySidebarPage(url.origin));
+        resp.headers.set(
+          "Content-Security-Policy",
+          "frame-ancestors https://*.clockify.me https://app.clockify.me https://*.cake.com 'self'"
+        );
+        resp.headers.set("Cache-Control", "no-store");
+        resp.headers.delete("X-Frame-Options");
+        return resp;
       }
 
       // 1A. Brand icon (MCP Registry `icons`, directories, favicon)
