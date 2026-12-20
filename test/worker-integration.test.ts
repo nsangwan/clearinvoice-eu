@@ -41,8 +41,8 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     }
   });
 
-  it("31. serves GET /api/health with standards metadata", async () => {
-    const res = await exports.default.fetch("https://clearinvoice.example/api/health");
+  it.each(["/api/health", "/health"])("31. serves GET %s with standards metadata", async path => {
+    const res = await exports.default.fetch("https://clearinvoice.example" + path);
     expect(res.status).toBe(200);
     const data = (await res.json()) as any;
     expect(data.status).toBe("ok");

@@ -530,7 +530,7 @@ const routes = {
       }
 
       // 2. Health & Built-in Samples
-      if (method === "GET" && pathname === "/api/health") {
+      if (method === "GET" && (pathname === "/api/health" || pathname === "/health")) {
         return withCors(
           Response.json({
             status: "ok",
