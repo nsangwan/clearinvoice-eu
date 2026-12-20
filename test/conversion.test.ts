@@ -63,6 +63,7 @@ describe("BR-CO-15 deterministic rounding & reconciliation on /api/v1/map", () =
     expect(valRes.status).toBe(200);
     const valJson = (await valRes.json()) as any;
     expect(valJson.validation.valid).toBe(false);
+    expect(valJson.repairHint.recommendedAction).toContain("118.98 with current VAT");
     expect(valJson.validation.errors.map((e: any) => e.ruleId)).toEqual(
       expect.arrayContaining(["BR-CO-15", "BR-CO-17"])
     );
@@ -163,6 +164,7 @@ describe("BR-CO-15 deterministic rounding & reconciliation on /api/v1/map", () =
       ctx
     );
     const valJson = (await valRes.json()) as any;
+    expect(valJson.repairHint.recommendedAction).toContain("1190.04 with current VAT");
     expect(valJson.validation.errors.map((e: any) => e.ruleId)).toContain("BR-CO-15");
   });
 });
@@ -485,6 +487,7 @@ describe("/api/v1/compile and /api/v1/validate alias normalization, recalculateT
     );
     expect(strictRes.status).toBe(422);
     const strictJson = (await strictRes.json()) as any;
+    expect(strictJson.repairHint.recommendedAction).toContain("invoice.totals.taxInclusiveAmount");
     expect(strictJson.validation.errors.map((e: any) => e.ruleId)).toContain("BR-CO-15");
 
     const repairedRes = await worker.fetch(
@@ -513,6 +516,7 @@ describe("/api/v1/compile and /api/v1/validate alias normalization, recalculateT
     expect(directVal.status).toBe(200);
     const directValJson = (await directVal.json()) as any;
     expect(directValJson.validation.valid).toBe(true);
+    expect(directValJson.repairHint).toBeUndefined();
     expect(directValJson.invoice.recalculateTotals).toBeUndefined();
     expect(directValJson.invoice.isSample).toBeUndefined();
 
@@ -587,4 +591,15 @@ it("maps direct ERP fields and points to a genuinely absent seller without echoi
   expect(invoice.seller.name).toBe("");
   expect(repairHint.recommendedAction).toContain("input.seller.name");
   expect(JSON.stringify(repairHint)).not.toContain("private-ref");
+});
+
+it.each([{}, { invoice: { lines: [] } }])("guides missing invoice identities on validate %j", async body => {
+  const res = await worker.fetch(jsonReq("/api/v1/validate", body, { "CF-Connecting-IP": "198.51.100.204" }), env, ctx);
+  expect(res.status).toBe("invoice" in body ? 200 : 400);
+  const { repairHint } = await res.json() as any;
+  expect(repairHint).toMatchObject({
+    checkoutUrl: env.POLAR_CHECKOUT_URL, setupUrl: origin + "/setup",
+    recommendedAction: expect.stringContaining("invoice.invoiceNumber (BT-1)"),
+  });
+  expect(repairHint.recommendedAction).toContain("invoice.seller.name (BT-27)");
 });

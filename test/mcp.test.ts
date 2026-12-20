@@ -725,6 +725,7 @@ describe.each([[validate, "invoice"], [map, "input"]])("%s repair guidance", (na
   });
 
   it.each([
+    { header: { "BT-1": "REAL" }, seller: { "BT-27": "Real Co" } },
     { header: { invoice_number: "REAL" }, supplier: { party: { name: "Real Co" } } },
     { "invoice.number": "REAL", "vendor.name": "Real Co" },
     { id: "REAL", vendor: { legal_entity: { registration_name: "Real Co" } } },

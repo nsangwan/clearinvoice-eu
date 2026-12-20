@@ -118,6 +118,7 @@ export function unwrapInvoice(source: Fields): Fields {
   return current;
 }
 
+const invoiceNumberCodes = ["BT-1", "bt1", "BT1", "bt_1", "bt-1", "BT_1"] as const;
 const invoiceNumberKeys = [
   "invoiceNumber", "invoice_number", "invoiceNo", "invoice_no",
   "invNumber", "inv_number", "invNo", "inv_no",
@@ -129,7 +130,7 @@ const invoiceNumberKeys = [
   "receiptNumber", "receipt_number",
   "facture_number", "factureNumber", "factureNo", "facture_no", "numero_facture", "numeroFacture",
   "rechnungsnummer", "Rechnungsnummer", "rechnung_nr", "rechnungs_nr", "rechnungNr", "rechnungsNr",
-  "invoiceRef", "invoice_ref", "BT-1", "bt1", "BT1", "bt_1", "bt-1", "BT_1",
+  "invoiceRef", "invoice_ref", ...invoiceNumberCodes,
   "invoice_id", "invoiceId", "number", "invoice.number", "invoice.invoiceNumber",
 ] as const;
 
@@ -140,7 +141,7 @@ export function invoiceNumberOf(source: Fields) {
   }
   const header = source.header;
   if (isObject(header)) {
-    for (const key of ["invoiceNumber", "invoice_number", "number"]) {
+    for (const key of ["invoiceNumber", "invoice_number", "number", ...invoiceNumberCodes]) {
       const value = identifier(header[key]);
       if (value !== undefined) return value;
     }

@@ -4,6 +4,11 @@ import registry from "../server.json";
 
 export const SETUP_URL = `${registry.websiteUrl}/setup`;
 
+export function invoiceRepairHint(env: Env, errors: ValidationIssue[]) {
+  return repairHint(env, "invoice", errors,
+    "Apply the fixSuggestion for each validation.errors entry in the source invoice and resubmit.");
+}
+
 // Validator messages can quote untrusted line IDs, tax codes or payment details.
 // Only use engine-defined rule metadata and paths in the public summary.
 export function repairHint(

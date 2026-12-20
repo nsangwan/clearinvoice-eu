@@ -1,4 +1,4 @@
-import { repairHint } from "./repair";
+import { repairHint, invoiceRepairHint } from "./repair";
 import { invoiceNumberOf, normalizeInvoiceAliases } from "./engine/normalize";
 import {
   EN16931Invoice,
@@ -937,7 +937,10 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
           if (!rawTarget) {
             return withCors(
               Response.json(
-                { error: "BAD_REQUEST", message: "Provide 'invoice' (JSON or XML) or 'xml'." },
+                {
+                  error: "BAD_REQUEST", message: "Provide 'invoice' (JSON or XML) or 'xml'.",
+                  repairHint: repairHint(env, "invoice", [], "Pass an invoice object under invoice or a UBL or CII document under xml."),
+                },
                 { status: 400, headers: quotaHeaders }
               )
             );
@@ -993,6 +996,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
                   format: rt.format,
                   invoice: finalInv,
                   validation: finalRep,
+                  ...(!finalRep.valid && { repairHint: invoiceRepairHint(env, finalRep.errors) }),
                   quota: check.snapshot,
                 },
                 { headers: quotaHeaders }
@@ -1036,7 +1040,11 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
           }
           return withCors(
             Response.json(
-              { invoice: inv, validation, ...(normalizedKeys.length && { normalizedKeys }), quota: check.snapshot },
+              {
+                invoice: inv, validation, ...(normalizedKeys.length && { normalizedKeys }),
+                ...(!validation.valid && { repairHint: invoiceRepairHint(env, validation.errors) }),
+                quota: check.snapshot,
+              },
               { headers: quotaHeaders }
             )
           );
@@ -1204,7 +1212,10 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
           if (!rawTarget) {
             return withCors(
               Response.json(
-                { error: "BAD_REQUEST", message: "Provide 'invoice' to compile." },
+                {
+                  error: "BAD_REQUEST", message: "Provide 'invoice' to compile.",
+                  repairHint: repairHint(env, "invoice", [], "Pass the invoice object under invoice."),
+                },
                 { status: 400, headers: quotaHeaders }
               )
             );
@@ -1255,6 +1266,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
                   error: "EN16931_VALIDATION_FAILED",
                   message: `Refusing to compile invalid ${targetProfile} invoice (${validation.errors.length} rule violation(s)). Fix the reported errors or set allowInvalidDraft: true for inspection.`,
                   validation,
+                  repairHint: invoiceRepairHint(env, validation.errors),
                   quota: check.snapshot,
                 },
                 { status: 422, headers: quotaHeaders }
