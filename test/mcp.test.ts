@@ -93,8 +93,8 @@ describe.each([validate, map])("%s", name => {
     expect(events).toContainEqual(expect.objectContaining({ kind: "friction", rule: report.errors[0].ruleId }));
     const { missingOrInvalidFields, recommendedAction } = data.repairHint;
     expect(missingOrInvalidFields).toHaveLength(5);
-    expect(missingOrInvalidFields).toContainEqual({ ruleId: "BR-02", btCode: "BT-1", message: expect.any(String) });
-    expect(missingOrInvalidFields).toContainEqual({ ruleId: "BR-06", btCode: "BT-27", message: expect.any(String) });
+    expect(missingOrInvalidFields).toContainEqual({ ruleId: "BR-02", btCode: "BT-1", fieldPath: name === validate ? "invoice.invoiceNumber" : "input.invoiceNumber", message: expect.any(String) });
+    expect(missingOrInvalidFields).toContainEqual({ ruleId: "BR-06", btCode: "BT-27", fieldPath: name === validate ? "invoice.seller.name" : "input.seller.name", message: expect.any(String) });
     expect(recommendedAction).toContain('{"invoiceNumber":"INV-1","seller":{"name":"Example SAS"}}');
     expect(recommendedAction).toContain(map);
     expect(recommendedAction).toContain("humanInputGaps");
@@ -122,7 +122,7 @@ it("summarizes a repeated rule and business term once while preserving both line
   const { data } = await call(validate, { invoice });
   expect(data.report.errors.filter((e: { ruleId: string }) => e.ruleId === "BR-25")).toHaveLength(2);
   expect(data.repairHint.missingOrInvalidFields).toEqual([
-    { ruleId: "BR-25", btCode: "BT-153", message: data.report.errors[0].message },
+    { ruleId: "BR-25", btCode: "BT-153", fieldPath: "invoice.lines[0].name", message: expect.stringContaining("invoice.lines[0].name") },
   ]);
 });
 
@@ -709,4 +709,68 @@ describe("MCP friction hardening & defensive normalization", () => {
     });
     expect(mapRetry.data.validation.valid).toBe(true);
   });
+});
+
+describe.each([[validate, "invoice"], [map, "input"]])("%s repair guidance", (name, key) => {
+  it.each([{}, { [key]: {} }, { [key]: " {} " }])("rejects empty probes %j before metering", async args => {
+    const { error, events, meterCalls } = await call(name, args);
+    expect(error.code).toBe(-32602);
+    expect(error.data.repairHint).toMatchObject({
+      checkoutUrl: env.POLAR_CHECKOUT_URL, setupUrl: "https://clearinvoice.pistacks.com/setup",
+      recommendedAction: expect.stringContaining(key + ".seller.name"),
+    });
+    expect(error.data.repairHint.recommendedAction).toContain(key + ".invoiceNumber");
+    expect(meterCalls).toBe(0);
+    expect(events).toEqual([]);
+  });
+
+  it.each([
+    { header: { invoice_number: "REAL" }, supplier: { party: { name: "Real Co" } } },
+    { "invoice.number": "REAL", "vendor.name": "Real Co" },
+    { id: "REAL", vendor: { legal_entity: { registration_name: "Real Co" } } },
+  ])("reads real identities through nested JSON wrappers %j", async fields => {
+    const input = { body: { payload: JSON.stringify({ document: { data: fields } }) } };
+    const { data } = await call(name, { [key]: input, outputFormat: "ubl" });
+    const rules = (data.report ?? data.validation).errors.map((e: any) => e.ruleId);
+    expect(rules).not.toContain("BR-02");
+    expect(rules).not.toContain("BR-06");
+    if (name === map) expect(data.invoice).toMatchObject({ invoiceNumber: "REAL", seller: { name: "Real Co" } });
+  });
+
+  it("does not use Stripe resource IDs, buyer terms or prototype properties for identity", async () => {
+    const input = JSON.parse('{"id":"in_private","seller":{"BT-44":"Buyer","__proto__":{"name":"Fake"}},"constructor":{"prototype":{"invoiceNumber":"Fake"}}}');
+    const { data } = await call(name, { [key]: input, outputFormat: "ubl" });
+    expect((data.report ?? data.validation).errors.map((e: any) => e.ruleId)).toEqual(expect.arrayContaining(["BR-02", "BR-06"]));
+    expect(JSON.stringify(data.repairHint)).not.toContain("in_private");
+    expect({}).not.toHaveProperty("invoiceNumber");
+  });
+});
+
+it("limits nested decoding and keeps canonical identity ahead of aliases", async () => {
+  const identity = { invoiceNumber: "Original", seller: { name: "Original Co" } };
+  const { data } = await call(map, { outputFormat: "ubl", input: {
+    ...identity, header: { number: "Wrong" }, "seller.name": "Wrong", document: { number: "Wrong" },
+  } });
+  expect(data.invoice).toMatchObject(identity);
+  const deep = await call(validate, { invoice: { body: { body: { body: { body: { body: identity } } } } } });
+  expect(deep.data.report.errors.map((e: any) => e.ruleId)).toContain("BR-02");
+});
+
+it("keeps caller identifiers out of hints and telemetry, including parse errors", async () => {
+  const invoice = structuredClone(MCP_TOOLS_CATALOG[0].inputSchema.examples[0].invoice);
+  invoice.lines[0].id = "private-line-id";
+  invoice.lines[0].name = "";
+  for (const payload of [invoice, '{"private-line-id":']) {
+    const { data, events } = await call(validate, { invoice: payload });
+    expect(JSON.stringify([data.repairHint, events])).not.toContain("private-line-id");
+  }
+});
+
+it("reports a one-cent gross mismatch without overriding supplied totals", async () => {
+  const invoice = structuredClone(MCP_TOOLS_CATALOG[0].inputSchema.examples[0].invoice);
+  invoice.totals.taxInclusiveAmount += 0.01;
+  const { data } = await call(validate, { invoice });
+  expect(data.report.valid).toBe(false);
+  expect(data.repairHint.recommendedAction).toContain("invoice.totals.taxInclusiveAmount");
+  expect(data.repairHint.recommendedAction).toContain("120.00 with current VAT");
 });

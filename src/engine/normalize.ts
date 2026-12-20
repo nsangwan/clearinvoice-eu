@@ -5,7 +5,6 @@ const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const WRAPPER_KEYS = ["invoice", "input", "payload", "data", "json", "document", "body"] as const;
 const TOP_LEVEL_INVOICE_KEYS = [
   "seller", "buyer", "lines", "line_items", "lineItems", "items",
-  "seller_name", "sellerName", "buyer_name", "buyerName", "BT-27", "bt27",
 ] as const;
 const MAX_JSON_DEPTH = 64;
 const MAX_JSON_CHARS = 512_000;
@@ -98,41 +97,62 @@ export function parseJsonObjectString(value: unknown): Fields | undefined {
 }
 
 export function unwrapInvoice(source: Fields): Fields {
-  const clean = sanitizePlainValue(source);
-  if (
-    invoiceNumberOf({ ...clean, id: undefined }) ||
-    TOP_LEVEL_INVOICE_KEYS.some((key) => clean[key] !== undefined)
-  ) {
-    return clean;
+  let current = sanitizePlainValue(source);
+  // Bound repeated decoding independently of JSON depth (each layer may be a string).
+  for (let depth = 0; depth < 4; depth++) {
+    // Even blank fields mark a record. Never replace it with a nested document.
+    if (invoiceNumberKeys.some(key => Object.hasOwn(current, key)) ||
+        sellerAliases.some(key => Object.hasOwn(current, key)) ||
+        buyerAliases.some(key => Object.hasOwn(current, key)) ||
+        (isObject(current.header) && invoiceNumberOf(current)) ||
+        TOP_LEVEL_INVOICE_KEYS.some(key => current[key] !== undefined)) break;
+    let next: Fields | undefined;
+    for (const key of WRAPPER_KEYS) {
+      const value = current[key];
+      next = isObject(value) ? value : parseJsonObjectString(value);
+      if (next) break;
+    }
+    if (!next) break;
+    current = next;
   }
-  for (const key of WRAPPER_KEYS) {
-    const candidate = clean[key];
-    if (isObject(candidate)) return candidate;
-    const parsed = parseJsonObjectString(candidate);
-    if (parsed) return parsed;
-  }
-  return clean;
+  return current;
 }
 
+const invoiceNumberKeys = [
+  "invoiceNumber", "invoice_number", "invoiceNo", "invoice_no",
+  "invNumber", "inv_number", "invNo", "inv_no",
+  "invoiceNum", "invoice_num", "invNum", "inv_num",
+  "invoiceCode", "invoice_code",
+  "documentNumber", "document_number", "docNumber", "doc_number",
+  "documentId", "document_id", "docId", "doc_id",
+  "billNumber", "bill_number", "billId", "bill_id",
+  "receiptNumber", "receipt_number",
+  "facture_number", "factureNumber", "factureNo", "facture_no", "numero_facture", "numeroFacture",
+  "rechnungsnummer", "Rechnungsnummer", "rechnung_nr", "rechnungs_nr", "rechnungNr", "rechnungsNr",
+  "invoiceRef", "invoice_ref", "BT-1", "bt1", "BT1", "bt_1", "bt-1", "BT_1",
+  "invoice_id", "invoiceId", "number", "invoice.number", "invoice.invoiceNumber",
+] as const;
+
 export function invoiceNumberOf(source: Fields) {
-  for (const key of [
-    "invoiceNumber", "invoice_number", "invoiceNo", "invoice_no",
-    "invNumber", "inv_number", "invNo", "inv_no",
-    "invoiceNum", "invoice_num", "invNum", "inv_num",
-    "invoiceCode", "invoice_code",
-    "documentNumber", "document_number", "docNumber", "doc_number",
-    "documentId", "document_id", "docId", "doc_id",
-    "billNumber", "bill_number", "billId", "bill_id",
-    "receiptNumber", "receipt_number",
-    "facture_number", "factureNumber", "factureNo", "facture_no", "numero_facture", "numeroFacture",
-    "rechnungsnummer", "Rechnungsnummer", "rechnung_nr", "rechnungs_nr", "rechnungNr", "rechnungsNr",
-    "invoiceRef", "invoice_ref", "BT-1", "bt1", "BT1", "bt_1", "bt-1", "BT_1",
-    "invoice_id", "invoiceId", "number", "id", "reference",
-  ]) {
+  for (const key of invoiceNumberKeys) {
     const value = identifier(source[key]);
     if (value !== undefined) return value;
   }
-  return "";
+  const header = source.header;
+  if (isObject(header)) {
+    for (const key of ["invoiceNumber", "invoice_number", "number"]) {
+      const value = identifier(header[key]);
+      if (value !== undefined) return value;
+    }
+  }
+  // A Stripe resource ID or an outer envelope ID is not a seller invoice number.
+  if (source.object !== "invoice" && !(isObject(source.lines) && source.lines.object === "list") &&
+      !/^in_/.test(nonblank(source.id) ?? "") &&
+      !WRAPPER_KEYS.some(key => source[key] !== undefined)) {
+    const id = identifier(source.id);
+    if (id) return id;
+  }
+  return identifier(source.reference) ?? "";
 }
 
 export function unixDate(value: number) {
@@ -150,6 +170,7 @@ export function issueDateOf(source: Fields) {
 }
 
 const sellerAliases = [
+  "seller.name", "supplier.name", "vendor.name",
   "seller_name", "sellerName", "seller_legal_name", "sellerLegalName",
   "supplier_name", "supplierName", "supplier_legal_name", "supplierLegalName",
   "vendor_name", "vendorName",
@@ -176,15 +197,18 @@ const partyNameFields = [
   "registrationName", "registration_name", "tradingName", "trading_name",
   "businessName", "business_name", "organization", "org_name",
   "displayName", "display_name", "fullName", "full_name",
-  "BT-27", "bt27", "BT-44", "bt44",
 ] as const;
 
-function extractPartyName(candidate: unknown): string | undefined {
+export function extractPartyName(candidate: unknown, role: "seller" | "buyer"): string | undefined {
   if (typeof candidate === "string") return nonblank(candidate);
   if (!isObject(candidate)) return undefined;
-  for (const field of partyNameFields) {
-    const value = nonblank(candidate[field]);
-    if (value) return value;
+  const codes = role === "seller" ? ["BT-27", "bt27"] : ["BT-44", "bt44"];
+  for (const party of [candidate, candidate.party, candidate.legalEntity, candidate.legal_entity]) {
+    if (!isObject(party)) continue;
+    for (const field of [...partyNameFields, ...codes]) {
+      const value = nonblank(party[field]);
+      if (value) return value;
+    }
   }
   return undefined;
 }
@@ -228,7 +252,7 @@ export function normalizeInvoiceAliases(raw: unknown) {
 
   // Stripe resource identifiers are not display numbers or customer names.
   const stripe = source.object === "invoice" || /^in_/.test(nonblank(source.id) ?? "");
-  const number = invoiceNumberOf(stripe ? { ...source, id: undefined } : source);
+  const number = invoiceNumberOf(source);
   if (number && !identifier(source.invoiceNumber)) keys.add("invoiceNumber");
   if (number || source.invoiceNumber != null) invoice.invoiceNumber = number;
   if (!nonblank(source.issueDate)) {
@@ -250,7 +274,7 @@ export function normalizeInvoiceAliases(raw: unknown) {
       for (const key of [role, ...names]) {
         const candidate = source[key];
         if (stripe && key === "customer" && typeof candidate === "string" && candidate.startsWith("cus_")) continue;
-        const name = extractPartyName(candidate);
+        const name = extractPartyName(candidate, role);
         if (!name) continue;
         invoice[role] = { ...(isObject(candidate) ? candidate : {}), ...(isObject(party) ? party : {}), name };
         keys.add(role + ".name");

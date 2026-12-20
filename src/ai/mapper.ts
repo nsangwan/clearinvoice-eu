@@ -1,4 +1,5 @@
 import {
+  extractPartyName,
   invoiceNumberOf,
   issueDateOf,
   safeJsonParse,
@@ -89,6 +90,7 @@ function shopifyRate(value: unknown) {
 const sellerKeys = [
   "seller", "supplier", "vendor", "from", "merchant", "sender", "biller", "provider",
   "vendeur", "verkaeufer", "verkäufer",
+  "seller.name", "supplier.name", "vendor.name",
   "sellerName", "seller_name", "sellerLegalName", "seller_legal_name",
   "supplierName", "supplier_name", "supplierLegalName", "supplier_legal_name",
   "vendorName", "vendor_name",
@@ -114,19 +116,9 @@ function firstNonBlank(...values: unknown[]): string {
   return "";
 }
 
-function partyName(source: Record<string, any>, keys: string[]): string {
+function partyName(source: Record<string, any>, keys: string[], role: "seller" | "buyer"): string {
   for (const key of keys) {
-    const party = source[key];
-    const name = firstNonBlank(
-      party, party?.name, party?.legalName, party?.legal_name, party?.companyName,
-      party?.company_name, party?.registrationName, party?.registration_name,
-      party?.tradingName, party?.trading_name,
-      party?.businessName, party?.business_name,
-      party?.organization, party?.org_name,
-      party?.displayName, party?.display_name,
-      party?.fullName, party?.full_name,
-      party?.["BT-27"], party?.bt27, party?.["BT-44"], party?.bt44
-    );
+    const name = extractPartyName(source[key], role);
     if (name) return name;
   }
   return "";
@@ -214,7 +206,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
 
   const base: EN16931Invoice = {
     profile,
-    invoiceNumber: invoiceNumberOf(obj),
+    invoiceNumber: invoiceNumberOf({ ...obj, id: undefined }),
     issueDate: toIsoDate(obj.created ?? issueDateOf(obj)),
     ...(obj.due_date ? { dueDate: toIsoDate(obj.due_date) } : {}),
     typeCode: "380",
@@ -225,7 +217,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     ...(obj.metadata?.po_number ? { orderReference: String(obj.metadata.po_number) } : {}),
     seller: {
       name: firstNonBlank(obj.account_name, obj.seller_name, obj.merchant_name) ||
-        partyName(obj, [...sellerKeys, "merchant"]),
+        partyName(obj, sellerKeys, "seller"),
       ...(sellerVatId ? { vatId: String(sellerVatId).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.metadata?.seller_siret
         ? { legalRegistrationId: String(obj.metadata.seller_siret), legalRegistrationScheme: "0002" }
@@ -254,7 +246,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     buyer: {
       name: firstNonBlank(obj.customer_name) ||
         // Expand the Stripe customer ID to obtain the party name.
-        partyName({ ...obj, customer: typeof obj.customer === "string" ? undefined : obj.customer }, buyerKeys),
+        partyName({ ...obj, customer: typeof obj.customer === "string" ? undefined : obj.customer }, buyerKeys, "buyer"),
       ...(buyerVatId ? { vatId: String(buyerVatId).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.metadata?.buyer_siret
         ? { legalRegistrationId: String(obj.metadata.buyer_siret), legalRegistrationScheme: "0002" }
@@ -384,7 +376,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     ...(obj.po_number ? { orderReference: String(obj.po_number) } : {}),
     seller: {
       name: firstNonBlank(sellerObj.legal_name) ||
-        partyName(obj, ["shop", "seller", "vendor_details", ...sellerKeys]),
+        partyName(obj, ["shop", "seller", "vendor_details", ...sellerKeys], "seller"),
       ...(sellerObj.vat_id
         ? { vatId: String(sellerObj.vat_id).replace(/\s+/g, "").toUpperCase() }
         : {}),
@@ -410,7 +402,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     },
     buyer: {
       name: firstNonBlank(billing.company, obj.company?.name) ||
-        partyName(obj, buyerKeys) ||
+        partyName(obj, buyerKeys, "buyer") ||
         [firstNonBlank(billing.first_name), firstNonBlank(billing.last_name)].filter(Boolean).join(" "),
       ...(buyerVat ? { vatId: String(buyerVat).replace(/\s+/g, "").toUpperCase() } : {}),
       ...(obj.email ? { endpointId: String(obj.email), endpointScheme: "EM" } : {}),
@@ -541,7 +533,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
       ? { orderReference: String(obj.orderReference ?? obj.poNumber ?? obj.po_number).trim() }
       : {}),
     seller: {
-      name: partyName(obj, sellerKeys),
+      name: partyName(obj, sellerKeys, "seller"),
       ...(sellerSrc.tradingName ? { tradingName: String(sellerSrc.tradingName) } : {}),
       ...(sellerSrc.legalRegistrationId ?? sellerSrc.siret ?? sellerSrc.siren
         ? {
@@ -605,7 +597,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
         : {}),
     },
     buyer: {
-      name: partyName(obj, buyerKeys),
+      name: partyName(obj, buyerKeys, "buyer"),
       ...(buyerSrc.legalRegistrationId ?? buyerSrc.siret ?? buyerSrc.siren
         ? {
             legalRegistrationId: String(
@@ -766,7 +758,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
       ? { buyerReference: first.buyer_reference || first.leitweg_id }
       : {}),
     seller: {
-      name: partyName(first, sellerHeaders),
+      name: partyName(first, sellerHeaders, "seller"),
       ...(first.seller_vat || first.seller_vat_id
         ? { vatId: (first.seller_vat || first.seller_vat_id).replace(/\s+/g, "").toUpperCase() }
         : {}),
@@ -778,7 +770,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
       },
     },
     buyer: {
-      name: partyName(first, buyerHeaders),
+      name: partyName(first, buyerHeaders, "buyer"),
       ...(first.buyer_vat || first.buyer_vat_id
         ? { vatId: (first.buyer_vat || first.buyer_vat_id).replace(/\s+/g, "").toUpperCase() }
         : {}),
@@ -886,12 +878,12 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
     typeCode: "380",
     currencyCode: ccyMatch ? ccyMatch[1].toUpperCase() : "EUR",
     seller: {
-      name: partyName(parties, sellerHeaders),
+      name: partyName(parties, sellerHeaders, "seller"),
       ...(vatMatches[0] ? { vatId: vatMatches[0] } : {}),
       address: { countryCode: sellerCC },
     },
     buyer: {
-      name: partyName(parties, buyerHeaders),
+      name: partyName(parties, buyerHeaders, "buyer"),
       ...(vatMatches[1] ? { vatId: vatMatches[1] } : {}),
       address: { countryCode: buyerCC },
     },

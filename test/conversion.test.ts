@@ -563,3 +563,28 @@ describe("/api/v1/compile and /api/v1/validate alias normalization, recalculateT
     expect(badCompile.status).toBe(400);
   });
 });
+
+it("preserves strict XML totals and explains BR-CO-15 using the declared VAT", async () => {
+  const res = await worker.fetch(jsonReq("/api/v1/map", {
+    input: SAMPLE_BROKEN_XRECHNUNG_XML, profile: "XRECHNUNG", autoRepairXmlMath: false, allowAi: false,
+  }, { "CF-Connecting-IP": "198.51.100.202" }), env, ctx);
+  const { validation, invoice, repairHint } = await res.json() as any;
+  expect(validation.valid).toBe(false);
+  expect(invoice.totals.taxInclusiveAmount).toBe(1190.09);
+  expect(repairHint).toMatchObject({
+    checkoutUrl: env.POLAR_CHECKOUT_URL, setupUrl: origin + "/setup",
+    recommendedAction: expect.stringContaining("1190.04 with current VAT"),
+  });
+  expect(repairHint.recommendedAction).toContain("input.totals.taxInclusiveAmount");
+});
+
+it("maps direct ERP fields and points to a genuinely absent seller without echoing the input", async () => {
+  const res = await worker.fetch(jsonReq("/api/v1/map", {
+    header: { invoiceNumber: "private-ref" }, lines: [], allowAi: false,
+  }, { "CF-Connecting-IP": "198.51.100.203" }), env, ctx);
+  const { invoice, repairHint } = await res.json() as any;
+  expect(invoice.invoiceNumber).toBe("private-ref");
+  expect(invoice.seller.name).toBe("");
+  expect(repairHint.recommendedAction).toContain("input.seller.name");
+  expect(JSON.stringify(repairHint)).not.toContain("private-ref");
+});

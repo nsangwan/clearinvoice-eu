@@ -1,3 +1,4 @@
+import { repairHint } from "./repair";
 import { invoiceNumberOf, normalizeInvoiceAliases } from "./engine/normalize";
 import {
   EN16931Invoice,
@@ -1059,13 +1060,14 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
           const rawInput =
             body?.input !== undefined
               ? body.input
-              : body?.invoice ?? body?.payload ?? body?.data ?? body?.json;
+              : body?.invoice ?? body?.payload ?? body?.data ?? body?.json ?? extractInvoiceTarget(body, true);
 
           if (!body || rawInput === undefined || rawInput === null || (typeof rawInput === "string" && !rawInput.trim())) {
             return withCors(
               Response.json(
                 {
                   error: "BAD_REQUEST",
+                  repairHint: repairHint(env, "input", [], "Pass the invoice under input."),
                   message: "Provide 'input' containing messy JSON, CSV, XML, or plain-English invoice text.",
                 },
                 { status: 400, headers: quotaHeaders }
@@ -1095,9 +1097,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
               route: pathname,
               category: "verifier_fail",
               rule: first.ruleId || "EN16931_MAP_FAIL",
-              message: sanitizeOpsMessage(
-                `${mapped.validation.profile}: ${mapped.validation.errors.length} error(s) — ${first.ruleId} (${first.btCode}): ${first.message}`
-              ),
+              message: `${mapped.validation.errors.length} validation error(s) — ${first.ruleId} (${first.btCode})`,
             });
           }
 
@@ -1116,7 +1116,14 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
 
           return withCors(
             Response.json(
-              { ...mapped, quota: check.snapshot },
+              {
+                ...mapped,
+                ...(!mapped.validation.valid && {
+                  repairHint: repairHint(env, "input", mapped.validation.errors,
+                    "Correct the source using humanInputGaps and validation.errors, then resubmit input."),
+                }),
+                quota: check.snapshot,
+              },
               { headers: quotaHeaders }
             )
           );
@@ -1344,14 +1351,15 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
         )
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const privateInput = pathname === "/mcp" || pathname === "/api/v1/map";
+      const msg = privateInput ? "Invoice processing failed." : err instanceof Error ? err.message : String(err);
       emitOps(ctx, request, {
         app: OPS_APP,
         kind: "error",
         route: pathname,
         errorName: err instanceof Error ? err.name : "Error",
         message: sanitizeOpsMessage(msg || "Unexpected server error"),
-        stack: err instanceof Error ? err.stack : undefined,
+        stack: !privateInput && err instanceof Error ? err.stack : undefined,
       });
       console.error(
         JSON.stringify({
