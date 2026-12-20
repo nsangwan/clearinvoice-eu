@@ -266,7 +266,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     }
   });
 
-  it("43b. serves GET and HEAD /.well-known/mcp/server-card.json with CORS *, serverInfo, mcpEndpoint, live tools, Polar checkout URL & Wise /setup link", async () => {
+  it("43b. serves GET and HEAD /.well-known/mcp/server-card.json with CORS *, serverInfo, mcpEndpoint, live tools, Polar checkout URL & Wise invoice request", async () => {
     const res = await exports.default.fetch("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
     expect(res.status).toBe(200);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
@@ -296,7 +296,9 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       },
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
-    expect(card.pricing.setupNotes).toContain("Wise");
+    expect(card.pricing.wiseInvoiceRequest).toMatchObject({
+      method: "POST", url: "https://clearinvoice.pistacks.com/api/v1/lead",
+    });
     expect(card.tools.map((t: any) => t.name)).toEqual([
       "validate_en16931_invoice",
       "map_and_compile_einvoice",
@@ -338,6 +340,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(llmsTxt).toContain(env.POLAR_CHECKOUT_URL);
     expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/setup");
     expect(llmsTxt).toContain("Wise");
+    expect(llmsTxt).toContain("POST https://clearinvoice.pistacks.com/api/v1/lead");
     expect(llmsTxt).toContain("validate_en16931_invoice");
     expect(llmsTxt).toContain("map_and_compile_einvoice");
     expect(llmsTxt).toContain("January 1, 2027");

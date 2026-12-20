@@ -577,6 +577,7 @@ it("preserves strict XML totals and explains BR-CO-15 using the declared VAT", a
   expect(invoice.totals.taxInclusiveAmount).toBe(1190.09);
   expect(repairHint).toMatchObject({
     checkoutUrl: env.POLAR_CHECKOUT_URL, setupUrl: origin + "/setup",
+    wiseInvoiceRequest: { method: "POST", url: origin + "/api/v1/lead" },
     recommendedAction: expect.stringContaining("1190.04 with current VAT"),
   });
   expect(repairHint.recommendedAction).toContain("input.totals.taxInclusiveAmount");
@@ -599,6 +600,7 @@ it.each([{}, { invoice: { lines: [] } }])("guides missing invoice identities on 
   const { repairHint } = await res.json() as any;
   expect(repairHint).toMatchObject({
     checkoutUrl: env.POLAR_CHECKOUT_URL, setupUrl: origin + "/setup",
+    wiseInvoiceRequest: { method: "POST", url: origin + "/api/v1/lead" },
     recommendedAction: expect.stringContaining("invoice.invoiceNumber (BT-1)"),
   });
   expect(repairHint.recommendedAction).toContain("invoice.seller.name (BT-27)");

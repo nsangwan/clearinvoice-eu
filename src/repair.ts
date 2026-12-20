@@ -4,6 +4,12 @@ import registry from "../server.json";
 
 export const SETUP_URL = `${registry.websiteUrl}/setup`;
 
+export const wiseInvoiceRequest = {
+  method: "POST",
+  url: `${registry.websiteUrl}/api/v1/lead`,
+  description: "Request a Wise B2B invoice by email. Send JSON with email, company and currency (EUR, GBP, USD or CAD).",
+} as const;
+
 export function invoiceRepairHint(env: Env, errors: ValidationIssue[]) {
   return repairHint(env, "invoice", errors,
     "Apply the fixSuggestion for each validation.errors entry in the source invoice and resubmit.");
@@ -46,5 +52,6 @@ export function repairHint(
     ...(identity && minimalValidExample ? { minimalValidExample } : {}),
     ...(checkoutUrl ? { checkoutUrl } : {}),
     setupUrl: SETUP_URL,
+    wiseInvoiceRequest,
   };
 }

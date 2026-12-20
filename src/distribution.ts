@@ -1,3 +1,4 @@
+import { wiseInvoiceRequest } from "./repair";
 import { samplePacks } from "./sample-packs";
 import registry from "../server.json";
 import { validatePolarCheckoutUrl } from "./conversion";
@@ -168,7 +169,8 @@ export function buildMcpServerCard(env: Env) {
         ...(polarCheckoutUrl ? { checkoutUrl: polarCheckoutUrl } : {}),
       },
       setupUrl: `${origin}/setup`,
-      setupNotes: "One-time setup packages & B2B EUR/USD Wise bank transfer intake",
+      setupNotes: "One-time setup packages. Use wiseInvoiceRequest for Wise B2B billing.",
+      wiseInvoiceRequest,
     },
     tools: MCP_TOOLS_CATALOG,
   };
@@ -248,7 +250,8 @@ ${diagnosticLinks}
 - [Free Factur-X, XRechnung & Peppol 41-Rule Validator](${origin}/factur-x-validator): Validate UBL 2.1 XML, UN/CEFACT CII XML, and EN 16931 JSON against 41 deterministic rules.
 - [E-Rechnung Generator & Validator ab Januar 2027 (Deutsch)](${origin}/de/e-rechnung-generator): Native German B2B XRechnung & ZUGFeRD generator and validator for the Jan 1, 2027 mandate.
 - [Verified invoice samples](${origin}/samples) includes XRechnung UBL and CII, Factur-X PDFs and vendor validation reports. See the [FreshBooks sample](${origin}/samples/freshbooks) for a JSON invoice with supplemental billing details.
-- [Setup packages & Wise B2B EUR/USD intake](${origin}/setup) cover mapping, validation and automated integration for a one-time fee starting at $329 (B2B invoice / Wise EUR & USD bank transfer intake).
+- [Setup packages](${origin}/setup) cover mapping, validation and automated integration for a one-time fee starting at $329.
+- ${wiseInvoiceRequest.method} ${wiseInvoiceRequest.url} — ${wiseInvoiceRequest.description}
 - [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Inspect ${samplePacks.length} verified vendor sample packs covering ${samplePacks.map(pack => pack.vendor).join(", ")}. Try six live JSON mappers. Native mapping also supports Stripe.
 - [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, no registration required) and ${proPricingNote}.
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.
@@ -410,7 +413,8 @@ curl -X POST ${origin}/mcp \\
 
 - **Free Sandbox:** \`25\` validations/compilations per calendar month per workspace (anonymous IP or self-serve \`POST /api/v1/keys\`), \`$0/mo\`.
 - **ClearInvoice EU Pro:** \`10,000\` validations/compilations per month, full Factur-X PDF/A-3 + XRechnung 3.0.2 + Peppol UBL 2.1 + Workers AI Mapper, \`$49/mo\`${polarUrl ? ` via Polar.sh: ${polarUrl}` : ` (${origin}/pricing)`}
-- **B2B Wise EUR/USD Setup Intake:** ${origin}/setup (one-time setup packages & B2B bank transfer invoicing)
+- [One-time setup packages](${origin}/setup)
+- ${wiseInvoiceRequest.method} ${wiseInvoiceRequest.url} — ${wiseInvoiceRequest.description}
 - **HTTP 402 x402 Upgrade Contract:** When free quota is exhausted, REST and MCP endpoints return structured \`HTTP 402 Payment Required\` with workspace-tagged upgrade URLs; Polar webhook (\`POST /api/webhooks/polar\`) unlocks \`10,000/mo\` instantaneously inside \`BillingLedgerDO\`.
 `;
 }
