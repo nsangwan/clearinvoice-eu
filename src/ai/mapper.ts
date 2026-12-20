@@ -1185,6 +1185,7 @@ export async function mapMessyInputToEn16931(
       if (aiRes.parsed) {
         usedWorkersAi = true;
         candidate = mapGenericErpJson(aiRes.parsed, profile);
+        candidate.invoiceNumber = mapPlainTextHeuristic(rawString, profile).invoiceNumber;
       } else {
         candidate = mapPlainTextHeuristic(rawString, profile);
       }

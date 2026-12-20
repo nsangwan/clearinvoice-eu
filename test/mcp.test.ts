@@ -8,11 +8,11 @@ import { handleMcpPostJsonRpc, MCP_TOOLS_CATALOG } from "../src/mcp/server";
 import { compileUblXml } from "../src/engine";
 import type { OpsEventPayload } from "../src/opsTelemetry";
 
-async function call(name: string, args: object) {
+async function call(name: string, args: object, headers: Record<string, string> = {}) {
   const events: OpsEventPayload[] = [];
   let meterCalls = 0;
   const request = new Request("https://clearinvoice.example/mcp", {
-    method: "POST",
+    method: "POST", headers,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   });
   const response = await handleMcpPostJsonRpc(request, {
@@ -80,40 +80,36 @@ describe.each([validate, map])("%s", name => {
     const { data, stages } = await call(name, { ...args, isSample });
     expect((data.report ?? data.validation).valid).toBe(true);
     expect(data.repairHint).toBeUndefined();
-    expect(stages.sort()).toEqual(["mcp_call", isSample ? "sample_run" : "own_data_success"]);
+    expect(stages.sort()).toEqual(isSample ? ["sample_run"] : ["mcp_call", "own_data_success"]);
   });
 
   it.each([false, true])("returns repair guidance without success for invalid data with isSample=%s", async isSample => {
     const input = { invoiceNumber: "", currencyCode: "", seller: { name: "" } };
     const args = name === validate ? { invoice: input } : { input, outputFormat: "ubl" };
-    const { data, stages, events } = await call(name, { ...args, isSample });
-    expect(stages.sort()).toEqual(isSample ? ["mcp_call", "sample_run"] : ["mcp_call"]);
-    const report = data.report ?? data.validation;
-    expect(report.valid).toBe(false);
-    expect(events).toContainEqual(expect.objectContaining({ kind: "friction", rule: report.errors[0].ruleId }));
-    const { missingOrInvalidFields, recommendedAction } = data.repairHint;
+    const { error, meterCalls, events } = await call(name, { ...args, isSample });
+    expect(error.code).toBe(-32602);
+    expect(meterCalls).toBe(0);
+    expect(events).toEqual([]);
+    const { missingOrInvalidFields, recommendedAction } = error.data.repairHint;
     expect(missingOrInvalidFields).toHaveLength(5);
     expect(missingOrInvalidFields).toContainEqual({ ruleId: "BR-02", btCode: "BT-1", fieldPath: name === validate ? "invoice.invoiceNumber" : "input.invoiceNumber", message: expect.any(String) });
     expect(missingOrInvalidFields).toContainEqual({ ruleId: "BR-06", btCode: "BT-27", fieldPath: name === validate ? "invoice.seller.name" : "input.seller.name", message: expect.any(String) });
     expect(recommendedAction).toContain('{"invoiceNumber":"INV-1","seller":{"name":"Example SAS"}}');
-    expect(recommendedAction).toContain(map);
-    expect(recommendedAction).toContain("humanInputGaps");
+    expect(recommendedAction).toContain("BT-1");
   });
 });
 
 it.each(["test", "<broken", "null"])("explains invalid invoice syntax for %s", async invoice => {
-  const { result, events, stages } = await call(validate, { invoice });
-  expect(stages).toEqual([]);
-  expect(events).toContainEqual(expect.objectContaining({ rule: "XML_OR_JSON_PARSE_ERROR" }));
-  expect(result.isError).toBe(true);
-  expect(result.content[0].text).toContain("EN 16931 JSON object");
-  expect(result.content[0].text).toContain("UBL/CII XML");
-  expect(result.content[0].text).toContain(map);
+  const { error, events, meterCalls } = await call(validate, { invoice });
+  expect(events).toEqual([]);
+  expect(meterCalls).toBe(0);
+  expect(error.code).toBe(-32602);
+  expect(error.data.repairHint.recommendedAction).toContain("BT-1");
 });
 
-it("only counts the dispatch for rule explanations", async () => {
+it("counts marked explanations only as samples", async () => {
   const { stages } = await call("explain_schematron_error", { ruleOrError: "BR-02", isSample: true });
-  expect(stages).toEqual(["mcp_call"]);
+  expect(stages).toEqual(["sample_run"]);
 });
 
 it("summarizes a repeated rule and business term once while preserving both line errors", async () => {
@@ -202,10 +198,9 @@ describe("validation aliases", () => {
   });
 
   it("keeps missing and blank fields invalid even with a Stripe object ID", async () => {
-    const { data } = await call(validate, { invoice: { id: "in_123", seller_name: " ", customer: "cus_123" } });
-    expect(data.normalizedKeys).toBeUndefined();
-    expect(data.report.errors.map((issue: { ruleId: string }) => issue.ruleId))
-      .toEqual(expect.arrayContaining(["BR-02", "BR-03", "BR-05", "BR-06", "BR-07"]));
+    const { error } = await call(validate, { invoice: { id: "in_123", seller_name: " ", customer: "cus_123" } });
+    expect(error.data.repairHint.missingOrInvalidFields.map((issue: { ruleId: string }) => issue.ruleId))
+      .toContain("BR-02");
   });
 
   it("validates JSON text with snake_case lines without overwriting canonical fields", async () => {
@@ -266,8 +261,8 @@ describe("external invoice shapes", () => {
   it("does not infer identifiers or names from blank fields, invalid values or a second wrapper", async () => {
     const input = { data: { invoice: { id: 23, from: "Ignored" }, invoiceNo: " ", id: {}, from: { name: " " } } };
     for (const [name, args] of [[validate, { invoice: input }], [map, { input, outputFormat: "ubl" }]] as const) {
-      const { data } = await call(name, args);
-      expect((data.report ?? data.validation).errors.map((e: { ruleId: string }) => e.ruleId))
+      const { error } = await call(name, args);
+      expect(error.data.repairHint.missingOrInvalidFields.map((e: { ruleId: string }) => e.ruleId))
         .toEqual(expect.arrayContaining(["BR-02", "BR-06"]));
     }
   });
@@ -280,7 +275,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(data.validation.valid).toBe(true);
     expect(data.validation.errors).toEqual([]);
     expect(data.validation.profile).toBe("FACTUR-X");
-    expect(stages.sort()).toEqual(["mcp_call", "sample_run"]);
+    expect(stages).toEqual(["sample_run"]);
   });
 
   it("accepts json/document/body wrappers and stringified JSON inside wrappers", async () => {
@@ -425,8 +420,8 @@ describe("MCP friction hardening & defensive normalization", () => {
       profile: "EN16931",
       outputFormat: "ubl",
     });
-    expect(missingId.data.invoice.invoiceNumber).toBe("");
-    expect(missingId.data.validation.errors.map((e: { ruleId: string }) => e.ruleId)).toContain("BR-02");
+    expect(missingId.meterCalls).toBe(0);
+    expect(missingId.error.data.repairHint.missingOrInvalidFields.map((e: { ruleId: string }) => e.ruleId)).toContain("BR-02");
   });
 
   it("accepts REST /api/v1/map wrapper aliases (invoice/payload/json) while keeping {} 400", async () => {
@@ -445,8 +440,8 @@ describe("MCP friction hardening & defensive normalization", () => {
   it("handles large unclosed markdown fences in linear time without ReDoS", async () => {
     const start = Date.now();
     const unclosed = "```json\n" + " ".repeat(50_000) + "{";
-    const { result } = await call(validate, { invoice: unclosed });
-    expect(result.isError).toBe(true);
+    const { error } = await call(validate, { invoice: unclosed });
+    expect(error.code).toBe(-32602);
     expect(Date.now() - start).toBeLessThan(1000);
   });
 
@@ -478,13 +473,13 @@ describe("MCP friction hardening & defensive normalization", () => {
   });
 
   it("does not capture next-line company name when plain-text Invoice: label is blank", async () => {
-    const { data } = await call(map, {
+    const { error } = await call(map, {
       input: "Invoice:\nAcme GmbH\nSeller: Acme GmbH\nBuyer: Client AG\nTotal: 100 EUR",
       profile: "EN16931",
       outputFormat: "ubl",
     });
-    expect(data.invoice.invoiceNumber).toBe("");
-    expect(data.validation.errors.map((e: { ruleId: string }) => e.ruleId)).toContain("BR-02");
+    expect(error.code).toBe(-32602);
+    expect(error.data.repairHint.missingOrInvalidFields.map((e: { ruleId: string }) => e.ruleId)).toContain("BR-02");
   });
 
   it("normalizes Rechnungsnummer, BT-1, invoiceRef and top-level document/body MCP argument wrappers", async () => {
@@ -517,10 +512,10 @@ describe("MCP friction hardening & defensive normalization", () => {
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
-    // 2) Free-tier parse error still surfaces proUpgrade guidance in structuredContent
+    // 2) Parse errors carry checkout guidance in the repair hint
     const parseErr = await call(validate, { invoice: "not-json-or-xml" });
-    expect(parseErr.result.isError).toBe(true);
-    expect(parseErr.data.proUpgrade).toMatchObject({
+    expect(parseErr.error.code).toBe(-32602);
+    expect(parseErr.error.data.repairHint).toMatchObject({
       checkoutUrl: env.POLAR_CHECKOUT_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
@@ -667,8 +662,8 @@ describe("MCP friction hardening & defensive normalization", () => {
     // Oversized JSON string (> 512 KB) returns parse error safely without throwing 500
     const hugeString = `{"invoiceNumber":"${"A".repeat(520_000)}"}`;
     const hugeRes = await call(validate, { invoice: hugeString });
-    expect(hugeRes.result.isError).toBe(true);
-    expect(hugeRes.result.content[0].text).toContain("maximum allowed size");
+    expect(hugeRes.error.code).toBe(-32602);
+    expect(hugeRes.error.message).toContain("maximum allowed size");
 
     // Oversized node count (> 10,000 keys) returns JSON-RPC -32602 without metering
     const wide: Record<string, number> = {};
@@ -681,29 +676,29 @@ describe("MCP friction hardening & defensive normalization", () => {
   it("returns a copy-pasteable minimalValidExample and live Polar checkout URL on BR-02/BR-06 validation errors", async () => {
     // 1) validate_en16931_invoice missing BT-1 and BT-27
     const valFail = await call(validate, { invoice: { currencyCode: "EUR" }, profile: "FACTUR-X" });
-    expect(valFail.data.report.valid).toBe(false);
-    expect(valFail.data.repairHint.minimalValidExample).toBeDefined();
-    expect(valFail.data.proUpgrade).toMatchObject({
+    expect(valFail.error.code).toBe(-32602);
+    expect(valFail.error.data.repairHint.minimalValidExample).toBeDefined();
+    expect(valFail.error.data.repairHint).toMatchObject({
       checkoutUrl: env.POLAR_CHECKOUT_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
     // Re-submitting the returned minimalValidExample passes validation cleanly
-    const valRetry = await call(validate, { invoice: valFail.data.repairHint.minimalValidExample });
+    const valRetry = await call(validate, { invoice: valFail.error.data.repairHint.minimalValidExample });
     expect(valRetry.data.report.valid).toBe(true);
 
     // 2) map_and_compile_einvoice missing BT-1 and BT-27
     const mapFail = await call(map, { input: { currency: "EUR" }, profile: "FACTUR-X", outputFormat: "ubl" });
-    expect(mapFail.data.validation.valid).toBe(false);
-    expect(mapFail.data.repairHint.minimalValidExample).toBeDefined();
-    expect(mapFail.data.proUpgrade).toMatchObject({
+    expect(mapFail.error.code).toBe(-32602);
+    expect(mapFail.error.data.repairHint.minimalValidExample).toBeDefined();
+    expect(mapFail.error.data.repairHint).toMatchObject({
       checkoutUrl: env.POLAR_CHECKOUT_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
     // Re-submitting the returned minimalValidExample passes FACTUR-X mapping cleanly
     const mapRetry = await call(map, {
-      input: mapFail.data.repairHint.minimalValidExample,
+      input: mapFail.error.data.repairHint.minimalValidExample,
       profile: "FACTUR-X",
       outputFormat: "ubl",
     });
@@ -740,9 +735,9 @@ describe.each([[validate, "invoice"], [map, "input"]])("%s repair guidance", (na
 
   it("does not use Stripe resource IDs, buyer terms or prototype properties for identity", async () => {
     const input = JSON.parse('{"id":"in_private","seller":{"BT-44":"Buyer","__proto__":{"name":"Fake"}},"constructor":{"prototype":{"invoiceNumber":"Fake"}}}');
-    const { data } = await call(name, { [key]: input, outputFormat: "ubl" });
-    expect((data.report ?? data.validation).errors.map((e: any) => e.ruleId)).toEqual(expect.arrayContaining(["BR-02", "BR-06"]));
-    expect(JSON.stringify(data.repairHint)).not.toContain("in_private");
+    const { error } = await call(name, { [key]: input, outputFormat: "ubl" });
+    expect(error.data.repairHint.missingOrInvalidFields.map((e: any) => e.ruleId)).toEqual(expect.arrayContaining(["BR-02", "BR-06"]));
+    expect(JSON.stringify(error.data.repairHint)).not.toContain("in_private");
     expect({}).not.toHaveProperty("invoiceNumber");
   });
 });
@@ -754,7 +749,7 @@ it("limits nested decoding and keeps canonical identity ahead of aliases", async
   } });
   expect(data.invoice).toMatchObject(identity);
   const deep = await call(validate, { invoice: { body: { body: { body: { body: { body: identity } } } } } });
-  expect(deep.data.report.errors.map((e: any) => e.ruleId)).toContain("BR-02");
+  expect(deep.error.data.repairHint.missingOrInvalidFields.map((e: any) => e.ruleId)).toContain("BR-02");
 });
 
 it("keeps caller identifiers out of hints and telemetry, including parse errors", async () => {
@@ -762,8 +757,8 @@ it("keeps caller identifiers out of hints and telemetry, including parse errors"
   invoice.lines[0].id = "private-line-id";
   invoice.lines[0].name = "";
   for (const payload of [invoice, '{"private-line-id":']) {
-    const { data, events } = await call(validate, { invoice: payload });
-    expect(JSON.stringify([data.repairHint, events])).not.toContain("private-line-id");
+    const { data, error, events } = await call(validate, { invoice: payload });
+    expect(JSON.stringify([(data ?? error.data).repairHint, events])).not.toContain("private-line-id");
   }
 });
 
@@ -774,4 +769,46 @@ it("reports a one-cent gross mismatch without overriding supplied totals", async
   expect(data.report.valid).toBe(false);
   expect(data.repairHint.recommendedAction).toContain("invoice.totals.taxInclusiveAmount");
   expect(data.repairHint.recommendedAction).toContain("120.00 with current VAT");
+});
+
+describe.each([[validate, "invoice"], [map, "input"]])("%s probe filtering", (name, key) => {
+  it.each([{ id: "probe" }, { payload: '{"data":{}}' }, { header: { "BT-1": " " } },
+    '{"broken":"Invoice: FAKE"', "<broken", "[]"])("rejects %j silently", async input => {
+    const { error, meterCalls, events } = await call(name, { [key]: input });
+    expect(error.code).toBe(-32602);
+    expect(error.data.repairHint.recommendedAction).toContain("BT-1");
+    expect(meterCalls).toBe(0);
+    expect(events).toEqual([]);
+  });
+
+  it("keeps non-identity violations visible and isolates sample friction", async () => {
+    const args = { [key]: { invoiceNumber: "REAL" }, outputFormat: "ubl" };
+    const real = await call(name, args);
+    expect(real.stages).toEqual(["mcp_call"]);
+    expect(real.events).toContainEqual(expect.objectContaining({ category: "verifier_fail" }));
+    for (const sample of [await call(name, { ...args, isSample: true }),
+      await call(name, args, { "X-PiStack-Sample": "1" })]) {
+      expect(sample.events).toEqual([expect.objectContaining({ stage: "sample_run" })]);
+      expect(sample.meterCalls).toBe(1);
+    }
+  });
+});
+
+it.each([["", {}], ["tools/list", {}], ["explain_schematron_error", {}],
+  [validate, { profile: "invalid" }], [map, { outputFormat: "unsupported" }]])(
+  "guides discovery and malformed calls for %s", async (name, args) => {
+    const { error, meterCalls, events } = await call(name, args);
+    expect(error.code).toBe(-32602);
+    expect(error.data.repairHint.recommendedAction).toBeTruthy();
+    expect(meterCalls).toBe(0);
+    expect(events).toEqual([]);
+  });
+
+it("keeps AI extraction from replacing or inventing BT-1", async () => {
+  const ai = { run: async () => ({ response: '{"invoiceNumber":"INVENTED"}' }) } as unknown as Ai;
+  for (const number of ["", "ABC-123"]) {
+    const mapped = await mapMessyInputToEn16931("Invoice: " + number + "\nSeller: Test", { ai });
+    expect(mapped.usedWorkersAi).toBe(true);
+    expect(mapped.invoice.invoiceNumber).toBe(number);
+  }
 });

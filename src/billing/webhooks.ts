@@ -1,3 +1,4 @@
+import { validatePolarCheckoutUrl } from "../conversion";
 import { BillingPlan, WorkspaceQuotaSnapshot } from "./ledger-do";
 
 function hexToBytes(hex: string): Uint8Array | null {
@@ -158,7 +159,7 @@ export function parseWebhookEntitlement(
     .trim()
     .toLowerCase();
 
-  if (!workspaceId || !workspaceId.startsWith("ws_")) {
+  if (!/^ws_(?:anon_)?[a-z0-9]{8,24}$/.test(workspaceId)) {
     throw new Error(
       "Webhook payload missing valid metadata.workspace_id (expected 'ws_<id>')."
     );
@@ -183,7 +184,7 @@ export function parseWebhookEntitlement(
     };
   }
 
-  const isEnterprise = tierRaw.includes("enterprise") || tierRaw.includes("scale");
+  const isEnterprise = provider === "dodo" && (tierRaw.includes("enterprise") || tierRaw.includes("scale"));
   return {
     workspaceId,
     eventId,
@@ -202,14 +203,14 @@ export function buildPaymentRequiredResponse(
   snapshot: WorkspaceQuotaSnapshot,
   env: Env
 ): Response {
-  const polarBase = env.POLAR_CHECKOUT_URL || "https://polar.sh/checkout/clearinvoice-eu-pro";
+  const polarBase = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
   const dodoBase =
     env.DODO_CHECKOUT_URL || "https://checkout.dodopayments.com/buy/clearinvoice-eu-pro";
 
-  const sepPolar = polarBase.includes("?") ? "&" : "?";
+  const sepPolar = polarBase?.includes("?") ? "&" : "?";
   const sepDodo = dodoBase.includes("?") ? "&" : "?";
 
-  const polarCheckout = `${polarBase}${sepPolar}metadata[workspace_id]=${encodeURIComponent(
+  const polarCheckout = polarBase && `${polarBase}${sepPolar}metadata[workspace_id]=${encodeURIComponent(
     snapshot.workspaceId
   )}`;
   const dodoCheckout = `${dodoBase}${sepDodo}metadata_workspace_id=${encodeURIComponent(
@@ -224,25 +225,16 @@ export function buildPaymentRequiredResponse(
     x402: {
       x402Version: 1,
       scheme: "subscription-checkout",
-      currency: "EUR",
+      currency: "USD",
+      activation: "Send the purchased key in X-Polar-License-Key with your existing bearer key.",
       plans: [
         {
           id: "pro-monthly",
           name: "ClearInvoice EU Pro",
-          priceEurMonthly: 29,
+          priceUsdMonthly: 49,
           includedInvoicesMonthly: 10000,
           checkoutUrls: {
-            polar: polarCheckout,
-            dodo: dodoCheckout,
-          },
-        },
-        {
-          id: "enterprise-monthly",
-          name: "ClearInvoice EU Enterprise",
-          priceEurMonthly: 149,
-          includedInvoicesMonthly: 100000,
-          checkoutUrls: {
-            polar: polarCheckout,
+            ...(polarCheckout && { polar: polarCheckout }),
             dodo: dodoCheckout,
           },
         },
@@ -255,7 +247,7 @@ export function buildPaymentRequiredResponse(
     headers: {
       "X-Quota-Limit": String(snapshot.quotaLimit),
       "X-Quota-Remaining": "0",
-      "X-Upgrade-Checkout-Polar": polarCheckout,
+      ...(polarCheckout && { "X-Upgrade-Checkout-Polar": polarCheckout }),
       "X-Upgrade-Checkout-Dodo": dodoCheckout,
     },
   });

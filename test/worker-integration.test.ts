@@ -178,7 +178,9 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     expect(gated.status).toBe(402);
     const gatedJson = (await gated.json()) as any;
     expect(gatedJson.code).toBe("FREE_QUOTA_EXHAUSTED");
-    expect(gatedJson.x402.x402Version).toBe(1);
+    expect(gatedJson.x402).toMatchObject({
+      x402Version: 1, currency: "USD", plans: [{ priceUsdMonthly: 49, includedInvoicesMonthly: 10000 }],
+    });
     expect(gatedJson.x402.plans[0].checkoutUrls.polar).toContain("ws_quota402aa");
 
     // Test webhook signature rejection first
@@ -196,8 +198,8 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       id: "evt_polar_001",
       type: "subscription.active",
       data: {
-        id: "sub_polar_99",
-        metadata: { workspace_id: "ws_quota402aa", plan: "pro" },
+        id: "sub_polar_99", product_id: "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae",
+        metadata: { workspace_id: "ws_quota402aa", plan: "enterprise" },
       },
     });
 
@@ -262,7 +264,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     );
     expect(((await dupWebhook.json()) as any).alreadyProcessed).toBe(true);
 
-    // Previously 402-blocked API key now succeeds with 200!
+    await evictDurableObject(stub);
     const unlocked = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
       method: "POST",
       headers: {
@@ -272,6 +274,22 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       body: JSON.stringify({ input: SAMPLE_SHOPIFY_B2B_ORDER_JSON }),
     });
     expect(unlocked.status).toBe(200);
+
+    const paid = await exports.default.fetch("https://clearinvoice.example/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: "paid", method: "tools/call",
+        params: { name: "map_and_compile_einvoice", arguments: {
+          input: SAMPLE_SHOPIFY_B2B_ORDER_JSON, outputFormat: "ubl",
+        } },
+      }),
+    });
+    const paidResult = (await paid.json() as any).result;
+    expect(paidResult.structuredContent.quota).toMatchObject({
+      plan: "pro", quotaUsed: 27, quotaLimit: 10000, workspaceId: "ws_quota402aa",
+    });
+    expect(paidResult._meta?.upgrade).toBeUndefined();
 
     const proCall = await exports.default.fetch("https://clearinvoice.example/mcp", {
       method: "POST",
@@ -284,6 +302,14 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     const { result } = await proCall.json() as any;
     expect(result.structuredContent.btCode).toBe("BT-10");
     expect(result.structuredContent).not.toHaveProperty("proUpgrade");
+    expect(result._meta?.upgrade).toBeUndefined();
+    for (const authenticated of [false, true]) {
+      const res = await exports.default.fetch("https://clearinvoice.example/api/v1/keys", {
+        method: "POST", body: JSON.stringify({ workspaceId: "ws_quota402aa" }),
+        headers: authenticated ? { Authorization: `Bearer ${apiKey}` } : {},
+      });
+      expect(res.status).toBe(authenticated ? 201 : 401);
+    }
     expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
   });
 
@@ -462,6 +488,11 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
 
     for (const { result } of [compileRpc, valRpc, expRpc]) {
       const { proUpgrade, quota } = result.structuredContent;
+      expect(result._meta.upgrade).toMatchObject({
+        checkoutUrl: env.POLAR_CHECKOUT_URL, freeQuotaMonthly: 25,
+        remainingFreeQuota: quota?.quotaRemaining ?? expect.any(Number),
+        wiseInvoiceRequest: { method: "POST", url: "https://clearinvoice.pistacks.com/api/v1/lead" },
+      });
       expect(proUpgrade).toEqual({
         plan: "ClearInvoice EU Pro ($49/mo)",
         checkoutUrl: env.POLAR_CHECKOUT_URL,
@@ -702,7 +733,7 @@ describe("Polar license and shared organization webhooks", () => {
       }), { ...env, POLAR_WEBHOOK_SECRET: secret }, ctx);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual("items" in data
-        ? { ok: true, ignored: "other_product" } : { ok: true, mode: "license_key_activation" });
+        ? { ok: true, ignored: "other_product" } : paid ? { ok: true, mode: "license_key_activation" } : { ok: true, ignored: "missing_product" });
       expect(mock.mock.calls.some(([url, init]) => String(url).includes("ops.pistacks.com") &&
         JSON.parse(String(init?.body)).stage === "checkout_paid")).toBe(paid);
     } finally { mock.mockRestore(); }
@@ -1113,7 +1144,12 @@ it.each(["/api/v1/map", "/mcp"])("includes source field remediation in %s errors
   }), localEnv, { waitUntil() {} } as unknown as ExecutionContext);
   expect(response.status).toBe(200);
   const data = await response.json() as any;
-  const { errors } = (path === "/mcp" ? data.result.structuredContent : data).validation;
+  if (path === "/mcp") {
+    expect(data.error.code).toBe(-32602);
+    expect(data.error.data.repairHint.recommendedAction).toContain("BT-1");
+    return;
+  }
+  const { errors } = data.validation;
   for (const [ruleId, term] of [["BR-02", "invoiceNumber (BT-1)"], ["BR-05", "currencyCode (BT-5)"], ["BR-06", "seller.name (BT-27)"]]) {
     expect(errors).toContainEqual(expect.objectContaining({
       ruleId, remediation: expect.stringContaining(term), fixSuggestion: expect.any(String),
@@ -1198,4 +1234,42 @@ it("does not consume quota or return 402 for verified built-in samples, while st
     }),
   });
   expect(spoofed.status).toBe(402);
+});
+
+describe("Polar webhook boundaries", () => {
+  const secret = "fixture-only";
+  const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+  const send = (init: RequestInit) => worker.fetch(
+    new Request("https://clearinvoice.example/api/webhooks/polar", init),
+    { ...env, POLAR_WEBHOOK_SECRET: secret }, ctx);
+  it("requires POST and bounds the signed body before verification", async () => {
+    const wrong = await send({ method: "GET" });
+    expect(wrong.status).toBe(405);
+    expect(wrong.headers.get("Allow")).toBe("POST");
+    expect((await send({ method: "POST", body: "{}" })).status).toBe(401);
+    const bytes = new Uint8Array(256 * 1024 + 1);
+    const stream = new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } });
+    expect((await send({ method: "POST", body: stream })).status).toBe(413);
+  });
+
+  it("only applies signed Pro lifecycle events to the designated ledger", async () => {
+    const workspaceId = "ws_eventtest01";
+    const ledger = env.BILLING_LEDGER.getByName(workspaceId);
+    const product = "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
+    const deliver = async (type: string, product_id?: string) => {
+      const body = JSON.stringify({ type, data: { id: "sub_test", product_id, metadata: { workspace_id: workspaceId } } });
+      const id = crypto.randomUUID();
+      const ts = String(Math.floor(Date.now() / 1000));
+      const signature = await signStandardWebhook(secret, id, ts, body);
+      const response = await send({ method: "POST", body, headers: {
+        "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": signature,
+      } });
+      expect(response.status).toBe(200);
+      return (await ledger.getQuotaSnapshot(workspaceId)).plan;
+    };
+    expect(await deliver("subscription.active")).toBe("free");
+    expect(await deliver("order.created", product)).toBe("free");
+    expect(await deliver("order.paid", product)).toBe("pro");
+    expect(await deliver("subscription.revoked", product)).toBe("free");
+  });
 });

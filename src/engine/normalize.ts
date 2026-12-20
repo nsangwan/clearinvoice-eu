@@ -147,7 +147,10 @@ export function invoiceNumberOf(source: Fields) {
     }
   }
   // A Stripe resource ID or an outer envelope ID is not a seller invoice number.
-  if (source.object !== "invoice" && !(isObject(source.lines) && source.lines.object === "list") &&
+  if ((TOP_LEVEL_INVOICE_KEYS.some(key => source[key] !== undefined) ||
+       sellerAliases.some(key => source[key] !== undefined) || buyerAliases.some(key => source[key] !== undefined) ||
+       issueDateOf(source)) &&
+      source.object !== "invoice" && !(isObject(source.lines) && source.lines.object === "list") &&
       !/^in_/.test(nonblank(source.id) ?? "") &&
       !WRAPPER_KEYS.some(key => source[key] !== undefined)) {
     const id = identifier(source.id);

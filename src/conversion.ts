@@ -111,7 +111,7 @@ export function handleGetConfig(env: Env): Response {
   return Response.json(buildPublicConfig(env), { headers: NO_STORE_HEADERS });
 }
 
-async function readBoundedBody(request: Request, maxBytes: number): Promise<string | null> {
+export async function readBoundedBody(request: Request, maxBytes: number): Promise<string | null> {
   if (Number(request.headers.get("Content-Length")) > maxBytes) return null;
   const bytes = new Uint8Array(maxBytes);
   let size = 0;

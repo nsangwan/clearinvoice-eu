@@ -1,10 +1,11 @@
-import { repairHint, SETUP_URL } from "../repair";
+import { repairHint, SETUP_URL, wiseInvoiceRequest } from "../repair";
 import { invoiceNumberOf, normalizeInvoiceAliases, safeJsonParse, sanitizePlainValue } from "../engine/normalize";
 import { validatePolarCheckoutUrl } from "../conversion";
 import { validationExample } from "./example";
 import registry from "../../server.json";
 import {
   InvoiceProfile,
+  ValidationIssue,
   compileCiiXml,
   compileFacturXPdf,
   compileUblXml,
@@ -42,7 +43,7 @@ const validateInvoiceTool = {
   name: "validate_en16931_invoice",
   title: "Validate EN 16931 / XRechnung / Factur-X / Peppol invoice",
   description:
-    `Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Required JSON fields: invoiceNumber (BT-1), issueDate (BT-2), typeCode (BT-3), currencyCode (BT-5), seller ({ name, address: { countryCode } }), buyer ({ name, address: { countryCode } }), lines, taxBreakdown, totals. Accepts camelCase/snake_case/BT-code aliases, flat party fields, stringified JSON, direct top-level fields, or bounded nested invoice/input/payload/data/json wrappers. Returns a rule report and a repairHint (with minimalValidExample on BR-02/BR-06) on failure. Example arguments: ${JSON.stringify(validationExample)}. For XML, set invoice to the full UBL or CII XML string starting with <.`,
+    `Validate EN 16931 JSON, UBL 2.1 XML or CII XML against EN 16931, Factur-X, XRechnung or Peppol BIS Billing 3.0. Required JSON fields: invoiceNumber (BT-1), issueDate (BT-2), typeCode (BT-3), currencyCode (BT-5), seller ({ name, address: { countryCode } }), buyer ({ name, address: { countryCode } }), lines, taxBreakdown, totals. Accepts camelCase/snake_case/BT-code aliases, flat party fields, stringified JSON, direct top-level fields, or bounded nested invoice/input/payload/data/json wrappers. Missing BT-1 returns -32602 with error.data.repairHint. Other validation failures return a rule report and repairHint. Example arguments: ${JSON.stringify(validationExample)}. For XML, set invoice to the full UBL or CII XML string starting with <.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -255,6 +256,7 @@ function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: En
           quota: check.snapshot,
           ...(checkoutUrl ? { polarCheckoutUrl: checkoutUrl } : {}),
           setupUrl: SETUP_URL,
+          wiseInvoiceRequest,
           dodoCheckoutUrl: env.DODO_CHECKOUT_URL,
         },
       },
@@ -270,6 +272,13 @@ function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = tr
     : out;
   return {
     content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    ...(proUpgrade && { _meta: { upgrade: {
+      ...proUpgrade,
+      freeQuotaMonthly: check.snapshot.quotaLimit,
+      remainingFreeQuota: check.snapshot.quotaRemaining,
+      wiseInvoiceRequest,
+      activation: "Send the purchased key in X-Polar-License-Key with your existing bearer key to activate this workspace.",
+    } } }),
     structuredContent: proUpgrade ? { ...out, proUpgrade } : out,
     isError: false,
   };
@@ -342,18 +351,19 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
   }
 
   if (method === "tools/call") {
-    const toolName = String(body?.params?.name ?? "");
-    const invalidParams = (message: string) => Response.json({
-      jsonrpc: "2.0", id: rpcId,
-      error: {
-        code: -32602, message,
-        ...(toolName === validateInvoiceTool.name || toolName === mapAndCompileTool.name ? {
-          data: { repairHint: toolName === validateInvoiceTool.name
-            ? repairHint(deps.env, "invoice", [], "Pass a non-empty invoice object.", validationExample.invoice)
-            : repairHint(deps.env, "input", [], "Pass a non-empty input object.", mapCompileExample.input) },
-        } : {}),
-      },
-    });
+    const toolName = typeof body?.params?.name === "string" ? body.params.name : "";
+    const invalidParams = (message: string, issues: ValidationIssue[] = []) => {
+      const hint = toolName === validateInvoiceTool.name
+        ? repairHint(deps.env, "invoice", issues, message, validationExample.invoice)
+        : toolName === mapAndCompileTool.name
+          ? repairHint(deps.env, "input", issues, message, mapCompileExample.input)
+          : { recommendedAction: toolName === "explain_schematron_error"
+              ? "Pass ruleOrError as a non-empty string such as BR-02."
+              : "Use tools/list, then pass params.name and params.arguments to tools/call." };
+      return Response.json({
+        jsonrpc: "2.0", id: rpcId, error: { code: -32602, message, data: { repairHint: hint } },
+      });
+    };
 
     const rawArgs = body?.params?.arguments;
     let args: Record<string, any> = {};
@@ -369,6 +379,16 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     } catch {
       return invalidParams("Invalid tool arguments.");
     }
+    if (!toolName.trim()) return invalidParams("Missing tool name.");
+    if (args.isSample !== undefined && typeof args.isSample !== "boolean") return invalidParams("Expected boolean isSample.");
+    if (args.profile !== undefined && !validateInvoiceTool.inputSchema.properties.profile.enum.includes(args.profile)) {
+      return invalidParams("Use EN16931, FACTUR-X, XRECHNUNG or PEPPOL-BIS-3.");
+    }
+    if (toolName === mapAndCompileTool.name && args.outputFormat !== undefined &&
+        !mapAndCompileTool.inputSchema.properties.outputFormat.enum.includes(args.outputFormat)) {
+      return invalidParams("Use outputFormat ubl, cii, facturx-pdf or all.");
+    }
+    const isSample = args.isSample === true || request.headers.get("X-PiStack-Sample") === "1";
     const funnel = (stage: "mcp_call" | "sample_run" | "own_data_success") => deps.onOpsEvent?.({
       app: OPS_APP,
       kind: "funnel",
@@ -400,7 +420,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       }
       if (!check.allowed) return quotaExhaustedResponse(rpcId, check, deps.env);
       const explanation = explainSchematronError(ruleOrError);
-      funnel("mcp_call");
+      funnel(isSample ? "sample_run" : "mcp_call");
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
@@ -417,6 +437,27 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       }
       const profile = (args.profile as InvoiceProfile | undefined) ?? undefined;
 
+      let report;
+      let normalizedKeys: string[] = [];
+      let detectedFormat = "EN16931-JSON";
+      try {
+        if (typeof raw === "string" && raw.trim().startsWith("<")) {
+          const rt = validateXmlRoundTrip(raw, profile);
+          detectedFormat = `${rt.format}-XML`;
+          report = rt.report;
+        } else {
+          const normalized = normalizeInvoiceAliases(raw);
+          normalizedKeys = normalized.normalizedKeys;
+          report = validateInvoice(normalized.invoice, { profile });
+        }
+      } catch (err) {
+        return invalidParams(err instanceof Error && err.message === "Payload exceeds maximum allowed size."
+          ? err.message : "Provide a valid EN 16931 JSON object or UBL/CII XML invoice.");
+      }
+      if (report.errors.some(e => e.ruleId === "BR-02")) {
+        return invalidParams("Missing invoice number (BT-1). Use the seller's actual invoice number.", report.errors);
+      }
+
       const check = await deps.meterOperation("mcp:validate_en16931_invoice", 1);
       if (!check.authenticated) {
         return Response.json(
@@ -432,89 +473,69 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         return quotaExhaustedResponse(rpcId, check, deps.env);
       }
 
-      if (args.isSample === true) funnel("sample_run");
-      try {
-        let report;
-        let normalizedKeys: string[] = [];
-        let detectedFormat = "EN16931-JSON";
-        if (typeof raw === "string" && raw.trim().startsWith("<")) {
-          const rt = validateXmlRoundTrip(raw, profile);
-          detectedFormat = `${rt.format}-XML`;
-          report = rt.report;
-        } else {
-          const normalized = normalizeInvoiceAliases(raw);
-          normalizedKeys = normalized.normalizedKeys;
-          report = validateInvoice(normalized.invoice, { profile });
-        }
-
-        funnel("mcp_call");
-        if (!report.valid && report.errors.length > 0) {
-          const first = report.errors[0];
-          deps.onOpsEvent?.({
-            app: OPS_APP,
-            kind: "friction",
-            route: "/mcp",
-            category: "verifier_fail",
-            rule: first.ruleId || "EN16931_MCP_VALIDATE_FAIL",
-            message: `${report.errors.length} validation error(s) — ${first.ruleId} (${first.btCode})`,
-          });
-        }
-
-        if (report.valid === true && args.isSample !== true) funnel("own_data_success");
-        const out = {
-          format: detectedFormat,
-          ...(normalizedKeys.length && { normalizedKeys }),
-          report,
-          ...(!report.valid && {
-            repairHint: repairHint(
-              deps.env, "invoice", report.errors,
-              detectedFormat === "EN16931-JSON" && report.errors.some(e => ["BR-02", "BR-05", "BR-06"].includes(e.ruleId))
-                ? "Fill the listed fields or pass messy Stripe, Shopify or ERP JSON to map_and_compile_einvoice for the exact humanInputGaps."
-                : "Apply the fixSuggestion for each report error and resubmit the corrected invoice.",
-              validationExample.invoice
-            ),
-          }),
-          quota: check.snapshot,
-        };
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpcId,
-          result: toolResult(out, check, deps.env),
-        });
-      } catch (err) {
-        const reason = err instanceof Error && err.message === "Payload exceeds maximum allowed size."
-          ? err.message : "Validation parse error.";
+      funnel(isSample ? "sample_run" : "mcp_call");
+      if (!isSample && !report.valid && report.errors.length > 0) {
+        const first = report.errors[0];
         deps.onOpsEvent?.({
           app: OPS_APP,
           kind: "friction",
           route: "/mcp",
           category: "verifier_fail",
-          rule: "XML_OR_JSON_PARSE_ERROR",
-          message: "Invoice parsing failed.",
-        });
-        const recommendedAction = "Provide invoice as a valid EN 16931 JSON object or a UBL/CII XML string starting with '<', or use map_and_compile_einvoice for messy inputs.";
-        const proUpgrade = buildProUpgrade(check, deps.env);
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpcId,
-          result: {
-            content: [{ type: "text", text: `${reason} ${recommendedAction}` }],
-            structuredContent: {
-              repairHint: repairHint(deps.env, "invoice", [], recommendedAction, validationExample.invoice),
-              ...(proUpgrade ? { proUpgrade } : {}),
-            },
-            isError: true,
-          },
+          rule: first.ruleId || "EN16931_MCP_VALIDATE_FAIL",
+          message: `${report.errors.length} validation error(s) — ${first.ruleId} (${first.btCode})`,
         });
       }
+
+      if (report.valid === true && !isSample) funnel("own_data_success");
+      const out = {
+        format: detectedFormat,
+        ...(normalizedKeys.length && { normalizedKeys }),
+        report,
+        ...(!report.valid && {
+          repairHint: repairHint(
+            deps.env, "invoice", report.errors,
+            detectedFormat === "EN16931-JSON" && report.errors.some(e => ["BR-02", "BR-05", "BR-06"].includes(e.ruleId))
+              ? "Fill the listed fields or pass messy Stripe, Shopify or ERP JSON to map_and_compile_einvoice for the exact humanInputGaps."
+              : "Apply the fixSuggestion for each report error and resubmit the corrected invoice.",
+            validationExample.invoice
+          ),
+        }),
+        quota: check.snapshot,
+      };
+      return Response.json({
+        jsonrpc: "2.0",
+        id: rpcId,
+        result: toolResult(out, check, deps.env),
+      });
     }
 
     if (toolName === "map_and_compile_einvoice") {
-      const rawInput = extractMcpToolPayload(args, "input", [
+      let rawInput = extractMcpToolPayload(args, "input", [
         "invoice", "payload", "data", "json", "document", "body", "xml",
       ]);
       if (!isToolPayload(rawInput)) {
         return invalidParams("Expected 'input' to be an object or non-empty string.");
+      }
+
+      const profile: InvoiceProfile = (args.profile as InvoiceProfile) ?? "FACTUR-X";
+      const outputFormat: string = args.outputFormat ?? "all";
+
+      // Resolve vendor, CSV, text and XML identities locally before billing or AI extraction.
+      let mapped;
+      try {
+        if (typeof rawInput === "string" && /^(?:[\[{]|"\s*\{|```)/.test(rawInput.trimStart())) {
+          const decoded = safeJsonParse(rawInput);
+          if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
+            return invalidParams("Provide a JSON invoice object.");
+          }
+          rawInput = decoded;
+        }
+        mapped = await mapMessyInputToEn16931(rawInput, { profile, allowAi: false });
+      } catch {
+        return invalidParams("Provide a valid invoice export, CSV, invoice text or supported XML.");
+      }
+      if (mapped.validation.errors.some(e => e.ruleId === "BR-02")) {
+        return invalidParams("Missing invoice number (BT-1). Supply the seller's actual invoice number.", mapped.validation.errors);
       }
 
       const check = await deps.meterOperation("mcp:map_and_compile_einvoice", 1);
@@ -532,22 +553,16 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         return quotaExhaustedResponse(rpcId, check, deps.env);
       }
 
-      const profile: InvoiceProfile = (args.profile as InvoiceProfile) ?? "FACTUR-X";
-      const outputFormat: string = args.outputFormat ?? "all";
+      if (check.allowAi && deps.env.AI && (!mapped.validation.valid || mapped.sourceKind === "plain-text")) {
+        mapped = await mapMessyInputToEn16931(rawInput, { profile, ai: deps.env.AI, allowAi: true });
+      }
 
-      if (args.isSample === true) funnel("sample_run");
-      const mapped = await mapMessyInputToEn16931(rawInput, {
-        profile,
-        ai: deps.env.AI,
-        allowAi: check.allowAi,
-      });
-
-      funnel("mcp_call");
+      funnel(isSample ? "sample_run" : "mcp_call");
       if (mapped.aiTokensUsed > 0) {
         await deps.recordAiTokens(mapped.aiTokensUsed);
       }
 
-      if (!mapped.validation.valid && mapped.validation.errors.length > 0) {
+      if (!isSample && !mapped.validation.valid && mapped.validation.errors.length > 0) {
         const first = mapped.validation.errors[0];
         deps.onOpsEvent?.({
           app: OPS_APP,
@@ -572,7 +587,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         artifacts.facturXPdfFileName = pdf.fileName;
       }
 
-      if (mapped.validation.valid === true && args.isSample !== true) funnel("own_data_success");
+      if (mapped.validation.valid === true && !isSample) funnel("own_data_success");
       const out = {
         ...(!mapped.validation.valid && {
           repairHint: repairHint(
@@ -599,11 +614,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       });
     }
 
-    return Response.json({
-      jsonrpc: "2.0",
-      id: rpcId,
-      error: { code: -32601, message: `Unknown MCP tool '${toolName}'.` },
-    });
+    return invalidParams("Unknown tool. Use tools/list for supported names.");
   }
 
   return Response.json({

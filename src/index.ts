@@ -63,7 +63,7 @@ import {
   renderStripeToXrechnungPage,
 } from "./ui/seo-pages";
 import { handleIntake, packages } from "./setup";
-import { handleGetConfig, handleIntent, handleLead } from "./conversion";
+import { handleGetConfig, handleIntent, handleLead, readBoundedBody } from "./conversion";
 import { renderSetup } from "./ui/setup";
 import {
   getFreshBooksConfig,
@@ -313,6 +313,9 @@ const routes = {
       return withCors(Response.redirect(CLEARINVOICE_CANONICAL_ORIGIN + pathname + url.search, 301));
     }
 
+    if (pathname === "/api/webhooks/polar" && method !== "POST") {
+      return new Response(null, { status: 405, headers: { Allow: "POST" } });
+    }
     if (method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -583,6 +586,16 @@ const routes = {
           })).authenticated) requestedWs = tenant.workspaceId;
         }
         const stub = env.BILLING_LEDGER.getByName(requestedWs);
+        if (body.workspaceId && !request.headers.has("X-Polar-License-Key") &&
+            (await stub.getQuotaSnapshot(requestedWs)).plan !== "free") {
+          const tenant = await resolveTenantAndStub(request, env);
+          if (!tenant.rawApiKey || tenant.keyFormatInvalid || tenant.workspaceId !== requestedWs ||
+              !(await stub.verifyAndConsume({
+                workspaceId: requestedWs, rawApiKey: tenant.rawApiKey, operation: "billing:provision", units: 0,
+              })).authenticated) {
+            return withCors(Response.json({ error: "WORKSPACE_KEY_REQUIRED" }, { status: 401 }));
+          }
+        }
         const created = await stub.provisionApiKey(
           requestedWs,
           body.label?.trim() || "Sandbox API Key"
@@ -662,7 +675,9 @@ const routes = {
           );
         }
 
-        const rawBody = await request.text();
+        const rawBody = await readBoundedBody(request, 256 * 1024).catch(() => undefined);
+        if (rawBody === null) return Response.json({ error: "PAYLOAD_TOO_LARGE" }, { status: 413 });
+        if (rawBody === undefined) return Response.json({ error: "BAD_REQUEST" }, { status: 400 });
         const sigValid = await verifyWebhookHmac({
           rawBody,
           secret,
@@ -688,6 +703,7 @@ const routes = {
         let parsedBody: Record<string, any>;
         try {
           parsedBody = JSON.parse(rawBody);
+          if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) throw new Error();
         } catch {
           return Response.json(
             { error: "BAD_REQUEST", message: "Invalid JSON webhook body." },
@@ -719,6 +735,13 @@ const routes = {
         }
         if (provider === "polar" && productId != null && productId !== POLAR_PRODUCT_ID) {
           return Response.json({ ok: true, ignored: "other_product" });
+        }
+        if (provider === "polar" && productId == null) {
+          return Response.json({ ok: true, ignored: "missing_product" });
+        }
+        if (provider === "polar" && !["order.paid", "subscription.active", "subscription.revoked",
+            "subscription.canceled", "order.refunded"].includes(parsedBody.type)) {
+          return Response.json({ ok: true, ignored: "unrelated_event" });
         }
         let entitlement;
         try {
