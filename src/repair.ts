@@ -1,5 +1,5 @@
 import type { ValidationIssue } from "./engine";
-import { validatePolarCheckoutUrl } from "./conversion";
+import { PRO_URL } from "./checkout";
 import registry from "../server.json";
 
 export const SETUP_URL = `${registry.websiteUrl}/setup`;
@@ -45,12 +45,11 @@ export function repairHint(
       (typeof amount === "number" && Number.isFinite(amount) ? ` (${amount.toFixed(2)} with current VAT).` : ".") +
       " Example: 100.00 + 19.00 = 119.00. Recheck totals.payableAmount.";
   }
-  const checkoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
   return {
     missingOrInvalidFields,
     recommendedAction,
     ...(identity && minimalValidExample ? { minimalValidExample } : {}),
-    ...(checkoutUrl ? { checkoutUrl } : {}),
+    checkoutUrl: PRO_URL,
     setupUrl: SETUP_URL,
     wiseInvoiceRequest,
   };

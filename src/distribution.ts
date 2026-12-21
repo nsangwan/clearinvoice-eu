@@ -1,7 +1,7 @@
 import { wiseInvoiceRequest } from "./repair";
 import { samplePacks } from "./sample-packs";
 import registry from "../server.json";
-import { validatePolarCheckoutUrl } from "./conversion";
+import { PRO_URL } from "./checkout";
 import { MCP_PROTOCOL_VERSION, MCP_TOOLS_CATALOG } from "./mcp/server";
 import { CLEARINVOICE_ICON_PATH } from "./ui/icon";
 
@@ -50,7 +50,6 @@ export function buildMcpRegistryManifest(env: Env) {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "25", 10) || 25;
-  const polarCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
 
   return {
     schemaVersion: "1.0",
@@ -103,7 +102,7 @@ export function buildMcpRegistryManifest(env: Env) {
         name: "ClearInvoice EU Pro",
         monthlyQuota: 10000,
         priceMonthlyUsd: 49,
-        ...(polarCheckoutUrl ? { checkoutUrl: polarCheckoutUrl } : {}),
+        checkoutUrl: PRO_URL,
         setupUrl: `${origin}/setup`,
       },
     },
@@ -127,7 +126,6 @@ export function buildMcpRegistryManifest(env: Env) {
 export function buildMcpServerCard(env: Env) {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
   const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "25", 10) || 25;
-  const polarCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
   const remote = registry.remotes[0];
 
   return {
@@ -166,7 +164,7 @@ export function buildMcpServerCard(env: Env) {
         name: "ClearInvoice EU Pro",
         monthlyQuota: 10000,
         priceMonthlyUsd: 49,
-        ...(polarCheckoutUrl ? { checkoutUrl: polarCheckoutUrl } : {}),
+        checkoutUrl: PRO_URL,
       },
       setupUrl: `${origin}/setup`,
       setupNotes: "One-time setup packages. Use wiseInvoiceRequest for Wise B2B billing.",
@@ -226,11 +224,8 @@ ${items}
 
 export function renderLlmsTxt(env: Env): string {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
-  const polarUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
-  const proPricingNote = polarUrl
-    ? `ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${polarUrl})`
-    : `ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${origin}/pricing)`;
+  const proPricingNote = `ClearInvoice EU Pro ($49/mo for 10,000 validations/compilations via ${PRO_URL})`;
 
   return `# ClearInvoice EU
 
@@ -288,7 +283,6 @@ ${diagnosticLinks}
 
 export function renderLlmsFullTxt(env: Env): string {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
-  const polarUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
 
   return `# ClearInvoice EU — Complete LLM, Agent & Developer Technical Specification
@@ -412,7 +406,7 @@ curl -X POST ${origin}/mcp \\
 ## 4. Quotas, Pricing & Billing
 
 - **Free Sandbox:** \`25\` validations/compilations per calendar month per workspace (anonymous IP or self-serve \`POST /api/v1/keys\`), \`$0/mo\`.
-- **ClearInvoice EU Pro:** \`10,000\` validations/compilations per month, full Factur-X PDF/A-3 + XRechnung 3.0.2 + Peppol UBL 2.1 + Workers AI Mapper, \`$49/mo\`${polarUrl ? ` via Polar.sh: ${polarUrl}` : ` (${origin}/pricing)`}
+- **ClearInvoice EU Pro:** \`10,000\` validations/compilations per month, full Factur-X PDF/A-3 + XRechnung 3.0.2 + Peppol UBL 2.1 + Workers AI Mapper, \`$49/mo\` via Polar.sh: ${PRO_URL}
 - [One-time setup packages](${origin}/setup)
 - ${wiseInvoiceRequest.method} ${wiseInvoiceRequest.url} — ${wiseInvoiceRequest.description}
 - **HTTP 402 x402 Upgrade Contract:** When free quota is exhausted, REST and MCP endpoints return structured \`HTTP 402 Payment Required\` with workspace-tagged upgrade URLs; Polar webhook (\`POST /api/webhooks/polar\`) unlocks \`10,000/mo\` instantaneously inside \`BillingLedgerDO\`.

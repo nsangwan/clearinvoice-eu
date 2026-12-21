@@ -63,6 +63,7 @@ import {
   renderStripeToXrechnungPage,
 } from "./ui/seo-pages";
 import { handleIntake, packages } from "./setup";
+import { checkout, PRO_URL } from "./checkout";
 import { handleGetConfig, handleIntent, handleLead, readBoundedBody } from "./conversion";
 import { renderSetup } from "./ui/setup";
 import {
@@ -254,7 +255,10 @@ function isVerifiedBuiltinSample(
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    if (request.method !== "HEAD") return routes.fetch(request, env, ctx);
+    // Checkout must distinguish link checks from actual GET navigations.
+    if (request.method !== "HEAD" || /^\/(?:api\/)?checkout\//.test(new URL(request.url).pathname)) {
+      return routes.fetch(request, env, ctx);
+    }
     const response = await routes.fetch(new Request(request, { method: "GET" }), env, ctx);
     return new Response(null, response);
   },
@@ -321,9 +325,12 @@ const routes = {
     }
 
     try {
+      if (["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo", "/billing/wise"].includes(pathname)) {
+        return checkout(request, env, ctx);
+      }
       // 1. Public Web Workbench & Compliance/SEO Pages
       if (method === "GET" && pathname === "/") {
-        return htmlResponse(renderWorkbenchPage(url.origin, env.POLAR_CHECKOUT_URL));
+        return htmlResponse(renderWorkbenchPage(url.origin, PRO_URL));
       }
       if (method === "GET" && (
         pathname === "/xrechnung-leitweg-id-validator" ||
@@ -713,7 +720,15 @@ const routes = {
 
         const data = parsedBody?.data;
         const productId = data?.product_id ?? data?.product?.id ?? data?.items?.[0]?.product_id;
-        const fallbackId = request.headers.get("webhook-id") || crypto.randomUUID();
+        const fallbackId = request.headers.get("webhook-id") || await sha256Hex(rawBody);
+        const eventType = parsedBody.type ?? parsedBody.event_type;
+        if (provider === "dodo" && ![
+          "payment.succeeded", "subscription.active", "subscription.renewed",
+          "subscription.cancelled", "subscription.canceled", "subscription.expired",
+          "subscription.revoked", "payment.refunded", "refund.succeeded",
+        ].includes(eventType)) {
+          return Response.json({ ok: true, ignored: "unrelated_event" });
+        }
         const setup = packages.find(p => p.id === productId);
         const recordPayment = async (context: string) => {
           if (provider === "polar") {
@@ -726,6 +741,12 @@ const routes = {
             if (order) keys.push("order:" + order);
             if (!keys.length) keys.push("event:" + fallbackId);
             if (!await env.BILLING_LEDGER.getByName("polar-payments").claimPayment(keys)) return;
+          } else {
+            const payment = parsedBody.data ?? parsedBody.payload ?? parsedBody;
+            const subscription = payment.subscription_id || (eventType === "subscription.active" && payment.id);
+            const key = subscription ? "subscription:" + subscription
+              : "payment:" + (payment.payment_id || payment.id || parsedBody.event_id || parsedBody.id || fallbackId);
+            if (!await env.BILLING_LEDGER.getByName("dodo-payments").claimPayment([key])) return;
           }
           emitOps(ctx, request, { app: OPS_APP, kind: "funnel", stage: "checkout_paid", route: pathname, context });
         };

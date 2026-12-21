@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { PRO_URL, WISE_URL } from "../src/checkout";
 import readme from "../README.md?raw";
 import install from "../llms-install.md?raw";
 import { env, exports } from "cloudflare:workers";
@@ -508,15 +509,16 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(disc.serverCard).toBe("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
     expect(disc.upgrade).toEqual({
       plan: "ClearInvoice EU Pro ($49/mo)",
-      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      checkoutUrl: PRO_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
     // 2) Parse errors carry checkout guidance in the repair hint
     const parseErr = await call(validate, { invoice: "not-json-or-xml" });
     expect(parseErr.error.code).toBe(-32602);
+    expect(parseErr.error.data._meta.upgrade).toMatchObject({ checkoutUrl: PRO_URL, wiseUrl: WISE_URL });
     expect(parseErr.error.data.repairHint).toMatchObject({
-      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      checkoutUrl: PRO_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
@@ -547,16 +549,17 @@ describe("MCP friction hardening & defensive normalization", () => {
       expect(res.status).toBe(402);
       const body = (await res.json()) as any;
       expect(body.error.code).toBe(-32002);
-      expect(body.error.message).toContain(env.POLAR_CHECKOUT_URL);
+      expect(body.error.message).toContain(PRO_URL);
       expect(body.error.message).toContain("https://clearinvoice.pistacks.com/setup");
       expect(body.error.data).toMatchObject({
         httpStatus: 402,
-        polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+        polarCheckoutUrl: PRO_URL + "?workspace_id=ws_exhausted",
+        _meta: { upgrade: { checkoutUrl: PRO_URL + "?workspace_id=ws_exhausted", wiseUrl: WISE_URL } },
         setupUrl: "https://clearinvoice.pistacks.com/setup",
       });
     }
 
-    // 4) When POLAR_CHECKOUT_URL is unset, toolResult omits checkoutUrl cleanly without "undefined"
+    // 4) When POLAR_CHECKOUT_URL is unset, toolResult still links to the fallback
     const reqNoPolar = new Request("https://clearinvoice.pistacks.com/mcp", {
       method: "POST",
       body: JSON.stringify({
@@ -573,7 +576,7 @@ describe("MCP friction hardening & defensive normalization", () => {
       recordAiTokens: async () => {},
     });
     const noPolarBody = (await resNoPolar.json()) as any;
-    expect(noPolarBody.result.structuredContent.proUpgrade).not.toHaveProperty("checkoutUrl");
+    expect(noPolarBody.result.structuredContent.proUpgrade).toHaveProperty("checkoutUrl", PRO_URL);
     expect(noPolarBody.result.structuredContent.proUpgrade.setupUrl).toBe("https://clearinvoice.pistacks.com/setup");
     expect(noPolarBody.result.content[0].text).not.toContain("undefined");
     expect(noPolarBody.result.content[0].text).toContain("https://clearinvoice.pistacks.com/setup");
@@ -679,7 +682,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(valFail.error.code).toBe(-32602);
     expect(valFail.error.data.repairHint.minimalValidExample).toBeDefined();
     expect(valFail.error.data.repairHint).toMatchObject({
-      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      checkoutUrl: PRO_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
@@ -692,7 +695,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(mapFail.error.code).toBe(-32602);
     expect(mapFail.error.data.repairHint.minimalValidExample).toBeDefined();
     expect(mapFail.error.data.repairHint).toMatchObject({
-      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      checkoutUrl: PRO_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
@@ -711,7 +714,7 @@ describe.each([[validate, "invoice"], [map, "input"]])("%s repair guidance", (na
     const { error, events, meterCalls } = await call(name, args);
     expect(error.code).toBe(-32602);
     expect(error.data.repairHint).toMatchObject({
-      checkoutUrl: env.POLAR_CHECKOUT_URL, setupUrl: "https://clearinvoice.pistacks.com/setup",
+      checkoutUrl: PRO_URL, setupUrl: "https://clearinvoice.pistacks.com/setup",
       recommendedAction: expect.stringContaining(key + ".seller.name"),
     });
     expect(error.data.repairHint.recommendedAction).toContain(key + ".invoiceNumber");

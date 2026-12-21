@@ -1,3 +1,5 @@
+import { PRO_URL } from "./checkout";
+export { validatePolarCheckoutUrl } from "./checkout";
 import { z } from "zod";
 import { sha256Hex } from "./billing/ledger-do";
 import { emitOps, OPS_APP, sanitizeOpsMessage } from "./opsTelemetry";
@@ -70,34 +72,8 @@ function jsonFail(status: number, error: string, extraHeaders: Record<string, st
   );
 }
 
-/**
- * Strictly validates Polar checkout URLs to https://buy.polar.sh/<path> only.
- * Rejects non-HTTPS, credentials, custom ports, bare origin, or other hosts.
- */
-export function validatePolarCheckoutUrl(value?: string): string | null {
-  if (!value || typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (
-      parsed.protocol !== "https:" ||
-      parsed.hostname !== "buy.polar.sh" ||
-      parsed.username ||
-      parsed.password ||
-      parsed.port ||
-      parsed.pathname.length <= 1
-    ) {
-      return null;
-    }
-    return parsed.href;
-  } catch {
-    return null;
-  }
-}
-
 export function buildPublicConfig(env: Env) {
-  const pro = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+  const pro = PRO_URL;
   return {
     ok: true,
     checkout: {

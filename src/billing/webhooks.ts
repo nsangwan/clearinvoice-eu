@@ -1,4 +1,4 @@
-import { validatePolarCheckoutUrl } from "../conversion";
+import { DODO_URL, PRO_URL, WISE_URL } from "../checkout";
 import { BillingPlan, WorkspaceQuotaSnapshot } from "./ledger-do";
 
 function hexToBytes(hex: string): Uint8Array | null {
@@ -171,7 +171,7 @@ export function parseWebhookEntitlement(
     metadata.plan ?? data.product?.name ?? data.plan_name ?? "pro"
   ).toLowerCase();
 
-  const isRevocation = /canceled|revoked|expired|refunded/i.test(eventType);
+  const isRevocation = /cancelled|canceled|revoked|expired|refunded/i.test(eventType) || eventType === "refund.succeeded";
   if (isRevocation) {
     return {
       workspaceId,
@@ -203,19 +203,9 @@ export function buildPaymentRequiredResponse(
   snapshot: WorkspaceQuotaSnapshot,
   env: Env
 ): Response {
-  const polarBase = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
-  const dodoBase =
-    env.DODO_CHECKOUT_URL || "https://checkout.dodopayments.com/buy/clearinvoice-eu-pro";
-
-  const sepPolar = polarBase?.includes("?") ? "&" : "?";
-  const sepDodo = dodoBase.includes("?") ? "&" : "?";
-
-  const polarCheckout = polarBase && `${polarBase}${sepPolar}metadata[workspace_id]=${encodeURIComponent(
-    snapshot.workspaceId
-  )}`;
-  const dodoCheckout = `${dodoBase}${sepDodo}metadata_workspace_id=${encodeURIComponent(
-    snapshot.workspaceId
-  )}`;
+  const query = "?workspace_id=" + encodeURIComponent(snapshot.workspaceId);
+  const polarCheckout = PRO_URL + query;
+  const dodoCheckout = DODO_URL + query;
 
   const payload = {
     error: "PAYMENT_REQUIRED",
@@ -234,7 +224,8 @@ export function buildPaymentRequiredResponse(
           priceUsdMonthly: 49,
           includedInvoicesMonthly: 10000,
           checkoutUrls: {
-            ...(polarCheckout && { polar: polarCheckout }),
+            polar: polarCheckout,
+            wise: WISE_URL,
             dodo: dodoCheckout,
           },
         },
@@ -247,7 +238,7 @@ export function buildPaymentRequiredResponse(
     headers: {
       "X-Quota-Limit": String(snapshot.quotaLimit),
       "X-Quota-Remaining": "0",
-      ...(polarCheckout && { "X-Upgrade-Checkout-Polar": polarCheckout }),
+      "X-Upgrade-Checkout-Polar": polarCheckout,
       "X-Upgrade-Checkout-Dodo": dodoCheckout,
     },
   });

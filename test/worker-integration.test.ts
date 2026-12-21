@@ -1,3 +1,4 @@
+import { PRO_URL } from "../src/checkout";
 import { CLEARINVOICE_ICON_SVG } from "../src/ui/icon";
 import samples from "../src/ui/vendor-samples.json";
 import { describe, expect, it, vi } from "vitest";
@@ -339,27 +340,22 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       false,
       ["sign"]
     );
-    const mac = new Uint8Array(
-      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody))
-    );
-    const hexSig = Array.from(mac)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-
-    const res = await worker.fetch(
-      new Request("https://clearinvoice.pistacks.com/api/webhooks/dodo", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-dodo-signature": hexSig,
-        },
-        body: rawBody,
-      }),
-      testEnv,
-      ctx
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as any;
+    const deliver = async (payload: string) => {
+      const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+      const hexSig = Array.from(mac).map(b => b.toString(16).padStart(2, "0")).join("");
+      const res = await worker.fetch(
+        new Request("https://clearinvoice.pistacks.com/api/webhooks/dodo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-dodo-signature": hexSig },
+          body: payload,
+        }), testEnv, ctx
+      );
+      expect(res.status).toBe(200);
+      return await res.json() as any;
+    };
+    expect(await deliver(rawBody.replace("subscription.active", "payment.failed")))
+      .toEqual({ ok: true, ignored: "unrelated_event" });
+    const body = await deliver(rawBody);
     expect(body.quota.plan).toBe("enterprise");
     expect(body.quota.quotaLimit).toBe(100000);
   });
@@ -385,6 +381,9 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
     });
     const listJson = (await listRes.json()) as any;
+    for (const rpc of [initJson, listJson]) {
+      expect(rpc.result._meta.upgrade).toMatchObject({ checkoutUrl: PRO_URL, wiseUrl: "https://clearinvoice.pistacks.com/billing/wise" });
+    }
     expect(listJson.result.tools.map((t: any) => t.name)).toEqual([
       "validate_en16931_invoice",
       "map_and_compile_einvoice",
@@ -489,13 +488,13 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     for (const { result } of [compileRpc, valRpc, expRpc]) {
       const { proUpgrade, quota } = result.structuredContent;
       expect(result._meta.upgrade).toMatchObject({
-        checkoutUrl: env.POLAR_CHECKOUT_URL, freeQuotaMonthly: 25,
+        checkoutUrl: PRO_URL, freeQuotaMonthly: 25,
         remainingFreeQuota: quota?.quotaRemaining ?? expect.any(Number),
         wiseInvoiceRequest: { method: "POST", url: "https://clearinvoice.pistacks.com/api/v1/lead" },
       });
       expect(proUpgrade).toEqual({
         plan: "ClearInvoice EU Pro ($49/mo)",
-        checkoutUrl: env.POLAR_CHECKOUT_URL,
+        checkoutUrl: PRO_URL,
         setupUrl: "https://clearinvoice.pistacks.com/setup",
         deliverables: [
           "10,000 validations/compilations per month",
@@ -506,7 +505,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       });
       const payload = JSON.parse(result.content[0].text);
       expect(payload.proUpgrade).toContain(proUpgrade.plan);
-      expect(payload.proUpgrade).toContain(env.POLAR_CHECKOUT_URL);
+      expect(payload.proUpgrade).toContain(PRO_URL);
       expect(payload.proUpgrade).toContain("https://clearinvoice.pistacks.com/setup");
       expect({ ...payload, proUpgrade }).toEqual(result.structuredContent);
     }
@@ -840,7 +839,7 @@ describe("Implementation sales and funnel integrity", () => {
       const signature = await signStandardWebhook(secret, id, ts, body);
       const res = await worker.fetch(new Request(origin + "/api/webhooks/polar", {
         method: "POST", body, headers: {
-          "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": signature, "x-ops-telemetry-test": "1",
+          "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": signature, "x-ops-telemetry-test": "1", "User-Agent": "PolarBot",
         },
       }), { ...env, POLAR_WEBHOOK_SECRET: secret }, ctx);
       expect(res.status).toBe(200);
@@ -860,6 +859,10 @@ describe("Implementation sales and funnel integrity", () => {
       }
       const paid = mock.mock.calls.filter(([, init]) => String(init?.body).includes("checkout_paid"));
       expect(paid).toHaveLength(5);
+      for (const [, init] of paid) {
+        expect(JSON.parse(String(init?.body)).isBot).toBe(false);
+        expect(new Headers(init?.headers).get("User-Agent")).toBe("ClearInvoice-Payments/1.0");
+      }
     } finally { mock.mockRestore(); }
   });
 
@@ -962,10 +965,10 @@ describe("Implementation sales and funnel integrity", () => {
     }
     expect(html).toContain('href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup"');
     expect(html).toContain('if (currentIsSample) {\n        document.getElementById("sample-offer").hidden = false;');
-    const upgrades = html.match(/<a [^>]*data-ops-stage="upgrade_click"[^>]*>/g) ?? [];
+    const upgrades = html.match(/<a [^>]*data-checkout="pro"[^>]*>/g) ?? [];
     expect(upgrades).toHaveLength(3);
-    for (const link of upgrades) expect(link).toContain(`href="${env.POLAR_CHECKOUT_URL}"`);
-    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"], [data-ops-stage="lead_intent"]')`);
+    for (const link of upgrades) expect(link).toContain(`href="${PRO_URL}"`);
+    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="lead_intent"]')`);
     expect(html).toContain("if (count > 0)");
     expect(html).toContain("else if (rep.valid === true)");
     expect(html).toContain('"/setup?source=workbench&profile=" + profile + "&errors=" + rules.map(encodeURIComponent).join(",")');

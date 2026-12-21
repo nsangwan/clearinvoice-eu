@@ -962,7 +962,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <strong id="action-error-title">Request could not be completed</strong>
         <p id="action-error-msg"></p>
         <div id="action-error-cta" hidden>
-          <a id="action-error-upgrade" href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="quota-exhausted-inline">Upgrade to ClearInvoice EU Pro ($49/mo) →</a>
+          <a id="action-error-upgrade" href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="quota-exhausted-inline">Upgrade to ClearInvoice EU Pro ($49/mo) →</a>
           <button type="button" class="chip-btn" id="action-error-activate-btn">Activate Polar License Key</button>
         </div>
       </aside>
@@ -980,7 +980,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <div id="pass-offer" hidden>
           <div class="offer-links">
             <a id="pass-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Compare setup packages</a>
-            <a href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
+            <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
           </div>
         </div>
       </aside>
@@ -997,7 +997,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <strong id="pro-title">ClearInvoice EU Pro ($49/mo)</strong>
         <div id="pro-next"></div>
         <p>Process batches as ZIP files or run up to 10,000 checks and conversions each month through REST or MCP.</p>
-        <a id="post-run-polar-cta" href="${escapeHtml(polarCheckoutUrl)}" data-ops-stage="upgrade_click" data-ops-context="post-run-result">Open Polar checkout · $49/mo →</a>
+        <a id="post-run-polar-cta" href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="post-run-result">Open Polar checkout · $49/mo →</a>
         <details id="wise-invoice-box">
           <summary id="wise-invoice-trigger">Pay by Wise B2B invoice (EUR, GBP, USD, CAD)</summary>
           <form id="wise-lead-form" class="wise-form-grid" action="/api/v1/lead" method="POST">
@@ -1313,12 +1313,6 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       .then(res => res.ok ? res.json() : null)
       .then(cfg => {
         if (!cfg) return;
-        const proUrl = cfg.checkout?.pro;
-        if (typeof proUrl === "string" && proUrl.startsWith("https://buy.polar.sh/")) {
-          document.querySelectorAll('[data-ops-stage="upgrade_click"]').forEach(link => {
-            link.setAttribute("href", proUrl);
-          });
-        }
         const currencySelect = document.getElementById("wise-currency-select");
         if (currencySelect && Array.isArray(cfg.currencies) && cfg.currencies.length > 0) {
           const prev = currencySelect.value;
@@ -1460,10 +1454,6 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       const stage = event.currentTarget.dataset.opsStage;
       event.stopPropagation();
       const context = event.currentTarget.dataset.opsContext;
-      if (stage === "upgrade_click") {
-        fireIntent("pro", context);
-        return;
-      }
       if (typeof window.PiStackOps?.track === "function") {
         window.PiStackOps.track(stage, context);
         return;
@@ -1476,7 +1466,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       }
     }
 
-    document.querySelectorAll('[data-ops-stage="upgrade_click"], [data-ops-stage="lead_intent"]').forEach(link => link.addEventListener("click", trackAction));
+    document.querySelectorAll('[data-ops-stage="lead_intent"]').forEach(link => link.addEventListener("click", trackAction));
 
     const wiseBox = document.getElementById("wise-invoice-box");
     const wiseForm = document.getElementById("wise-lead-form");

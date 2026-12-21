@@ -1,6 +1,6 @@
 import { repairHint, SETUP_URL, wiseInvoiceRequest } from "../repair";
 import { invoiceNumberOf, normalizeInvoiceAliases, safeJsonParse, sanitizePlainValue } from "../engine/normalize";
-import { validatePolarCheckoutUrl } from "../conversion";
+import { DODO_URL, PRO_URL, WISE_URL } from "../checkout";
 import { validationExample } from "./example";
 import registry from "../../server.json";
 import {
@@ -153,8 +153,11 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+const upgradeMeta = {
+  upgrade: { checkoutUrl: PRO_URL, wiseUrl: WISE_URL, wiseInvoiceRequest, setupUrl: SETUP_URL },
+};
+
 export function handleMcpGetDiscovery(origin: string, env?: Env): Response {
-  const checkoutUrl = validatePolarCheckoutUrl(env?.POLAR_CHECKOUT_URL);
   return Response.json({
     name: "clearinvoice-eu-mcp",
     version: registry.version,
@@ -169,7 +172,7 @@ export function handleMcpGetDiscovery(origin: string, env?: Env): Response {
     },
     upgrade: {
       plan: "ClearInvoice EU Pro ($49/mo)",
-      ...(checkoutUrl ? { checkoutUrl } : {}),
+      checkoutUrl: PRO_URL,
       setupUrl: SETUP_URL,
     },
     tools: MCP_TOOLS_CATALOG,
@@ -216,7 +219,6 @@ function isToolPayload(value: unknown): boolean {
 
 function buildProUpgrade(check: QuotaCheckResult, env: Env, metered = true) {
   if (check.snapshot.plan !== "free") return undefined;
-  const checkoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
   return {
     plan: "ClearInvoice EU Pro ($49/mo)",
     ...(metered ? { remainingFreeQuota: check.snapshot.quotaRemaining } : {}),
@@ -225,7 +227,7 @@ function buildProUpgrade(check: QuotaCheckResult, env: Env, metered = true) {
       "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
       "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp)",
     ],
-    ...(checkoutUrl ? { checkoutUrl } : {}),
+    checkoutUrl: PRO_URL,
     setupUrl: SETUP_URL,
   };
 }
@@ -239,9 +241,10 @@ function formatProUpgradeSummary(proUpgrade: NonNullable<ReturnType<typeof build
 }
 
 function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: Env): Response {
-  const checkoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+  const query = "?workspace_id=" + encodeURIComponent(check.snapshot.workspaceId);
+  const checkoutUrl = PRO_URL + query;
   const upgradeLinks = [
-    checkoutUrl ? `Upgrade to Pro ($49/mo): ${checkoutUrl}` : null,
+    `Upgrade to Pro ($49/mo): ${checkoutUrl}`,
     `B2B Wise EUR/USD setup: ${SETUP_URL}`,
   ].filter(Boolean).join(" | ");
   return Response.json(
@@ -252,12 +255,13 @@ function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: En
         code: -32002,
         message: `Payment Required: Monthly free quota (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}. ${upgradeLinks}`,
         data: {
+          _meta: { upgrade: { ...upgradeMeta.upgrade, checkoutUrl } },
           httpStatus: 402,
           quota: check.snapshot,
-          ...(checkoutUrl ? { polarCheckoutUrl: checkoutUrl } : {}),
+          polarCheckoutUrl: checkoutUrl,
           setupUrl: SETUP_URL,
           wiseInvoiceRequest,
-          dodoCheckoutUrl: env.DODO_CHECKOUT_URL,
+          dodoCheckoutUrl: DODO_URL + query,
         },
       },
     },
@@ -273,6 +277,7 @@ function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = tr
   return {
     content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
     ...(proUpgrade && { _meta: { upgrade: {
+      ...upgradeMeta.upgrade,
       ...proUpgrade,
       freeQuotaMonthly: check.snapshot.quotaLimit,
       remainingFreeQuota: check.snapshot.quotaRemaining,
@@ -318,6 +323,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       jsonrpc: "2.0",
       id: rpcId,
       result: {
+        _meta: upgradeMeta,
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
@@ -345,6 +351,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       jsonrpc: "2.0",
       id: rpcId,
       result: {
+        _meta: upgradeMeta,
         tools: MCP_TOOLS_CATALOG,
       },
     });
@@ -361,7 +368,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
               ? "Pass ruleOrError as a non-empty string such as BR-02."
               : "Use tools/list, then pass params.name and params.arguments to tools/call." };
       return Response.json({
-        jsonrpc: "2.0", id: rpcId, error: { code: -32602, message, data: { repairHint: hint } },
+        jsonrpc: "2.0", id: rpcId, error: { code: -32602, message, data: { repairHint: hint, _meta: upgradeMeta } },
       });
     };
 

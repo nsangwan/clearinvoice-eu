@@ -1,3 +1,4 @@
+import { PRO_URL } from "../checkout";
 import { samplePacks } from "../sample-packs";
 import validationResults from "./validation-results.json";
 import vendorSamples from "./vendor-samples.json";
@@ -544,9 +545,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
 }
 
 export function renderStripeToXrechnungPage(env: Env): string {
-  const polarUrl =
-    env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const sampleJson = safeJsonScript(SAMPLE_STRIPE_INVOICE_JSON);
 
@@ -697,9 +696,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
 }
 
 export function renderShopifyToZugferdPage(env: Env): string {
-  const polarUrl =
-    env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const sampleJson = safeJsonScript(SAMPLE_SHOPIFY_B2B_ORDER_JSON);
 
@@ -828,9 +825,7 @@ curl -X POST ${CLEARINVOICE_CANONICAL_ORIGIN}/api/v1/compile \\
 }
 
 export function renderFacturXValidatorPage(env: Env): string {
-  const polarUrl =
-    env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const brokenXmlJson = safeJsonScript(SAMPLE_BROKEN_XRECHNUNG_XML);
 
@@ -972,9 +967,7 @@ export function renderFacturXValidatorPage(env: Env): string {
 }
 
 export function renderDeERechnungGeneratorPage(env: Env): string {
-  const polarUrl =
-    env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const sampleJson = safeJsonScript(SAMPLE_STRIPE_INVOICE_JSON);
 
@@ -1103,9 +1096,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
 }
 
 export function renderPricingPage(env: Env): string {
-  const polarUrl =
-    env.POLAR_CHECKOUT_URL ||
-    "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL";
+  const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
 
   const bodyHtml = `
@@ -1327,7 +1318,7 @@ export function renderDiagnosticPage(path: keyof typeof diagnostics, env: Env): 
     path, title: page.title + " — ClearInvoice EU", description: page.description,
     softwareName: page.title, featureList: [page.action, page.label],
     faqs: [{ question: page.question, answer: page.answer }],
-    polarCheckoutUrl: env.POLAR_CHECKOUT_URL, supportEmail: env.SUPPORT_EMAIL || "hello@pistacks.com",
+    polarCheckoutUrl: PRO_URL, supportEmail: env.SUPPORT_EMAIL || "hello@pistacks.com",
     bodyHtml, inlineScript,
   });
 }
@@ -1567,13 +1558,13 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
       <h2>Generate these formats from your billing data</h2>
       <div class="plans">
         <a class="cta-btn" href="/white-label">Explore the white-label API →</a>
-        <a class="cta-btn cta-primary" href="${escapeHtml(env.POLAR_CHECKOUT_URL)}" data-ops-upgrade="samples_pro_cta" data-ops-stage="upgrade_click">Get Pro on Polar · $49/mo →</a>
+        <a class="cta-btn cta-primary" href="${escapeHtml(PRO_URL)}">Get Pro on Polar · $49/mo →</a>
       </div>
     </section>`;
   return renderSeoShell({
     path, title: title + " | ClearInvoice EU", description, bodyHtml,
     includeBeacon: url.origin === CLEARINVOICE_CANONICAL_ORIGIN,
     softwareName: "ClearInvoice EU", featureList: files.map(([, label]) => label),
-    polarCheckoutUrl: env.POLAR_CHECKOUT_URL, supportEmail: "hello@pistacks.com", faqs: [],
+    polarCheckoutUrl: PRO_URL, supportEmail: "hello@pistacks.com", faqs: [],
   });
 }

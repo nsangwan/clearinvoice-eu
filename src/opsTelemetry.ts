@@ -235,12 +235,14 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
-    const ua = request?.headers.get("user-agent");
+    const paid = event.kind === "funnel" && event.stage === "checkout_paid";
+    const ua = paid ? "ClearInvoice-Payments/1.0" : request?.headers.get("user-agent");
     const internal = request?.headers.get("X-PiStack-Internal");
     if (internal !== null && internal !== undefined) headers["X-PiStack-Internal"] = internal;
     if (ua) headers["User-Agent"] = ua;
     // Intake referrers may contain private project or checkout details.
     const ref =
+      paid || event.route.startsWith("/checkout/") || event.route.startsWith("/api/checkout/") ||
       event.route === "/api/v1/setup-intake" || event.route === "/api/v1/lead"
         ? null
         : request?.headers.get("referer");
@@ -249,7 +251,7 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",
       headers,
-      body: JSON.stringify(ref ? { ...event, referrer: ref } : event),
+      body: JSON.stringify(paid ? { ...event, isBot: false } : ref ? { ...event, referrer: ref } : event),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});

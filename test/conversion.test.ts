@@ -1,3 +1,4 @@
+import { PRO_URL } from "../src/checkout";
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -170,7 +171,7 @@ describe("BR-CO-15 deterministic rounding & reconciliation on /api/v1/map", () =
 });
 
 describe("GET /api/v1/config", () => {
-  it("returns validated buy.polar.sh checkout URL and supported billing currencies", async () => {
+  it("returns first-party checkout URL and supported billing currencies", async () => {
     const res = await worker.fetch(new Request(origin + "/api/v1/config"), env, ctx);
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
@@ -178,7 +179,7 @@ describe("GET /api/v1/config", () => {
     expect(body).toEqual({
       ok: true,
       checkout: {
-        pro: env.POLAR_CHECKOUT_URL,
+        pro: PRO_URL,
       },
       currencies: ["EUR", "GBP", "USD", "CAD"],
     });
@@ -200,7 +201,7 @@ describe("GET /api/v1/config", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       ok: true,
-      checkout: { pro: null },
+      checkout: { pro: PRO_URL },
       currencies: ["EUR", "GBP", "USD", "CAD"],
     });
   });
@@ -576,7 +577,7 @@ it("preserves strict XML totals and explains BR-CO-15 using the declared VAT", a
   expect(validation.valid).toBe(false);
   expect(invoice.totals.taxInclusiveAmount).toBe(1190.09);
   expect(repairHint).toMatchObject({
-    checkoutUrl: env.POLAR_CHECKOUT_URL, setupUrl: origin + "/setup",
+    checkoutUrl: PRO_URL, setupUrl: origin + "/setup",
     wiseInvoiceRequest: { method: "POST", url: origin + "/api/v1/lead" },
     recommendedAction: expect.stringContaining("1190.04 with current VAT"),
   });
@@ -599,9 +600,46 @@ it.each([{}, { invoice: { lines: [] } }])("guides missing invoice identities on 
   expect(res.status).toBe("invoice" in body ? 200 : 400);
   const { repairHint } = await res.json() as any;
   expect(repairHint).toMatchObject({
-    checkoutUrl: env.POLAR_CHECKOUT_URL, setupUrl: origin + "/setup",
+    checkoutUrl: PRO_URL, setupUrl: origin + "/setup",
     wiseInvoiceRequest: { method: "POST", url: origin + "/api/v1/lead" },
     recommendedAction: expect.stringContaining("invoice.invoiceNumber (BT-1)"),
   });
   expect(repairHint.recommendedAction).toContain("invoice.seller.name (BT-27)");
+});
+
+it.each(["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo"])("tracks one checkout GET on %s", async path => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  try {
+    const get = (method: string, purpose = "") => worker.fetch(new Request(
+      origin + path + "?workspace_id=ws_quota402aa&redirect=https://evil.example&plan=enterprise",
+      { method, headers: { "x-ops-telemetry-test": "1", "Sec-Purpose": purpose } }
+    ), env, ctx);
+    expect((await get("POST")).status).toBe(405);
+    expect((await get("HEAD")).status).toBe(307);
+    expect((await get("GET", "prefetch")).status).toBe(307);
+    const response = await get("GET");
+    expect(response.status).toBe(307);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const dodo = path.endsWith("dodo");
+    const target = new URL(response.headers.get("Location")!);
+    expect(target.origin).toBe(dodo ? "https://checkout.dodopayments.com" : "https://buy.polar.sh");
+    expect([...target.searchParams]).toEqual([[dodo ? "metadata_workspace_id" : "metadata[workspace_id]", "ws_quota402aa"]]);
+    expect(mock).toHaveBeenCalledTimes(1);
+    const [url, init] = mock.mock.calls[0];
+    expect(url).toBe("https://ops.pistacks.com/v1/ingest");
+    expect(JSON.parse(String(init?.body))).toEqual({ app: "clearinvoice-eu", kind: "funnel", stage: "upgrade_click", route: path });
+  } finally { mock.mockRestore(); }
+});
+
+it("serves a Wise invoice page or explicit JSON on missing or unsafe Polar config", async () => {
+  expect(PRO_URL).toBe(origin + "/checkout/pro");
+  for (const value of ["", "https://evil.example/checkout"]) {
+    const config = { ...env, POLAR_CHECKOUT_URL: value };
+    const response = await worker.fetch(new Request(PRO_URL), config, ctx);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toMatch(/<style>[\s\S]*Wise B2B invoice[\s\S]*mailto:/);
+    const json = await worker.fetch(new Request(PRO_URL, { headers: { Accept: "application/json" } }), config, ctx);
+    expect(json.status).toBe(503);
+    expect(await json.json()).toMatchObject({ wiseUrl: origin + "/billing/wise" });
+  }
 });

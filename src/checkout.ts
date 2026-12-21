@@ -1,0 +1,81 @@
+import registry from "../server.json";
+import { emitOps, OPS_APP } from "./opsTelemetry";
+
+export const PRO_URL = registry.websiteUrl + "/checkout/pro";
+export const DODO_URL = registry.websiteUrl + "/api/checkout/dodo";
+export const WISE_URL = registry.websiteUrl + "/billing/wise";
+
+/**
+ * Strictly validates Polar checkout URLs to https://buy.polar.sh/<path> only.
+ * Rejects non-HTTPS, credentials, custom ports, bare origin, or other hosts.
+ */
+export function validatePolarCheckoutUrl(value?: string): string | null {
+  if (!value || typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.hostname !== "buy.polar.sh" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port ||
+      parsed.pathname.length <= 1
+    ) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+const fallback = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>Wise B2B invoice · ClearInvoice EU</title>
+<style>
+body{margin:0;background:#f6f7f9;color:#192c39;font:1rem/1.6 system-ui}
+main{max-width:32rem;margin:8vh auto;padding:clamp(1.25rem,5vw,3rem);background:white;border:1px solid #dde4e7;border-radius:12px}
+h1{line-height:1.15;font-size:clamp(1.7rem,5vw,2.2rem)}
+a{color:#145953;overflow-wrap:anywhere}
+.action{display:inline-block;background:#145953;color:white;padding:.75rem 1rem;border-radius:6px;text-decoration:none}
+</style><main><a href="/">ClearInvoice EU</a>
+<h1>Pay by Wise B2B invoice</h1>
+<p>Pro includes 10,000 invoices per month for $49. Email your company name and preferred currency (EUR, GBP, USD or CAD) to request an invoice.</p>
+<a class="action" href="mailto:nitin@pistacks.com?subject=ClearInvoice%20EU%20Pro%20Wise%20B2B%20invoice">Request an invoice by email</a>
+<p>nitin@pistacks.com</p></main></html>`;
+
+export function checkout(request: Request, env: Env, ctx: ExecutionContext): Response {
+  const url = new URL(request.url);
+  const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  const head = request.method === "HEAD";
+  if (url.pathname !== "/billing/wise") {
+    const dodo = url.pathname === "/api/checkout/dodo";
+    const base = dodo
+      ? (/^https:\/\/checkout\.dodopayments\.com\/buy\/[\w-]+$/.test(env.DODO_CHECKOUT_URL) ? env.DODO_CHECKOUT_URL : null)
+      : validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+    const purpose = request.headers.get("Sec-Purpose") || request.headers.get("Purpose") || "";
+    if (!head && !/prefetch|prerender/i.test(purpose)) {
+      emitOps(ctx, request, { app: OPS_APP, kind: "funnel", stage: "upgrade_click", route: url.pathname });
+    }
+    if (base) {
+      const target = new URL(base);
+      const workspace = url.searchParams.get("workspace_id");
+      if (workspace && /^ws_(?:anon_)?[a-z0-9]{8,24}$/.test(workspace)) {
+        target.searchParams.set(dodo ? "metadata_workspace_id" : "metadata[workspace_id]", workspace);
+      }
+      return new Response(null, { status: 307, headers: { ...headers, Location: target.href } });
+    }
+    if (/\bapplication\/json\b/i.test(request.headers.get("Accept") || "")) {
+      return new Response(head ? null : JSON.stringify({ error: "CHECKOUT_UNAVAILABLE", wiseUrl: WISE_URL }), {
+        status: 503, headers: { ...headers, "Content-Type": "application/json" },
+      });
+    }
+  }
+  return new Response(head ? null : fallback, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+}

@@ -1,3 +1,4 @@
+import { PRO_URL } from "../src/checkout";
 import { samplePacks } from "../src/sample-packs";
 import registry from "../server.json";
 import { describe, expect, it } from "vitest";
@@ -114,7 +115,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(setup[0]).toContain('data-ops-stage="lead_intent" data-ops-context="whitelabel:setup_intake"');
     expect(html).toContain('href="/pricing">View Pro pricing →</a>');
     expect(links.join(" ")).not.toMatch(/href="https?:\/\/[^/"]*polar\.sh\//i);
-    expect(html).not.toContain('data-ops-stage="upgrade_click"');
+    expect(html).not.toContain('data-checkout="pro"');
     expect(html).not.toContain("setup_click");
     expect(html).not.toContain('getElementById("setup-link")');
   });
@@ -195,8 +196,8 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(html).toContain('property="og:title"');
       expect(html).toContain(r.expectedSampleHref);
       expect(html).toContain(r.keyword);
-      if (r.path === "/white-label") expect(html).not.toContain(env.POLAR_CHECKOUT_URL);
-      else expect(html).toContain(env.POLAR_CHECKOUT_URL);
+      if (r.path === "/white-label") expect(html).not.toContain(PRO_URL);
+      else expect(html).toContain(PRO_URL);
 
       const ld = extractJsonLd(html);
       const types = ld["@graph"].map((node: any) => node["@type"]);
@@ -218,7 +219,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(html).toContain("E-Rechnung Generator &amp; Validator ab Januar 2027");
     expect(html).toContain("800.000");
     expect(html).toContain("/?sample=stripe&amp;profile=XRECHNUNG");
-    expect(html).toContain(env.POLAR_CHECKOUT_URL);
+    expect(html).toContain(PRO_URL);
 
     const ld = extractJsonLd(html);
     const faqNode = ld["@graph"].find((n: any) => n["@type"] === "FAQPage");
@@ -255,7 +256,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(manifest.transport.url).toBe("https://clearinvoice.pistacks.com/mcp");
       expect(manifest.authentication.freeTier.monthlyQuota).toBe(25);
       expect(manifest.authentication.proTier.priceMonthlyUsd).toBe(49);
-      expect(manifest.authentication.proTier.checkoutUrl).toBe(env.POLAR_CHECKOUT_URL);
+      expect(manifest.authentication.proTier.checkoutUrl).toBe(PRO_URL);
       expect(manifest.authentication.proTier.setupUrl).toBe("https://clearinvoice.pistacks.com/setup");
       expect(manifest.serverCardUrl).toBe("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
       expect(manifest.tools.map((t: any) => t.name)).toEqual([
@@ -292,7 +293,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
         name: "ClearInvoice EU Pro",
         monthlyQuota: 10000,
         priceMonthlyUsd: 49,
-        checkoutUrl: env.POLAR_CHECKOUT_URL,
+        checkoutUrl: PRO_URL,
       },
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
@@ -318,9 +319,9 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(headRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(await headRes.text()).toBe("");
 
-    // Omits checkoutUrl safely when POLAR_CHECKOUT_URL is unset or invalid
+    // The first-party URL also serves the Wise fallback
     const cardNoPolar = buildMcpServerCard({ ...env, POLAR_CHECKOUT_URL: "" } as Env);
-    expect(cardNoPolar.pricing.proTier).not.toHaveProperty("checkoutUrl");
+    expect(cardNoPolar.pricing.proTier).toHaveProperty("checkoutUrl", PRO_URL);
     expect(cardNoPolar.pricing.setupUrl).toBe("https://clearinvoice.pistacks.com/setup");
   });
 
@@ -337,7 +338,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     expect(llmsTxt).toContain("ZUGFeRD 2.3");
     expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/mcp");
     expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
-    expect(llmsTxt).toContain(env.POLAR_CHECKOUT_URL);
+    expect(llmsTxt).toContain(PRO_URL);
     expect(llmsTxt).toContain("https://clearinvoice.pistacks.com/setup");
     expect(llmsTxt).toContain("Wise");
     expect(llmsTxt).toContain("POST https://clearinvoice.pistacks.com/api/v1/lead");
@@ -450,9 +451,9 @@ describe("Interactive diagnostics and post-run checkout", () => {
     const panel = html.slice(html.indexOf('id="verification-banner"'), html.indexOf('class="totals-box"'));
     expect(panel).toContain('id="post-run-pro" hidden');
     expect(panel).toContain("ClearInvoice EU Pro ($49/mo)");
-    expect(panel).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-ops-stage="upgrade_click" data-ops-context="post-run-result"`);
-    expect(html.match(/data-ops-stage="upgrade_click" data-ops-context="post-run-result"/g)).toHaveLength(1);
-    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="upgrade_click"], [data-ops-stage="lead_intent"]').forEach(link => link.addEventListener("click", trackAction))`);
+    expect(panel).toContain(`href="${PRO_URL}" data-checkout="pro" data-ops-context="post-run-result"`);
+    expect(html.match(/data-checkout="pro" data-ops-context="post-run-result"/g)).toHaveLength(1);
+    expect(html).toContain(`document.querySelectorAll('[data-ops-stage="lead_intent"]').forEach(link => link.addEventListener("click", trackAction))`);
     expect(html).toContain("const stage = event.currentTarget.dataset.opsStage");
     expect(html).toContain("PiStackOps.track(stage, context)");
     expect(html).toContain("https://ops.pistacks.com/v1/beacon");

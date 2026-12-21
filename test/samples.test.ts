@@ -1,3 +1,4 @@
+import { PRO_URL } from "../src/checkout";
 import { env, exports } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { CLEARINVOICE_CANONICAL_ORIGIN as origin } from "../src/distribution";
@@ -34,7 +35,7 @@ it.each(["/samples", "/samples/harvest", "/samples/chargebee", ...newVendors.map
     }
     for (const term of ["UBL ACCEPTED", "CII ACCEPTED", "PDF/A-3b VALID", "0 failed clauses",
       "KoSIT 1.6.3", "Mustang-CLI 2.27.0", "veraPDF", 'href="/white-label"',
-      'data-ops-upgrade="samples_pro_cta"', 'https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"']) {
+      PRO_URL, 'https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"']) {
       expect(html).toContain(term);
     }
     expect(html).not.toContain("preps.in");
@@ -63,7 +64,7 @@ it.each(vendors)("serves four nonempty verified assets for %s", async vendor => 
   expect(intake).toBeDefined();
   expect(intake).toContain(`data-ops-stage="lead_intent" data-ops-context="samples:${vendor}:setup_intake"`);
   expect(intake).not.toContain("upgrade");
-  expect(html).toContain(`href="${env.POLAR_CHECKOUT_URL}" data-ops-upgrade="samples_pro_cta" data-ops-stage="upgrade_click"`);
+  expect(html).toContain(`href="${PRO_URL}"`);
   expect(html).toContain("Request a free redacted-sample setup check");
   expect(html).toContain("within one business day");
   for (const [file, mime] of Object.entries(files)) {
