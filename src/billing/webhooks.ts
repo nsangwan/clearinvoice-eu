@@ -45,7 +45,7 @@ async function timingSafeBytesEqual(a: Uint8Array, b: Uint8Array): Promise<boole
  * Verifies HMAC-SHA256 webhook signatures using Web Crypto (`crypto.subtle.timingSafeEqual`).
  * Supports:
  * 1. Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64>`) used by Polar.sh & Dodo Payments
- * 2. Direct hex/base64 HMAC header (`x-polar-signature` or `x-dodo-signature`) over rawBody
+ * 2. Direct hex/base64 HMAC header (`x-dodo-signature` only) over rawBody
  */
 export async function verifyWebhookHmac(params: {
   rawBody: string;
@@ -81,7 +81,7 @@ async function verifyWithKey(
   if (whId && whTs && whSigHeader) {
     // Reject replay attacks older than 5 minutes when timestamp is unix seconds
     const tsNum = Number(whTs);
-    if (!Number.isFinite(tsNum)) return false;
+    if (!/^[1-9]\d*$/.test(whTs) || !Number.isSafeInteger(tsNum)) return false;
     const nowSec = Math.floor(Date.now() / 1000);
     if (Math.abs(nowSec - tsNum) > 300) return false;
 
@@ -92,8 +92,8 @@ async function verifyWithKey(
 
     const candidates = whSigHeader.split(/\s+/);
     for (const part of candidates) {
-      const [version, b64] = part.split(",");
-      if (version === "v1" && b64) {
+      const [version, b64, extra] = part.split(",");
+      if (version === "v1" && b64 && extra === undefined) {
         const provided = base64ToBytes(b64);
         if (provided && (await timingSafeBytesEqual(provided, expectedMac))) {
           return true;
@@ -103,7 +103,8 @@ async function verifyWithKey(
     return false;
   }
 
-  // Case 2: Direct HMAC-SHA256 header (`x-polar-signature` or `x-dodo-signature`)
+  // Case 2: Direct HMAC-SHA256 header (`x-dodo-signature` only)
+  if (directHeaderName !== "x-dodo-signature" || whId || whTs || whSigHeader) return false;
   const directSig = headers.get(directHeaderName);
   if (!directSig) return false;
 

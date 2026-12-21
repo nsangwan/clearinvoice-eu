@@ -3,7 +3,8 @@ import { CLEARINVOICE_ICON_SVG } from "../src/ui/icon";
 import samples from "../src/ui/vendor-samples.json";
 import { describe, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
-import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { sha256Hex } from "../src/billing/ledger-do";
 import worker from "../src/index";
 import { extractFacturXFromPdf, validateXmlRoundTrip } from "../src/engine";
 import {
@@ -11,6 +12,10 @@ import {
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
   SAMPLE_STRIPE_INVOICE_JSON,
 } from "../src/ai";
+
+async function paymentObject(order: string) {
+  return env.BILLING_LEDGER.getByName("clearinvoice-eu:polar:" + await sha256Hex("order:" + order));
+}
 
 async function signStandardWebhook(secret: string, id: string, timestamp: string, rawBody: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -353,11 +358,19 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       expect(res.status).toBe(200);
       return await res.json() as any;
     };
-    expect(await deliver(rawBody.replace("subscription.active", "payment.failed")))
-      .toEqual({ ok: true, ignored: "unrelated_event" });
-    const body = await deliver(rawBody);
-    expect(body.quota.plan).toBe("enterprise");
-    expect(body.quota.quotaLimit).toBe(100000);
+    const stub = env.BILLING_LEDGER.getByName("clearinvoice-eu:dodo:" + await sha256Hex("subscription:sub_dodo_888"));
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      expect(await deliver(rawBody.replace("subscription.active", "payment.failed")))
+        .toEqual({ ok: true, ignored: "unrelated_event" });
+      expect(await runDurableObjectAlarm(stub)).toBe(false);
+      expect((await env.BILLING_LEDGER.getByName("ws_dodopay001").getQuotaSnapshot("ws_dodopay001")).plan).toBe("free");
+      const body = await deliver(rawBody);
+      expect(body.quota.plan).toBe("enterprise");
+      expect(body.quota.quotaLimit).toBe(100000);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(mock).toHaveBeenCalledTimes(1);
+    } finally { mock.mockRestore(); }
   });
 
   it("38. exposes Streamable HTTP MCP discovery (GET /mcp) and JSON-RPC initialize + tools/list (POST /mcp)", async () => {
@@ -719,7 +732,8 @@ describe("Polar license and shared organization webhooks", () => {
     [secret, { items: [{ product_id: "other" }], metadata: { workspace_id: "ws_wrongprod1" } }, false],
     [decoded, {}, false],
   ] as const)("acknowledges signed checkout events with %s and %j", async (signingKey, data, paid) => {
-    const body = JSON.stringify({ type: "order.paid", data: { ...data, id: crypto.randomUUID() } });
+    const id = crypto.randomUUID();
+    const body = JSON.stringify({ type: "order.paid", data: { ...data, id } });
     const ts = String(Math.floor(Date.now() / 1000));
     const signature = await signStandardWebhook(signingKey, "msg_checkout", ts, body);
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
@@ -733,6 +747,7 @@ describe("Polar license and shared organization webhooks", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual("items" in data
         ? { ok: true, ignored: "other_product" } : paid ? { ok: true, mode: "license_key_activation" } : { ok: true, ignored: "missing_product" });
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(paid);
       expect(mock.mock.calls.some(([url, init]) => String(url).includes("ops.pistacks.com") &&
         JSON.parse(String(init?.body)).stage === "checkout_paid")).toBe(paid);
     } finally { mock.mockRestore(); }
@@ -852,13 +867,19 @@ describe("Implementation sales and funnel integrity", () => {
         if (first) await send("order.paid", order);
         await send("subscription.active", { product_id, id: subscription_id });
         await send("order.paid", order);
+        expect(await runDurableObjectAlarm(await paymentObject(order.id))).toBe(true);
+        const renewal = { ...order, id: crypto.randomUUID() };
+        await send("order.paid", renewal);
+        expect(await runDurableObjectAlarm(await paymentObject(renewal.id))).toBe(true);
       }
       for (const id of ["ecfda4d3-c93e-4d38-918a-1044c274e287", "df83faad-e8aa-4746-b062-330d0608d396", "377bf258-ca4b-4c70-bfe3-d92dfffb1d7f"]) {
         const order = { id: crypto.randomUUID(), product_id: id, metadata: { workspace_id: "ws_setup12345" } };
         await Promise.all([send("order.paid", order), send("order.paid", order)]);
+        expect(await runDurableObjectAlarm(await paymentObject(order.id))).toBe(true);
       }
       const paid = mock.mock.calls.filter(([, init]) => String(init?.body).includes("checkout_paid"));
-      expect(paid).toHaveLength(5);
+      expect(paid).toHaveLength(7);
+      expect(new Set(paid.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key"))).size).toBe(7);
       for (const [, init] of paid) {
         expect(JSON.parse(String(init?.body)).isBot).toBe(false);
         expect(new Headers(init?.headers).get("User-Agent")).toBe("ClearInvoice-Payments/1.0");
@@ -1248,11 +1269,110 @@ describe("Polar webhook boundaries", () => {
   it("requires POST and bounds the signed body before verification", async () => {
     const wrong = await send({ method: "GET" });
     expect(wrong.status).toBe(405);
+    expect((await send({ method: "HEAD" })).status).toBe(405);
+    expect((await send({ method: "POST", body: "x".repeat(256 * 1024) })).status).toBe(401);
     expect(wrong.headers.get("Allow")).toBe("POST");
     expect((await send({ method: "POST", body: "{}" })).status).toBe(401);
     const bytes = new Uint8Array(256 * 1024 + 1);
     const stream = new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } });
     expect((await send({ method: "POST", body: stream })).status).toBe(413);
+  });
+
+  const product_id = "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
+  const signed = async (data: object, type = "order.paid") => {
+    const body = JSON.stringify({ type, data });
+    const id = crypto.randomUUID();
+    const ts = String(Math.floor(Date.now() / 1000));
+    const signature = await signStandardWebhook(secret, id, ts, body);
+    return send({ method: "POST", body, headers: {
+      "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": "v1,AAAA v2,AAAA " + signature,
+      "user-agent": "PolarBot", "x-vitest": "1", "X-PiStack-Internal": "1",
+    } });
+  };
+
+  it("authenticates the original UTF-8 BOM before parsing JSON", async () => {
+    const ts = String(Math.floor(Date.now() / 1000));
+    const body = "\uFEFF{}";
+    for (const signedBody of ["{}", body]) {
+      const response = await send({ method: "POST", body, headers: {
+        "webhook-id": "bom", "webhook-timestamp": ts,
+        "webhook-signature": await signStandardWebhook(secret, "bom", ts, signedBody),
+      } });
+      expect(response.status).toBe(signedBody === body ? 200 : 401);
+    }
+  });
+
+  it("requires a signed decimal timestamp within five minutes, even with a direct MAC", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const body = "{}";
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const direct = btoa(String.fromCharCode(...new Uint8Array(
+      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)))));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now * 1000);
+    try {
+      for (const ts of ["", now + ".0", now + "e0", "+" + now, String(now - 301), String(now + 301),
+        String(now - 300), String(now + 300)]) {
+        const headers = new Headers({
+          "webhook-id": "test", "webhook-signature": await signStandardWebhook(secret, "test", ts, body),
+          "x-polar-signature": direct,
+        });
+        if (ts) headers.set("webhook-timestamp", ts);
+        expect((await send({ method: "POST", headers, body })).status)
+          .toBe([String(now - 300), String(now + 300)].includes(ts) ? 200 : 401);
+      }
+      expect((await send({ method: "POST", body, headers: { "x-polar-signature": direct } })).status).toBe(401);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("acknowledges conflicting product IDs without granting or scheduling payment", async () => {
+    const workspace_id = "ws_conflicts1";
+    for (const fields of [{ product_id, product: { id: "other" } }, { product_id: "other", product: { id: product_id } },
+      { product_id, items: [{ product_id }, { product_id: "other" }] }]) {
+      const id = crypto.randomUUID();
+      const response = await signed({ id, ...fields, metadata: { workspace_id } });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ignored: "conflicting_products" });
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+    }
+    expect((await env.BILLING_LEDGER.getByName(workspace_id).getQuotaSnapshot(workspace_id)).plan).toBe("free");
+  });
+
+  it("preserves claims from the previous Polar ledger", async () => {
+    const id = crypto.randomUUID();
+    await runInDurableObject(env.BILLING_LEDGER.getByName("polar-payments"), (_, state) => {
+      state.storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (payment_key TEXT PRIMARY KEY)");
+      state.storage.sql.exec("INSERT INTO payments VALUES (?)", "order:" + id);
+    });
+    expect((await signed({ id, product_id })).status).toBe(200);
+    expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+  });
+
+  it("retries independently across eviction and duplicate grants with one stable key", async () => {
+    const id = crypto.randomUUID();
+    const workspace_id = "ws_retrypaid1";
+    const data = { id, product_id, product: { id: product_id }, metadata: { workspace_id } };
+    const stub = await paymentObject(id);
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockRejectedValueOnce(new Error("offline")).mockResolvedValue(new Response());
+    try {
+      expect((await signed(data)).status).toBe(200);
+      expect((await env.BILLING_LEDGER.getByName(workspace_id).getQuotaSnapshot(workspace_id)).plan).toBe("pro");
+      await evictDurableObject(stub);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(true);
+      expect((await signed(data)).status).toBe(200);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(true);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(true);
+      expect((await signed(data)).status).toBe(200);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+      expect(mock).toHaveBeenCalledTimes(3);
+      for (const [, init] of mock.mock.calls) {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("Idempotency-Key")).toBe("clearinvoice-eu:polar:" + await sha256Hex("order:" + id));
+        expect(headers.has("X-PiStack-Internal")).toBe(false);
+        expect(JSON.parse(String(init?.body))).toMatchObject({ stage: "checkout_paid", isBot: false });
+      }
+    } finally { mock.mockRestore(); }
   });
 
   it("only applies signed Pro lifecycle events to the designated ledger", async () => {
@@ -1272,7 +1392,11 @@ describe("Polar webhook boundaries", () => {
     };
     expect(await deliver("subscription.active")).toBe("free");
     expect(await deliver("order.created", product)).toBe("free");
-    expect(await deliver("order.paid", product)).toBe("pro");
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      expect(await deliver("order.paid", product)).toBe("pro");
+      expect(await runDurableObjectAlarm(await paymentObject("sub_test"))).toBe(true);
+    } finally { mock.mockRestore(); }
     expect(await deliver("subscription.revoked", product)).toBe("free");
   });
 });

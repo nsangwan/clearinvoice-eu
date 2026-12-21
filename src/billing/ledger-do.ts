@@ -1,3 +1,4 @@
+import { sendPaidEvent, type PaidEvent } from "../opsTelemetry";
 import type { SetupIntake } from "../setup";
 import { DurableObject } from "cloudflare:workers";
 
@@ -153,17 +154,36 @@ export class BillingLedgerDO extends DurableObject<Env> {
     });
   }
 
-  // Synchronous SQLite operations cannot interleave across concurrent RPC calls.
-  async claimPayment(keys: string[]): Promise<boolean> {
+  // Existing provider ledgers hold claims made before per-order delivery.
+  async hasLegacyPayment(key: string): Promise<boolean> {
     const sql = this.ctx.storage.sql;
     sql.exec("CREATE TABLE IF NOT EXISTS payments (payment_key TEXT PRIMARY KEY)");
-    return this.ctx.storage.transactionSync(() => {
-      let fresh = true;
-      for (const key of keys) {
-        if (!sql.exec("INSERT OR IGNORE INTO payments VALUES (?)", key).rowsWritten) fresh = false;
-      }
-      return fresh;
+    return sql.exec("SELECT 1 FROM payments WHERE payment_key = ?", key).toArray().length > 0;
+  }
+
+  // One named object per payment. Commit the first alarm and payload together.
+  async queuePayment(event: PaidEvent): Promise<void> {
+    await this.ctx.storage.transaction(async txn => {
+      if (await txn.get("payment")) return;
+      await txn.put("payment", { event, attempts: 0 });
+      await txn.setAlarm(Date.now() + 1000);
     });
+  }
+
+  async alarm(): Promise<void> {
+    const storage = this.ctx.storage;
+    const payment = await storage.get<{ event: PaidEvent; attempts: number } | "sent">("payment");
+    if (!payment || payment === "sent") return;
+
+    // Arm the next attempt before network I/O so interruption cannot lose it.
+    const delay = Math.min(3600, 30 * 2 ** Math.min(payment.attempts, 7));
+    await storage.setAlarm(Date.now() + delay * 1000);
+    if (await sendPaidEvent(payment.event).catch(() => false)) {
+      await storage.put("payment", "sent");
+      await storage.deleteAlarm();
+    } else {
+      await storage.put("payment", { ...payment, attempts: payment.attempts + 1 });
+    }
   }
 
   async allowIntake(client: string): Promise<boolean> {

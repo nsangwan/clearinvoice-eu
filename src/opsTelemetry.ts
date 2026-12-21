@@ -15,7 +15,7 @@ export type OpsEventPayload =
   | {
       app: string;
       kind: "funnel";
-      stage: "pageview" | "sample_run" | "own_data_success" | "real_run" | "mcp_call" | "lead_intent" | "upgrade_click" | "checkout_paid";
+      stage: "pageview" | "sample_run" | "own_data_success" | "real_run" | "mcp_call" | "lead_intent" | "upgrade_click";
       route: string;
       context?: string;
     }
@@ -229,20 +229,43 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
   return false;
 }
 
+export interface PaidEvent {
+  provider: "polar" | "dodo";
+  context: string;
+  key: string;
+}
+
+export async function sendPaidEvent({ provider, context, key }: PaidEvent): Promise<boolean> {
+  const response = await fetch(OPS_INGEST_URL, {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(10000),
+    headers: {
+      "Content-Type": "application/json",
+      "User-Agent": "ClearInvoice-Payments/1.0",
+      "Idempotency-Key": key,
+    },
+    body: JSON.stringify({
+      app: OPS_APP, kind: "funnel", stage: "checkout_paid", isBot: false,
+      route: "/api/webhooks/" + provider, context,
+    }),
+  });
+  return response.ok;
+}
+
 export async function reportOps(event: OpsEventPayload, request?: Request): Promise<void> {
   if (shouldSkipOpsFetch(request)) return;
   try {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
-    const paid = event.kind === "funnel" && event.stage === "checkout_paid";
-    const ua = paid ? "ClearInvoice-Payments/1.0" : request?.headers.get("user-agent");
+    const ua = request?.headers.get("user-agent");
     const internal = request?.headers.get("X-PiStack-Internal");
     if (internal !== null && internal !== undefined) headers["X-PiStack-Internal"] = internal;
     if (ua) headers["User-Agent"] = ua;
     // Intake referrers may contain private project or checkout details.
     const ref =
-      paid || event.route.startsWith("/checkout/") || event.route.startsWith("/api/checkout/") ||
+      event.route.startsWith("/checkout/") || event.route.startsWith("/api/checkout/") ||
       event.route === "/api/v1/setup-intake" || event.route === "/api/v1/lead"
         ? null
         : request?.headers.get("referer");
@@ -251,7 +274,7 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",
       headers,
-      body: JSON.stringify(paid ? { ...event, isBot: false } : ref ? { ...event, referrer: ref } : event),
+      body: JSON.stringify(ref ? { ...event, referrer: ref } : event),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});

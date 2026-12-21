@@ -313,14 +313,14 @@ const routes = {
     const { pathname } = url;
     const method = request.method.toUpperCase();
 
+    if (pathname === "/api/webhooks/polar" && method !== "POST") {
+      return new Response(null, { status: 405, headers: { Allow: "POST" } });
+    }
     // Legacy webhooks and MCP clients must still reach their POST handlers directly.
     if (url.hostname === "clearinvoice.preps.in" && (method === "GET" || method === "HEAD")) {
       return withCors(Response.redirect(CLEARINVOICE_CANONICAL_ORIGIN + pathname + url.search, 301));
     }
 
-    if (pathname === "/api/webhooks/polar" && method !== "POST") {
-      return new Response(null, { status: 405, headers: { Allow: "POST" } });
-    }
     const lifecycleEvent = pathname === "/clockify/lifecycle/installed" ? "INSTALLED"
       : pathname === "/clockify/lifecycle/deleted" ? "DELETED" : null;
     if (method === "OPTIONS" && lifecycleEvent) {
@@ -696,7 +696,7 @@ const routes = {
           );
         }
 
-        const rawBody = await readBoundedBody(request, 256 * 1024).catch(() => undefined);
+        const rawBody = await readBoundedBody(request, 256 * 1024, { preserveBOM: true }).catch(() => undefined);
         if (rawBody === null) return Response.json({ error: "PAYLOAD_TOO_LARGE" }, { status: 413 });
         if (rawBody === undefined) return Response.json({ error: "BAD_REQUEST" }, { status: 400 });
         const sigValid = await verifyWebhookHmac({
@@ -723,7 +723,7 @@ const routes = {
 
         let parsedBody: Record<string, any>;
         try {
-          parsedBody = JSON.parse(rawBody);
+          parsedBody = JSON.parse(rawBody.replace(/^\uFEFF/, ""));
           if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) throw new Error();
         } catch {
           return Response.json(
@@ -733,7 +733,13 @@ const routes = {
         }
 
         const data = parsedBody?.data;
-        const productId = data?.product_id ?? data?.product?.id ?? data?.items?.[0]?.product_id;
+        const productIds = [data?.product_id, data?.product?.id,
+          ...(Array.isArray(data?.items) ? data.items.map((item: any) => item?.product_id) : []),
+        ].filter(id => id != null);
+        if (provider === "polar" && new Set(productIds).size > 1) {
+          return Response.json({ ok: true, ignored: "conflicting_products" });
+        }
+        const productId = productIds[0];
         const fallbackId = request.headers.get("webhook-id") || await sha256Hex(rawBody);
         const eventType = parsedBody.type ?? parsedBody.event_type;
         if (provider === "dodo" && ![
@@ -745,24 +751,23 @@ const routes = {
         }
         const setup = packages.find(p => p.id === productId);
         const recordPayment = async (context: string) => {
+          let paymentKey: string;
           if (provider === "polar") {
-            if (!["order.paid", "subscription.active"].includes(parsedBody.type)) return;
-            const subscription = data?.subscription_id || data?.subscription?.id ||
-              (parsedBody.type === "subscription.active" && data?.id);
-            const order = data?.order_id || (parsedBody.type === "order.paid" && data?.id);
-            const keys = [];
-            if (subscription) keys.push("subscription:" + subscription);
-            if (order) keys.push("order:" + order);
-            if (!keys.length) keys.push("event:" + fallbackId);
-            if (!await env.BILLING_LEDGER.getByName("polar-payments").claimPayment(keys)) return;
+            // Activation can precede payment and renewals share a subscription.
+            if (parsedBody.type !== "order.paid") return;
+            const order = data.id ?? data.order_id;
+            if (typeof order !== "string" || !order.trim()) return;
+            paymentKey = "order:" + order;
           } else {
             const payment = parsedBody.data ?? parsedBody.payload ?? parsedBody;
             const subscription = payment.subscription_id || (eventType === "subscription.active" && payment.id);
-            const key = subscription ? "subscription:" + subscription
+            paymentKey = subscription ? "subscription:" + subscription
               : "payment:" + (payment.payment_id || payment.id || parsedBody.event_id || parsedBody.id || fallbackId);
-            if (!await env.BILLING_LEDGER.getByName("dodo-payments").claimPayment([key])) return;
           }
-          emitOps(ctx, request, { app: OPS_APP, kind: "funnel", stage: "checkout_paid", route: pathname, context });
+          const legacy = env.BILLING_LEDGER.getByName(provider + "-payments");
+          if (await legacy.hasLegacyPayment(paymentKey)) return;
+          const key = OPS_APP + ":" + provider + ":" + await sha256Hex(paymentKey);
+          await env.BILLING_LEDGER.getByName(key).queuePayment({ provider, key, context });
         };
         if (provider === "polar" && setup) {
           if (parsedBody.type === "order.paid") await recordPayment("polar:setup:" + setup.slug);
@@ -792,20 +797,14 @@ const routes = {
         }
 
         if (!entitlement) {
-          if (productId === POLAR_PRODUCT_ID) {
-            await recordPayment("polar:pro");
-          }
+          await recordPayment("polar:pro");
           return Response.json({ ok: true, mode: "license_key_activation" });
         }
         const stub = env.BILLING_LEDGER.getByName(entitlement.workspaceId);
-        const activated = await stub.activateEntitlement({
-          ...entitlement,
-          provider,
-        });
-
-        if (!activated.alreadyProcessed && entitlement.plan !== "free") {
-          await recordPayment(`${provider}:${entitlement.plan}`);
-        }
+        const [activated] = await Promise.all([
+          stub.activateEntitlement({ ...entitlement, provider }),
+          entitlement.plan !== "free" && recordPayment(`${provider}:${entitlement.plan}`),
+        ]);
 
         console.log(
           JSON.stringify({

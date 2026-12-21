@@ -87,7 +87,7 @@ export function handleGetConfig(env: Env): Response {
   return Response.json(buildPublicConfig(env), { headers: NO_STORE_HEADERS });
 }
 
-export async function readBoundedBody(request: Request, maxBytes: number): Promise<string | null> {
+export async function readBoundedBody(request: Request, maxBytes: number, { preserveBOM = false } = {}): Promise<string | null> {
   if (Number(request.headers.get("Content-Length")) > maxBytes) return null;
   const bytes = new Uint8Array(maxBytes);
   let size = 0;
@@ -104,7 +104,7 @@ export async function readBoundedBody(request: Request, maxBytes: number): Promi
       size += value.length;
     }
   }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes.subarray(0, size));
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBOM }).decode(bytes.subarray(0, size));
 }
 
 function getClientIp(request: Request): string {
