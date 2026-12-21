@@ -88,6 +88,7 @@ import {
 } from "./integrations/clockify";
 import { renderClockifySidebarPage } from "./ui/clockify-sidebar";
 import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
+import { partnerSpec, renderPartners } from "./ui/partners";
 import { CLEARINVOICE_ICON_PATH, CLEARINVOICE_ICON_SVG } from "./ui/icon";
 
 export { BillingLedgerDO };
@@ -355,6 +356,10 @@ const routes = {
         const page = renderSamplesPage(env, url);
         return page ? htmlResponse(page) : new Response("Sample pack not found", { status: 404 });
       }
+      if (method === "GET" && pathname === "/partners") return htmlResponse(renderPartners());
+      if (method === "GET" && pathname === "/partners/async-spec.json") {
+        return withCors(Response.json(partnerSpec));
+      }
       if (method === "GET" && pathname === "/setup") return htmlResponse(renderSetup(url));
       if (method === "POST" && pathname === "/api/v1/setup-intake") return withCors(await handleIntake(request, env, ctx));
       if (method === "GET" && pathname === "/api/v1/config") return withCors(handleGetConfig(env));
@@ -469,7 +474,7 @@ const routes = {
         return env.ASSETS.fetch(request);
       }
 
-      if (method === "GET" && (pathname === CLEARINVOICE_ICON_PATH || pathname === "/favicon.svg")) {
+      if (method === "GET" && [CLEARINVOICE_ICON_PATH, "/favicon.svg", "/favicon.ico"].includes(pathname)) {
         return withCors(
           new Response(CLEARINVOICE_ICON_SVG, {
             status: 200,
