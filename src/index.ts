@@ -321,6 +321,14 @@ const routes = {
     if (pathname === "/api/webhooks/polar" && method !== "POST") {
       return new Response(null, { status: 405, headers: { Allow: "POST" } });
     }
+    const lifecycleEvent = pathname === "/clockify/lifecycle/installed" ? "INSTALLED"
+      : pathname === "/clockify/lifecycle/deleted" ? "DELETED" : null;
+    if (method === "OPTIONS" && lifecycleEvent) {
+      return new Response(null, { status: 204, headers: {
+        ...CORS_HEADERS,
+        "Access-Control-Allow-Headers": "Content-Type, X-Addon-Lifecycle-Token",
+      } });
+    }
     if (method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -448,11 +456,12 @@ const routes = {
           },
         });
       }
-      if (method === "POST" && pathname === "/clockify/lifecycle/installed") {
-        return withCors(await handleClockifyLifecycle(request, ctx, "INSTALLED"));
+      if (lifecycleEvent && method === "GET") {
+        // HEAD also reaches this branch. Probes never dispatch lifecycle events.
+        return withCors(Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } }));
       }
-      if (method === "POST" && pathname === "/clockify/lifecycle/deleted") {
-        return withCors(await handleClockifyLifecycle(request, ctx, "DELETED"));
+      if (lifecycleEvent && method === "POST") {
+        return withCors(await handleClockifyLifecycle(request, ctx, lifecycleEvent));
       }
       if (method === "POST" && pathname === "/api/v1/clockify/invoices") {
         return withCors(await handleClockifyInvoices(request));

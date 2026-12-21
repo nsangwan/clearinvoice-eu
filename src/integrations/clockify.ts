@@ -182,22 +182,45 @@ export function validateClockifyBackendUrl(rawUrl?: unknown): string | null {
   return `${parsed.origin}${cleanPath}`;
 }
 
-export function verifyClockifyLifecycleSignature(signatureHeader: string | null): boolean {
-  if (!signatureHeader || typeof signatureHeader !== "string") return false;
-  const token = signatureHeader.trim();
-  const parts = token.split(".");
-  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return false;
+// Clockify's SPKI verification key, published under "Token verification".
+// https://dev-docs.marketplace.cake.com/clockify/build/authentication-and-authorization.html
+const CLOCKIFY_PUBLIC_KEY = `MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAubktufFNO/op+E5WBWL6
+/Y9QRZGSGGCsV00FmPRl5A0mSfQu3yq2Yaq47IlN0zgFy9IUG8/JJfwiehsmbrKa
+49t/xSkpG1u9w1GUyY0g4eKDUwofHKAt3IPw0St4qsWLK9mO+koUo56CGQOEpTui
+5bMfmefVBBfShXTaZOtXPB349FdzSuYlU/5o3L12zVWMutNhiJCKyGfsuu2uXa9+
+6uQnZBw1wO3/QEci7i4TbC+ZXqW1rCcbogSMORqHAP6qSAcTFRmrjFAEsOWiUUhZ
+rLDg2QJ8VTDghFnUhYklNTJlGgfo80qEWe1NLIwvZj0h3bWRfrqZHsD/Yjh0duk6
+yQIDAQAB`;
 
-  const payload = decodeClockifyJwtPayload(token);
-  if (!payload) return false;
-  if (payload.iss !== "clockify") return false;
-  if (payload.sub !== CLOCKIFY_ADDON_KEY) return false;
-  if (payload.type !== "addon") return false;
-  if (payload.exp !== undefined) {
-    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) return false;
-    if (payload.exp <= Math.floor(Date.now() / 1000)) return false;
+function decodeBase64Url(segment: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(segment.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+async function verifyLifecycleToken(token: string | null, verificationKey: string) {
+  if (!token || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return null;
+  const [header, payload, signature] = token.split(".");
+  try {
+    const metadata = JSON.parse(new TextDecoder().decode(decodeBase64Url(header)));
+    if (metadata.alg !== "RS256") return null;
+    const key = await crypto.subtle.importKey(
+      "spki", decodeBase64Url(verificationKey.replace(/\s/g, "")),
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]
+    );
+    const valid = await crypto.subtle.verify(
+      "RSASSA-PKCS1-v1_5", key, decodeBase64Url(signature),
+      new TextEncoder().encode(header + "." + payload)
+    );
+    if (!valid) return null;
+    const claims = decodeClockifyJwtPayload(token);
+    if (claims?.iss !== "clockify" || claims.sub !== CLOCKIFY_ADDON_KEY || claims.type !== "addon") return null;
+    const now = Date.now() / 1000;
+    if (claims.exp !== undefined && (typeof claims.exp !== "number" || claims.exp <= now)) return null;
+    if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf > now)) return null;
+    return claims;
+  } catch {
+    return null;
   }
-  return true;
 }
 
 /**
@@ -208,14 +231,7 @@ export function decodeClockifyJwtPayload(token: string): Record<string, unknown>
   const parts = token.split(".");
   if (parts.length !== 3 || !parts[1]) return null;
   try {
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const decoded = new TextDecoder().decode(bytes);
+    const decoded = new TextDecoder().decode(decodeBase64Url(parts[1]));
     const parsed = JSON.parse(decoded);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     return parsed as Record<string, unknown>;
@@ -419,13 +435,15 @@ export function mapClockifyInvoice(raw: Record<string, unknown>, index = 0): Clo
 export async function handleClockifyLifecycle(
   request: Request,
   ctx: ExecutionContext,
-  eventType: "INSTALLED" | "DELETED"
+  eventType: "INSTALLED" | "DELETED",
+  verificationKey = CLOCKIFY_PUBLIC_KEY
 ): Promise<Response> {
   const noStore = { "Cache-Control": "no-store" };
 
-  if (!verifyClockifyLifecycleSignature(request.headers.get("Clockify-Signature"))) {
+  const claims = await verifyLifecycleToken(request.headers.get("X-Addon-Lifecycle-Token"), verificationKey);
+  if (!claims) {
     return Response.json(
-      { ok: false, error: "UNAUTHORIZED", message: "Missing or invalid Clockify-Signature header." },
+      { ok: false, error: "UNAUTHORIZED", message: "Missing or invalid X-Addon-Lifecycle-Token header." },
       { status: 401, headers: noStore }
     );
   }
@@ -467,6 +485,11 @@ export async function handleClockifyLifecycle(
       },
       { status: 400, headers: noStore }
     );
+  }
+
+  if ((claims.addonId !== undefined && claims.addonId !== addonId) ||
+      (claims.workspaceId !== undefined && claims.workspaceId !== workspaceId)) {
+    return Response.json({ ok: false, error: "UNAUTHORIZED" }, { status: 401, headers: noStore });
   }
 
   const pathname = new URL(request.url).pathname;

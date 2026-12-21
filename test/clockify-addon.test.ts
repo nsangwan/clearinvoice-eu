@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { createExecutionContext } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
 import { exports } from "cloudflare:workers";
 import {
+  type ClockifyManifest,
   CLOCKIFY_ADDON_KEY,
   SAMPLE_CLOCKIFY_GERMAN_AGENCY_INVOICE,
   handleClockifyInvoices,
+  handleClockifyLifecycle,
   parseClockifyAddress,
   validateClockifyBackendUrl,
 } from "../src/integrations/clockify";
@@ -14,16 +17,6 @@ function makeFakeJwt(payload: Record<string, unknown>): string {
   const b64url = (obj: Record<string, unknown>) =>
     btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `${b64url({ alg: "RS256", typ: "JWT" })}.${b64url(payload)}.fake_signature`;
-}
-
-function makeLifecycleSignature(overrides: Record<string, unknown> = {}): string {
-  return makeFakeJwt({
-    iss: "clockify",
-    sub: CLOCKIFY_ADDON_KEY,
-    type: "addon",
-    exp: Math.floor(Date.now() / 1000) + 3600,
-    ...overrides,
-  });
 }
 
 describe("Clockify Marketplace Add-on manifest & icon", () => {
@@ -65,6 +58,20 @@ describe("Clockify Marketplace Add-on manifest & icon", () => {
     ]);
   });
 
+  it("serves every manifest URL directly for GET, HEAD and OPTIONS", async () => {
+    const url = ORIGIN + "/clockify/manifest.json";
+    const manifest = await (await exports.default.fetch(url)).json<ClockifyManifest>();
+    const paths = new Set([url, manifest.baseUrl, manifest.iconPath,
+      ...manifest.components.flatMap(c => [c.path, c.iconPath ?? manifest.iconPath]),
+      ...manifest.lifecycle.map(event => event.path)]);
+    for (const path of paths) {
+      for (const method of ["GET", "HEAD", "OPTIONS"]) {
+        const res = await exports.default.fetch(new Request(new URL(path, manifest.baseUrl), { method, redirect: "manual" }));
+        expect(res.status, method + " " + path).toBe(method === "OPTIONS" ? 204 : 200);
+      }
+    }
+  });
+
   it("aliases /clockify/manifest to the identical manifest payload", async () => {
     const [resJson, resAlias] = await Promise.all([
       exports.default.fetch(new Request(`${ORIGIN}/clockify/manifest.json`)),
@@ -89,88 +96,73 @@ describe("Clockify Marketplace Add-on manifest & icon", () => {
 });
 
 describe("Clockify lifecycle endpoints", () => {
-  it("rejects missing, malformed, wrong-claim, or expired Clockify-Signature headers with 401", async () => {
-    const badHeaders: Array<Record<string, string>> = [
-      {},
-      { "Clockify-Signature": "not-a-jwt" },
-      { "Clockify-Signature": makeLifecycleSignature({ iss: "attacker" }) },
-      { "Clockify-Signature": makeLifecycleSignature({ sub: "other-addon" }) },
-      { "Clockify-Signature": makeLifecycleSignature({ type: "user" }) },
-      { "Clockify-Signature": makeLifecycleSignature({ exp: Math.floor(Date.now() / 1000) - 10 }) },
-    ];
-    for (const extraHeaders of badHeaders) {
-      const res = await exports.default.fetch(
-        new Request(`${ORIGIN}/clockify/lifecycle/installed`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...extraHeaders },
-          body: JSON.stringify({
-            addonId: "addon_123",
-            workspaceId: "65f1a2b3c4d5e6f7a8b9c0d1",
-          }),
-        })
-      );
+  let keys: CryptoKeyPair;
+  let publicKey: string;
+  beforeAll(async () => {
+    const pair = await crypto.subtle.generateKey({
+      name: "RSASSA-PKCS1-v1_5", modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256",
+    }, false, ["sign", "verify"]);
+    if (!("publicKey" in pair)) throw new Error("Expected RSA key pair");
+    keys = pair;
+    const spki = await crypto.subtle.exportKey("spki", pair.publicKey);
+    if (!(spki instanceof ArrayBuffer)) throw new Error("Expected SPKI bytes");
+    publicKey = btoa(String.fromCharCode(...new Uint8Array(spki)));
+  });
+
+  const ids = { addonId: "addon_123", workspaceId: "65f1a2b3c4d5e6f7a8b9c0d1" };
+  async function sign(overrides: Record<string, unknown> = {}) {
+    const input = makeFakeJwt({
+      ...ids, iss: "clockify", sub: CLOCKIFY_ADDON_KEY, type: "addon",
+      exp: Math.floor(Date.now() / 1000) + 3600, ...overrides,
+    }).split(".").slice(0, 2).join(".");
+    const signature = await crypto.subtle.sign(
+      "RSASSA-PKCS1-v1_5", keys.privateKey, new TextEncoder().encode(input)
+    );
+    return input + "." + btoa(String.fromCharCode(...new Uint8Array(signature)))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function callback(path: string, token: string, body = JSON.stringify(ids)) {
+    return handleClockifyLifecycle(new Request("https://example.test" + path, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Addon-Lifecycle-Token": token }, body,
+    }), createExecutionContext(), path.endsWith("/installed") ? "INSTALLED" : "DELETED", publicKey);
+  }
+
+  it.each(["installed", "deleted"])("handles %s probes separately from signed events", async (event) => {
+    const path = "/clockify/lifecycle/" + event;
+    for (const method of ["GET", "HEAD", "OPTIONS"]) {
+      const res = await exports.default.fetch(new Request(ORIGIN + path, { method }));
+      expect(res.status).toBe(method === "OPTIONS" ? 204 : 200);
+      if (method === "OPTIONS") expect(res.headers.get("access-control-allow-headers")).toContain("X-Addon-Lifecycle-Token");
+      if (method === "GET") expect(await res.json()).toEqual({ ok: true });
+      else expect(await res.text()).toBe("");
+    }
+    const token = await sign();
+    for (const headers of [new Headers(), new Headers({ "X-Addon-Lifecycle-Token": token }),
+      new Headers({ "Clockify-Signature": makeFakeJwt({ iss: "clockify", sub: CLOCKIFY_ADDON_KEY, type: "addon" }) })]) {
+      const res = await exports.default.fetch(new Request(ORIGIN + path, {
+        method: "POST", headers, body: JSON.stringify(ids),
+      }));
       expect(res.status).toBe(401);
-      const json = (await res.json()) as { ok: boolean; error: string };
-      expect(json.ok).toBe(false);
-      expect(json.error).toBe("UNAUTHORIZED");
+    }
+    const res = await callback(path, token, JSON.stringify({ ...ids, authToken: "never-echo" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, event: event.toUpperCase(), addonKey: CLOCKIFY_ADDON_KEY });
+  });
+
+  it("rejects malformed, tampered, expired, wrong-claim and cross-workspace tokens", async () => {
+    const path = "/clockify/lifecycle/installed";
+    const token = await sign();
+    for (const invalid of ["not-a-jwt", token.replace(/\.[^.]+$/, ".AAAA"),
+      await sign({ iss: "attacker" }), await sign({ sub: "other" }), await sign({ type: "user" }),
+      await sign({ exp: 1 }), await sign({ workspaceId: "other" }), await sign({ addonId: "other" })]) {
+      expect((await callback(path, invalid)).status).toBe(401);
     }
   });
 
-  it("accepts valid INSTALLED payload with Clockify-Signature and never echoes authToken", async () => {
-    const secretToken = "eyJhbGciOiJSUzI1NiJ9.super_secret_clockify_token.sig";
-    const res = await exports.default.fetch(
-      new Request(`${ORIGIN}/clockify/lifecycle/installed`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Clockify-Signature": makeLifecycleSignature(),
-        },
-        body: JSON.stringify({
-          addonId: "addon_123",
-          authToken: secretToken,
-          workspaceId: "65f1a2b3c4d5e6f7a8b9c0d1",
-          apiUrl: "https://api.clockify.me/api",
-        }),
-      })
-    );
-    expect(res.status).toBe(200);
-    const raw = await res.text();
-    expect(raw).not.toContain(secretToken);
-    expect(JSON.parse(raw)).toEqual({
-      ok: true,
-      event: "INSTALLED",
-      addonKey: CLOCKIFY_ADDON_KEY,
-    });
-  });
-
-  it("accepts valid DELETED payload with Clockify-Signature and never echoes authToken", async () => {
-    const secretToken = "clk_delete_secret_token_999";
-    const res = await exports.default.fetch(
-      new Request(`${ORIGIN}/clockify/lifecycle/deleted`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Clockify-Signature": makeLifecycleSignature(),
-        },
-        body: JSON.stringify({
-          addonId: "addon_123",
-          authToken: secretToken,
-          workspaceId: "65f1a2b3c4d5e6f7a8b9c0d1",
-        }),
-      })
-    );
-    expect(res.status).toBe(200);
-    const raw = await res.text();
-    expect(raw).not.toContain(secretToken);
-    expect(JSON.parse(raw)).toEqual({
-      ok: true,
-      event: "DELETED",
-      addonKey: CLOCKIFY_ADDON_KEY,
-    });
-  });
-
   it("returns 400 on empty, malformed, non-object, or missing addonId/workspaceId lifecycle payloads", async () => {
-    const sig = makeLifecycleSignature();
+    const sig = await sign();
     const cases = [
       { path: "/clockify/lifecycle/installed", body: "" },
       { path: "/clockify/lifecycle/installed", body: "{not-json" },
@@ -180,13 +172,7 @@ describe("Clockify lifecycle endpoints", () => {
       { path: "/clockify/lifecycle/deleted", body: JSON.stringify({ addonId: "addon_123" }) },
     ];
     for (const c of cases) {
-      const res = await exports.default.fetch(
-        new Request(`${ORIGIN}${c.path}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Clockify-Signature": sig },
-          body: c.body,
-        })
-      );
+      const res = await callback(c.path, sig, c.body);
       expect(res.status).toBe(400);
       const json = (await res.json()) as { ok: boolean; error: string };
       expect(json.ok).toBe(false);
