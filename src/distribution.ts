@@ -276,7 +276,7 @@ ${diagnosticLinks}
 
 - **Publisher:** PiStack
 - **Support:** \`${supportEmail}\`
-- **Privacy Policy:** ${origin}/privacy (ephemeral in-memory invoice processing, no invoice storage, zero AI training)
+- **Privacy Policy:** ${origin}/privacy (up to 30 days of scrubbed input and output retention for accuracy and troubleshooting, no AI training)
 - **Terms of Service:** ${origin}/terms
 `;
 }

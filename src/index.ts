@@ -1,3 +1,4 @@
+import { captureRun, priceFeedback } from "./evals";
 import { repairHint, invoiceRepairHint } from "./repair";
 import { invoiceNumberOf, normalizeInvoiceAliases } from "./engine/normalize";
 import {
@@ -341,6 +342,7 @@ const routes = {
     }
 
     try {
+      if (pathname === "/api/price-feedback") return priceFeedback(request);
       if (["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo", "/billing/wise"].includes(pathname)) {
         return checkout(request, env, ctx);
       }
@@ -391,7 +393,7 @@ const routes = {
         return htmlResponse(renderWhiteLabelPage(url.origin));
       }
       if (method === "GET" && pathname === "/pricing") {
-        return htmlResponse(renderPricingPage(env));
+        return htmlResponse(renderPricingPage(env, url.origin === CLEARINVOICE_CANONICAL_ORIGIN));
       }
       if (method === "GET" && pathname === "/docs") {
         return htmlResponse(renderDocsPage(url.origin));
@@ -691,7 +693,9 @@ const routes = {
             )
           );
         }
-        return withCors(Response.json(explainSchematronError(body.ruleOrError)));
+        const explanation = explainSchematronError(body.ruleOrError);
+        captureRun(ctx, request, startMs, body, explanation);
+        return withCors(Response.json(explanation));
       }
 
       // 6. Polar.sh & Dodo Payments Webhooks (Web Crypto HMAC-SHA256 verified)
@@ -870,6 +874,7 @@ const routes = {
                 ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, tokens));
               }
             },
+            onRun: (args, output) => captureRun(ctx, request, startMs, args, output),
             onOpsEvent: (ev) => emitOps(ctx, request, ev),
           });
           return withCors(mcpResp);
@@ -947,7 +952,8 @@ const routes = {
 
         // Telemetry recognizes sample markers independently of quota verification.
         const isSample = parsedBody?.isSample === true || request.headers.get("X-PiStack-Sample") === "1";
-        const recordRun = (valid: boolean) => {
+        const recordRun = (valid: boolean, output: object, input = parsedBody) => {
+          captureRun(ctx, request, startMs, input, output, isSample);
           const event = { app: OPS_APP, kind: "funnel", route: pathname } as const;
           emitOps(ctx, request, { ...event, stage: isSample ? "sample_run" : "real_run" });
           if (!isSample && valid) emitOps(ctx, request, { ...event, stage: "own_data_success" });
@@ -1024,7 +1030,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
               rt = validateXmlRoundTrip(rawTarget, body?.profile);
             } catch (parseErr) {
               const parseMsg = parseErr instanceof Error ? parseErr.message : String(parseErr);
-              recordRun(false);
+              recordRun(false, { error: "XML_PARSE_ERROR", message: parseMsg });
               if (!isSample) {
                 emitOps(ctx, request, {
                   app: OPS_APP,
@@ -1048,7 +1054,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
             const finalRep = body?.recalculateTotals
               ? validateInvoice(finalInv, { profile: body?.profile ?? finalInv.profile })
               : rt.report;
-            recordRun(finalRep.valid);
+            recordRun(finalRep.valid, { format: rt.format, invoice: finalInv, validation: finalRep });
             if (!isSample && !finalRep.valid && finalRep.errors.length > 0) {
               const first = finalRep.errors[0];
               emitOps(ctx, request, {
@@ -1096,7 +1102,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
           }
 
           const validation = validateInvoice(inv, { profile: body?.profile ?? inv.profile });
-          recordRun(validation.valid);
+          recordRun(validation.valid, { invoice: inv, validation, normalizedKeys });
           if (!isSample && !validation.valid && validation.errors.length > 0) {
             const first = validation.errors[0];
             emitOps(ctx, request, {
@@ -1181,7 +1187,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
           });
 
           if (!(body.isSample === true && body.initialPreview === true)) {
-            recordRun(mapped.validation.valid);
+            recordRun(mapped.validation.valid, mapped, source);
           }
           if (mapped.aiTokensUsed > 0) {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, mapped.aiTokensUsed));
@@ -1254,7 +1260,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
             profile: body.profile,
           });
 
-          recordRun(steered.validation.valid);
+          recordRun(steered.validation.valid, steered);
           if (steered.aiTokensUsed > 0) {
             ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, steered.aiTokensUsed));
           }
@@ -1349,7 +1355,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
             });
           }
           if (!validation.valid && !body?.allowInvalidDraft) {
-            recordRun(false);
+            recordRun(false, { error: "EN16931_VALIDATION_FAILED", validation });
             return withCors(
               Response.json(
                 {
@@ -1369,7 +1375,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
 
           if (format === "ubl") {
             const ublXml = compileUblXml(inv);
-            recordRun(validation.valid);
+            recordRun(validation.valid, { validation, ublXml });
             return withCors(
               new Response(ublXml, {
                 status: 200,
@@ -1384,7 +1390,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
 
           if (format === "cii") {
             const ciiXml = compileCiiXml(inv);
-            recordRun(validation.valid);
+            recordRun(validation.valid, { validation, ciiXml });
             return withCors(
               new Response(ciiXml, {
                 status: 200,
@@ -1399,7 +1405,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
 
           if (format === "facturx-pdf") {
             const pdfOut = await compileFacturXPdf(inv);
-            recordRun(validation.valid);
+            recordRun(validation.valid, { validation, ciiXml: pdfOut.ciiXml });
             return withCors(
               new Response(pdfOut.pdfBytes, {
                 status: 200,
@@ -1415,7 +1421,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
           if (format === "all") {
             const ublXml = compileUblXml(inv);
             const pdfOut = await compileFacturXPdf(inv);
-            recordRun(validation.valid);
+            recordRun(validation.valid, { validation, ublXml, ciiXml: pdfOut.ciiXml });
             return withCors(
               Response.json(
                 {

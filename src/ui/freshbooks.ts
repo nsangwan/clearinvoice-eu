@@ -1,3 +1,4 @@
+import { privacyNotice } from "./price-feedback";
 import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
 import {
   FreshBooksConfig,
@@ -552,6 +553,7 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
       <a href="/support">Support</a> ·
       <a href="/docs">Documentation</a>
     </span>
+    <div>${privacyNotice}</div>
   </footer>
   ${clientScript}
 </body>

@@ -554,6 +554,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
         sentryEnvelopes.push(String(init?.body ?? ""));
         return new Response(JSON.stringify({ id: "00000000000000000000000000000000" }), { status: 200 });
       }
+      if (urlStr.endsWith("/v1/evals/real-runs")) return Response.json({ ok: true });
       return origFetch(input as any, init);
     });
 
@@ -842,7 +843,12 @@ describe("Implementation sales and funnel integrity", () => {
       expect((await post("/api/v1/compile", { invoice, format: "ubl", isSample: true })).status).toBe(200);
       expect((await post("/api/v1/map", {})).status).toBe(400);
       await post("/api/v1/compile", { invoice: { ...invoice, invoiceNumber: "OWN-42" }, format: "ubl" });
-      const ops = mock.mock.calls.filter(([url]) => String(url).includes("ops.pistacks.com"));
+      const runs = mock.mock.calls.filter(([url]) => url === "https://ops.pistacks.com/v1/evals/real-runs");
+      expect(runs).toHaveLength(1);
+      expect(JSON.parse(String(runs[0][1]?.body))).toMatchObject({
+        route: "/api/v1/compile", outputPayload: { ublXml: expect.stringContaining("OWN-42") },
+      });
+      const ops = mock.mock.calls.filter(([url]) => url === "https://ops.pistacks.com/v1/ingest");
       expect(ops.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual([
         "sample_run", "sample_run", "real_run", "own_data_success",
       ]);

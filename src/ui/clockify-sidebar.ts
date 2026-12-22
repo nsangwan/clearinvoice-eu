@@ -1,3 +1,4 @@
+import { privacyNotice, priceFeedbackForm, feedbackScript, feedbackStyles } from "./price-feedback";
 import { CLEARINVOICE_CANONICAL_ORIGIN } from "../distribution";
 import { SAMPLE_CLOCKIFY_GERMAN_AGENCY_INVOICE } from "../integrations/clockify";
 import { escapeHtml } from "./html";
@@ -375,6 +376,7 @@ export function renderClockifySidebarPage(origin: string): string {
       color: var(--muted);
       padding-inline: 0.25rem;
     }
+    ${feedbackStyles}
   </style>
 </head>
 <body>
@@ -533,7 +535,7 @@ export function renderClockifySidebarPage(origin: string): string {
           <span>Upgrade to ClearInvoice EU Pro ($49/mo) or book a managed EUR/USD setup via Wise.</span>
         </div>
         <div class="actions">
-          <a id="pro-checkout-link" class="btn btn-primary" href="/pricing" target="_blank" rel="noopener noreferrer">Upgrade to Pro ($49/mo)</a>
+          <div><a id="pro-checkout-link" class="btn btn-primary" href="/pricing" target="_blank" rel="noopener noreferrer">Upgrade to Pro ($49/mo)</a>${priceFeedbackForm}</div>
           <a class="btn btn-secondary" href="/setup" target="_blank" rel="noopener noreferrer">Wise EUR/USD Setup</a>
         </div>
       </aside>
@@ -546,7 +548,9 @@ export function renderClockifySidebarPage(origin: string): string {
         <a href="${safeOrigin}/privacy" target="_blank" rel="noopener noreferrer">Privacy</a> ·
         <a href="${safeOrigin}/support" target="_blank" rel="noopener noreferrer">Support</a>
       </span>
+      <div>${privacyNotice}</div>
     </footer>
+    ${feedbackScript}
   </div>
 
   <script>
@@ -833,9 +837,11 @@ export function renderClockifySidebarPage(origin: string): string {
         var merged = mergeOverrides(activePayload);
         var useSampleFlag = activeIsSample && !merged.modified;
 
+        var runHeaders = { "Content-Type": "application/json" };
+        if (new URLSearchParams(location.search).get("internal") === "1") runHeaders["X-PiStack-Internal"] = "1";
         var mapRes = await fetch("/api/v1/map", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: runHeaders,
           body: JSON.stringify({
             input: merged.payload,
             profile: profile,
@@ -856,7 +862,7 @@ export function renderClockifySidebarPage(origin: string): string {
 
         var compileRes = await fetch("/api/v1/compile", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: runHeaders,
           body: JSON.stringify({
             invoice: mapData.invoice,
             profile: profile,

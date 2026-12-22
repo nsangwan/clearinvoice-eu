@@ -1,3 +1,4 @@
+import { privacyNotice, priceFeedbackForm, feedbackScript, feedbackStyles } from "./price-feedback";
 import { PRO_URL } from "../checkout";
 import { samplePacks } from "../sample-packs";
 import validationResults from "./validation-results.json";
@@ -453,6 +454,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     }
     footer nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.85rem; margin-block-top: 0.6rem; }
     ${vendorPage ? vendorStyles : ""}
+    ${feedbackStyles}
   </style>
 </head>
 <body>
@@ -464,9 +466,9 @@ export function renderSeoShell(opts: SeoShellOptions): string {
         ? "Inländische B2B-Umsätze · Versand in der Regel ab 2027 über 800.000 € Vorjahresumsatz, sonst ab 2028. Ausnahmen gelten."
         : "German domestic B2B issuance generally starts in 2027 above €800,000 prior-year turnover and in 2028 otherwise. Exemptions apply."
     }</span>
-    <a href="${escapeHtml(opts.polarCheckoutUrl)}">${
+    <div><a href="${escapeHtml(opts.polarCheckoutUrl)}">${
     lang === "de" ? "ClearInvoice EU Pro freischalten ($49/Monat) →" : "Unlock ClearInvoice EU Pro ($49/mo) →"
-  }</a>
+  }</a>${priceFeedbackForm}</div>
   </div>
 `}
   <header class="topbar">
@@ -504,7 +506,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
             : "You can check or convert 25 invoices per month for free. Pro includes 10,000 monthly checks or conversions through REST and MCP."
         }</p>
       </div>
-      <a class="cta-btn cta-primary" href="${escapeHtml(opts.polarCheckoutUrl)}">
+      <div><a class="cta-btn cta-primary" href="${escapeHtml(opts.polarCheckoutUrl)}">
         <span class="cta-title">${
           lang === "de" ? "Auf ClearInvoice EU Pro upgraden — $49/Monat" : "Upgrade to ClearInvoice EU Pro — $49/mo"
         }</span>
@@ -513,7 +515,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
             ? "Sofortige Freischaltung über Polar.sh · 10.000 E-Rechnungen/Monat"
             : "Activate through Polar for 10,000 invoices per month"
         }</span>
-      </a>
+      </a>${priceFeedbackForm}</div>
     </section>
 
 `}
@@ -537,7 +539,9 @@ export function renderSeoShell(opts: SeoShellOptions): string {
       <a href="/terms">Terms</a>
       <a href="mailto:${escapeHtml(opts.supportEmail)}">${escapeHtml(opts.supportEmail)}</a>
     </nav>
+    <div>${privacyNotice}</div>
   </footer>
+  ${feedbackScript}
   ${opts.inlineScript ? `<script type="module">${opts.inlineScript}</script>` : ""}
   ${opts.includeBeacon === false ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>'}
 </body>
@@ -564,10 +568,10 @@ export function renderStripeToXrechnungPage(env: Env): string {
           <span class="cta-title">Convert the Stripe sample to XRechnung</span>
           <span class="cta-desc">Calls POST /api/v1/map + /api/v1/compile right now and shows verified BR-DE-* rule status</span>
         </button>
-        <a class="cta-btn" href="${escapeHtml(polarUrl)}">
+        <div><a class="cta-btn" href="${escapeHtml(polarUrl)}">
           <span class="cta-title">Automate Production Stripe Webhooks — Pro $49/mo</span>
           <span class="cta-desc">10,000 monthly Stripe-to-XRechnung &amp; Factur-X PDF/A-3 compilations via REST v1 or MCP</span>
-        </a>
+        </a>${priceFeedbackForm}</div>
       </div>
 
       <div id="inline-stripe-result" class="live-output" hidden aria-live="polite"></div>
@@ -715,10 +719,10 @@ export function renderShopifyToZugferdPage(env: Env): string {
           <span class="cta-title">Check a sample Shopify order</span>
           <span class="cta-desc">Maps Shopify line_items &amp; tax_lines and verifies Factur-X EN 16931 compliance in 1 click</span>
         </button>
-        <a class="cta-btn" href="${escapeHtml(polarUrl)}">
+        <div><a class="cta-btn" href="${escapeHtml(polarUrl)}">
           <span class="cta-title">Connect Your Shopify B2B Store — Pro $49/mo</span>
           <span class="cta-desc">10,000 monthly ZUGFeRD / Factur-X PDF/A-3 compilations via REST API or MCP</span>
-        </a>
+        </a>${priceFeedbackForm}</div>
       </div>
 
       <div id="inline-shopify-result" class="live-output" hidden aria-live="polite"></div>
@@ -844,10 +848,10 @@ export function renderFacturXValidatorPage(env: Env): string {
           <span class="cta-title">Run Live 41-Rule Diagnostic on Failing XML Sample</span>
           <span class="cta-desc">Executes POST /api/v1/validate in real time and lists exact BR-* &amp; BT-* fixes below</span>
         </button>
-        <a class="cta-btn" href="${escapeHtml(polarUrl)}">
+        <div><a class="cta-btn" href="${escapeHtml(polarUrl)}">
           <span class="cta-title">Gate CI/CD &amp; ERP Releases — Pro $49/mo</span>
           <span class="cta-desc">10,000 monthly API &amp; MCP validations for automated pre-dispatch checks</span>
-        </a>
+        </a>${priceFeedbackForm}</div>
       </div>
 
       <div id="inline-validator-result" class="live-output" hidden aria-live="polite"></div>
@@ -946,7 +950,7 @@ export function renderFacturXValidatorPage(env: Env): string {
       {
         question: "Are uploaded XML or JSON invoices stored on ClearInvoice EU servers?",
         answer:
-          "No. Validation runs ephemerally in Cloudflare Workers memory and returns your ValidationReport immediately. Invoice payloads, line items, VAT IDs, and IBANs are never persisted to disk and never used for AI training.",
+          privacyNotice,
       },
       {
         question: "Why does my ERP XML fail BR-CO-15 or BR-CO-17 by 0.01 EUR?",
@@ -1005,8 +1009,8 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
           <p>Validiert verpflichtende deutsche Felder wie Verkäufer-Ansprechpartner, Telefon &amp; E-Mail (<code>BR-DE-2..7</code>), Postleitzahlen sowie die ISO 7064 Mod-97 Prüfziffer der <code>Leitweg-ID</code> (<code>BR-DE-17</code>).</p>
         </div>
         <div class="feature-box">
-          <h3>3. DSGVO-konform ohne Datenspeicherung</h3>
-          <p>Rechnungsdaten werden ausschließlich flüchtig im Arbeitsspeicher verarbeitet — null Speicherung Ihrer Kundendaten, IBANs oder Umsatzsteuer-IDs und kein KI-Modelltraining.</p>
+          <h3>3. Umgang mit Rechnungsdaten</h3>
+          <p>Wir können Ein- und Ausgaben bis zu 30 Tage zur Fehlerbehebung und Verbesserung der Genauigkeit speichern. Sensible Zahlungsdaten werden zuvor entfernt.</p>
         </div>
       </div>
 
@@ -1014,6 +1018,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
       <p>Für SaaS-Anbieter, Agenturen und Steuerkanzlei-Workflows bietet ClearInvoice EU sowohl eine REST-v1-Schnittstelle als auch einen nativen Streamable-HTTP-MCP-Server (<code>${CLEARINVOICE_CANONICAL_ORIGIN}/mcp</code>) für Claude Desktop, Cursor und KI-Buchhaltungsagenten. <strong>25 E-Rechnungen pro Monat sind dauerhaft kostenlos</strong> (ohne Registrierung); mit <a href="${escapeHtml(
         polarUrl
       )}"><strong>ClearInvoice EU Pro ($49/Monat)</strong></a> verarbeiten Sie bis zu 10.000 E-Rechnungen monatlich.</p>
+      ${priceFeedbackForm}
     </article>
   `;
 
@@ -1085,7 +1090,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
       {
         question: "Werden meine Rechnungsdaten bei ClearInvoice EU dauerhaft gespeichert?",
         answer:
-          "Nein. Die Konvertierung und Validierung erfolgt ausschließlich flüchtig (ephemeral) im Arbeitsspeicher während der Anfrage. Es werden keine Rechnungsdokumente, Kundennamen oder Bankverbindungen gespeichert und keine Daten für KI-Training verwendet.",
+          "Wir können Ein- und Ausgaben bis zu 30 Tage zur Fehlerbehebung und Verbesserung der Genauigkeit speichern. Sensible Zahlungsdaten werden zuvor entfernt.",
       },
     ],
     polarCheckoutUrl: polarUrl,
@@ -1095,7 +1100,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
   });
 }
 
-export function renderPricingPage(env: Env): string {
+export function renderPricingPage(env: Env, includeBeacon = true): string {
   const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
 
@@ -1135,10 +1140,10 @@ export function renderPricingPage(env: Env): string {
             <li>Streamable HTTP MCP server (<code>/mcp</code>) with dedicated Bearer key</li>
             <li>4-business-hour priority compliance engineering support</li>
           </ul>
-          <a class="cta-btn cta-primary" href="${escapeHtml(polarUrl)}">
+          <div><a class="cta-btn cta-primary" href="${escapeHtml(polarUrl)}">
             <span class="cta-title">Subscribe to ClearInvoice EU Pro — $49/mo</span>
             <span class="cta-desc">Polar activates your subscription after payment</span>
-          </a>
+          </a>${priceFeedbackForm}</div>
         </div>
 
         <div class="feature-box">
@@ -1164,7 +1169,7 @@ export function renderPricingPage(env: Env): string {
 
   return renderSeoShell({
     lang: "en",
-    path: "/pricing",
+    path: "/pricing", includeBeacon,
     title: "Pricing — ClearInvoice EU ($0 Free Sandbox & $49/mo Pro EN 16931 / XRechnung / Factur-X API)",
     description:
       "Simple metered pricing for ClearInvoice EU: 25 free EN 16931 validations/compilations per month without registration, or $49/mo for 10,000 XRechnung 3.0, ZUGFeRD/Factur-X PDF/A-3, and Peppol compilations.",
@@ -1558,7 +1563,7 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
       <h2>Generate these formats from your billing data</h2>
       <div class="plans">
         <a class="cta-btn" href="/white-label">Explore the white-label API →</a>
-        <a class="cta-btn cta-primary" href="${escapeHtml(PRO_URL)}">Get Pro on Polar · $49/mo →</a>
+        <div><a class="cta-btn cta-primary" href="${escapeHtml(PRO_URL)}">Get Pro on Polar · $49/mo →</a>${priceFeedbackForm}</div>
       </div>
     </section>`;
   return renderSeoShell({

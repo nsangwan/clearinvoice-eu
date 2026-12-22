@@ -1,3 +1,4 @@
+import { privacyNotice } from "./price-feedback";
 /**
  * Institutional Legal, Compliance, Support & Developer Documentation Pages
  * (/docs, /privacy, /terms, /support)
@@ -248,6 +249,7 @@ function renderShell(params: {
       <a href="/support">Support</a> ·
       <a href="/llms.txt">llms.txt</a>
     </div>
+    <div>${privacyNotice}</div>
   </footer>
   <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>
 </body>
@@ -377,11 +379,11 @@ export function renderPrivacyPage(): string {
       <span class="pill">GDPR &amp; European B2B Data Minimization</span>
       <h1>Privacy Policy</h1>
       <p><strong>Effective Date:</strong> December 12, 2026</p>
-      <p>ClearInvoice EU processes commercial B2B invoice payloads solely to validate, map, and compile machine-readable European e-invoices (EN 16931, Factur-X 1.0.07, XRechnung 3.0, and Peppol BIS Billing 3.0) at your explicit request.</p>
+      <p>ClearInvoice EU processes commercial B2B invoice payloads to validate, map, and compile machine-readable European e-invoices (EN 16931, Factur-X 1.0.07, XRechnung 3.0, and Peppol BIS Billing 3.0) at your explicit request.</p>
 
       <h2>1. How we process invoices and handle AI training</h2>
       <ul>
-        <li><strong>Ephemeral Invoice Processing:</strong> Invoice JSON, CSV, XML, and generated Factur-X PDF documents are processed ephemerally in Cloudflare Workers memory during your HTTP or MCP request and are <strong>never</strong> persisted to disk or object storage after the response completes.</li>
+        <li>${privacyNotice}</li>
         <li><strong>No Training on Customer Data:</strong> Neither ClearInvoice EU nor Cloudflare Workers AI uses your commercial invoice payloads, party names, IBANs, or VAT identifiers to train or fine-tune foundation models.</li>
       </ul>
 

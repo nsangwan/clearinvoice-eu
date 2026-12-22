@@ -1,3 +1,4 @@
+import { privacyNotice } from "./price-feedback";
 import { samplePacks } from "../sample-packs";
 import { escapeHtml } from "./html";
 import { packages, whiteLabelPilot } from "../setup";
@@ -103,7 +104,8 @@ ${intake}
 <p><strong>German domestic B2B transactions</strong> · Businesses have had to be able to receive e-invoices since January 1, 2025. Mandatory issuance generally begins January 1, 2027 for issuers with prior-year turnover above €800,000 and January 1, 2028 for those at or below that threshold. Statutory exemptions apply, and qualifying EDI arrangements have transitional relief through 2027. <a href="https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html">Read the BMF guidance</a>.</p>
 <p><strong>French domestic B2B transactions (Factur-X / EN 16931)</strong> · Under the DGFiP reform, all VAT-registered businesses established in France must be able to receive electronic invoices from September 1, 2026. For covered transactions, large and mid-sized companies (GE/ETI) must issue electronic invoices from September 1, 2026, and SMEs and micro-enterprises (PME/TPE) from September 1, 2027. Invoices must pass through a registered <em>plateforme agréée</em> (PA, formerly PDP). ClearInvoice EU maps and verifies Factur-X (EN 16931) hybrid PDF/A-3 invoices and their embedded XML payloads for handover to your chosen PA. PiStack provides mapping and verification and is not a registered <em>plateforme agréée</em>. <a href="https://www.impots.gouv.fr/je-passe-la-facturation-electronique">Read the DGFiP guidance</a>.</p>
 </details></aside>
-</main><footer><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
+</main><footer><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><div>${privacyNotice}</div>
+  </footer>
 <script>
 const form = document.querySelector("form");
 document.querySelectorAll("[data-select-package]").forEach(link => link.addEventListener("click", event => {

@@ -1,0 +1,115 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { env } from "cloudflare:workers";
+import worker from "../src/index";
+
+const base = "https://ops.pistacks.com/v1/evals/";
+const post = async (path: string, body: object, headers = {}) => {
+  const pending: Promise<unknown>[] = [];
+  const response = await worker.fetch(new Request("https://clearinvoice.pistacks.com" + path, {
+    method: "POST", body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", "x-ops-telemetry-test": "1", ...headers },
+  }), env, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as unknown as ExecutionContext);
+  await Promise.all(pending);
+  return response;
+};
+afterEach(() => { vi.restoreAllMocks(); });
+
+it("validates feedback locally and forwards only the expected fields", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true }));
+  const route = "/api/price-feedback";
+  for (const email of ["", "bad@", "a@b", null]) {
+    expect((await post(route, { email })).status).toBe(400);
+  }
+  expect(mock).not.toHaveBeenCalled();
+  const fields = { email: "buyer@example.org", targetPrice: "€20", note: "monthly" };
+  expect((await post(route, { ...fields, app: "other", token: "drop" })).status).toBe(200);
+  expect(mock).toHaveBeenCalledTimes(1);
+  const [url, init] = mock.mock.calls[0];
+  expect(url).toBe(base + "price-feedback");
+  expect(init?.method).toBe("POST");
+  expect(JSON.parse(String(init?.body))).toEqual({
+    ...fields, app: "clearinvoice-eu", plan: "pro", timestamp: expect.any(String),
+  });
+  mock.mockResolvedValueOnce(new Response("private", { status: 503 }));
+  expect((await post(route, fields)).status).toBe(502);
+  mock.mockRejectedValueOnce(new Error("offline"));
+  expect((await post(route, fields)).status).toBe(502);
+});
+
+const route = "/api/v1/validate";
+const invoice = { invoiceNumber: "user-123", seller: { name: "Test" } };
+it("captures scrubbed validation output without changing the response on Ops failure", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+  const response = await post(route, { invoice, api_key: "hidden", extra: {
+    accessToken: "hidden", iban: "hidden", pan: "hidden", password: "hidden",
+    raw: JSON.stringify({ secret: "hidden", text: "Bearer hidden DE89 3704 0044 0532 0130 00" }),
+    card: "4242-4242-4242-4242",
+  } });
+  expect(response.status).toBe(200);
+  const result = await response.json() as any;
+  const captures = mock.mock.calls.filter(([url]) => url === base + "real-runs");
+  expect(captures).toHaveLength(1);
+  const init = captures[0][1];
+  expect(new Headers(init?.headers).get("X-PiStack-Internal")).toBe("1");
+  const body = String(init?.body);
+  expect(JSON.stringify(JSON.parse(body).inputPayload)).not.toMatch(/hidden|DE89|4242/);
+  expect(JSON.parse(body)).toMatchObject({
+    app: "clearinvoice-eu", route, inputPayload: { invoice }, outputPayload: { validation: { valid: false } },
+    runId: expect.any(String), isInternal: false, isSample: false, ts: expect.any(String),
+    durationMs: expect.any(Number), errors: result.validation.errors, warnings: result.validation.warnings,
+  });
+});
+
+it("skips samples, internal traffic and probes", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  await post(route, { invoice, isSample: true });
+  await post(route, { invoice }, { "X-PiStack-Sample": "1" });
+  await post(route, { invoice }, { "X-PiStack-Internal": "1" });
+  await post(route + "?internal=1", { invoice });
+  await post(route, { invoice }, { "User-Agent": "PiStack-Probe" });
+  expect(mock.mock.calls.some(([url]) => url === base + "real-runs")).toBe(false);
+});
+
+it("bounds UTF-8 captures and omits PDF bytes", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  await post(route, { invoice, text: "€".repeat(30000), facturXPdfBase64: "private" });
+  const call = mock.mock.calls.find(([url]) => url === base + "real-runs");
+  expect(call).toBeDefined();
+  const body = String(call?.[1]?.body);
+  expect(new TextEncoder().encode(body).length).toBeLessThan(65536);
+  expect(body).not.toContain("private");
+});
+
+it("captures the MCP tool and scrubbed output only for own data", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const name = "explain_schematron_error";
+  for (const isSample of [true, false]) {
+    await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name, arguments: { ruleOrError: "BR-CO-15", isSample } } });
+  }
+  const calls = mock.mock.calls.filter(([url]) => url === base + "real-runs");
+  expect(calls).toHaveLength(1);
+  expect(JSON.parse(String(calls[0][1]?.body))).toMatchObject({
+    route: "/mcp", inputPayload: { toolName: name }, outputPayload: { ruleId: "BR-CO-15" },
+  });
+});
+
+it("returns while the eval POST is still pending", async () => {
+  let finish!: (r: Response) => void;
+  const upstream = new Promise<Response>(resolve => { finish = resolve; });
+  const pending: Promise<unknown>[] = [];
+  const mock = vi.spyOn(globalThis, "fetch").mockImplementation(url =>
+    url === base + "real-runs" ? upstream : Promise.resolve(new Response()));
+  try {
+    const response = await worker.fetch(new Request("https://clearinvoice.pistacks.com/api/v1/map", {
+      method: "POST", headers: { "x-ops-telemetry-test": "1" },
+      body: JSON.stringify({ input: invoice, allowAi: false }),
+    }), env, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as unknown as ExecutionContext);
+    expect(response.status).toBe(200);
+    expect(mock.mock.calls.some(([url]) => url === base + "real-runs")).toBe(true);
+    expect(pending.length).toBeGreaterThan(0);
+  } finally {
+    finish(new Response(null, { status: 500 }));
+    await Promise.all(pending);
+  }
+});

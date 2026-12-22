@@ -1,3 +1,4 @@
+import { privacyNotice, priceFeedbackForm, feedbackScript, feedbackStyles } from "./price-feedback";
 import { specificationIds } from "../engine/model";
 import { packages } from "../setup";
 import { handoffFixes } from "./handoff";
@@ -807,6 +808,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       color: var(--muted);
     }
     footer.site-footer a { display: inline-block; color: var(--accent); text-decoration: none; font-weight: 600; margin: 0 0.45rem; }
+    ${feedbackStyles}
   </style>
 </head>
 <body>
@@ -866,7 +868,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
             <label for="raw-payload-input">Paste invoice text, XML or JSON</label>
             <button type="button" class="chip-btn" id="clear-sample-btn" hidden>Clear sample</button>
           </div>
-          <span id="raw-payload-hint" class="hint">We process your invoice in memory and never store it.</span>
+          <span id="raw-payload-hint" class="hint">${privacyNotice}</span>
           <textarea
             id="raw-payload-input"
             name="raw_payload"
@@ -943,6 +945,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <p id="action-error-msg"></p>
         <div id="action-error-cta" hidden>
           <a id="action-error-upgrade" href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="quota-exhausted-inline">Upgrade to ClearInvoice EU Pro ($49/mo) →</a>
+          ${priceFeedbackForm}
           <button type="button" class="chip-btn" id="action-error-activate-btn">Activate Polar License Key</button>
         </div>
       </aside>
@@ -1185,6 +1188,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <div id="pro-next"></div>
         <p>Process batches as ZIP files or run up to 10,000 checks and conversions each month through REST or MCP.</p>
         <a id="post-run-polar-cta" href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="post-run-result">Upgrade to Pro · $49/mo →</a> · <a href="/billing/wise">Pay by Wise invoice</a>
+        ${priceFeedbackForm}
         <details id="wise-invoice-box">
           <summary id="wise-invoice-trigger">Pay by Wise B2B invoice (EUR, GBP, USD, CAD)</summary>
           <form id="wise-lead-form" class="wise-form-grid" action="/api/v1/lead" method="POST">
@@ -1235,6 +1239,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <div class="offer-links">
             <a id="pass-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Compare setup packages</a>
             <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
+            ${priceFeedbackForm}
           </div>
         </div>
       </aside>
@@ -1275,7 +1280,9 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       <a href="/terms">B2B Terms of Service</a> ·
       <a href="/support">Compliance &amp; Billing Support</a>
     </nav>
+    <div>${privacyNotice}</div>
   </footer>
+  ${feedbackScript}
 
   <!-- Native Modal Dialog for Sandbox API Key & MCP Configuration -->
   <dialog id="api-key-dialog" closedby="any" aria-labelledby="api-key-dialog-title">
@@ -1334,6 +1341,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
     const authHeaders = (extra = {}) => {
       const h = { "Content-Type": "application/json", ...extra };
+      if (new URLSearchParams(location.search).get("internal") === "1") h["X-PiStack-Internal"] = "1";
       if (currentApiKey) h["Authorization"] = "Bearer " + currentApiKey;
       return h;
     };

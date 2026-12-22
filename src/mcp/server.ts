@@ -183,6 +183,7 @@ export interface McpDeps {
   env: Env;
   meterOperation: (operation: string, units: number) => Promise<QuotaCheckResult>;
   recordAiTokens: (tokens: number) => Promise<void>;
+  onRun?: (args: Record<string, unknown>, output: Record<string, unknown>) => void;
   onOpsEvent?: (event: OpsEventPayload) => void;
 }
 
@@ -398,6 +399,9 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       return invalidParams("Use outputFormat ubl, cii, facturx-pdf or all.");
     }
     const isSample = args.isSample === true || request.headers.get("X-PiStack-Sample") === "1";
+    const recordRun = (output: Record<string, unknown>) => {
+      if (!isSample) deps.onRun?.({ ...args, toolName }, output);
+    };
     const funnel = (stage: "mcp_call" | "sample_run" | "own_data_success") => deps.onOpsEvent?.({
       app: OPS_APP,
       kind: "funnel",
@@ -429,6 +433,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       }
       if (!check.allowed) return quotaExhaustedResponse(rpcId, check, deps.env);
       const explanation = explainSchematronError(ruleOrError);
+      recordRun(explanation);
       funnel(isSample ? "sample_run" : "mcp_call");
       return Response.json({
         jsonrpc: "2.0",
@@ -511,6 +516,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         }),
         quota: check.snapshot,
       };
+      recordRun(out);
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
@@ -616,6 +622,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         quota: check.snapshot,
       };
 
+      recordRun(out);
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
