@@ -47,6 +47,24 @@ a{color:#145953;overflow-wrap:anywhere}
 <a class="action" href="mailto:nitin@pistacks.com?subject=ClearInvoice%20EU%20Pro%20Wise%20B2B%20invoice">Request an invoice by email</a>
 <p>nitin@pistacks.com</p></main></html>`;
 
+const checkoutCookie = "__Host-clearinvoice_checkout";
+
+function trackNavigation(request: Request, ctx: ExecutionContext, route: string): Record<string, string> {
+  const h = request.headers;
+  if (request.method !== "GET" || h.get("Sec-Fetch-Mode") !== "navigate" ||
+      h.get("Sec-Fetch-Dest") !== "document" || h.get("Sec-Fetch-User") !== "?1" ||
+      !["same-origin", "same-site", "cross-site", "none"].includes(h.get("Sec-Fetch-Site") ?? "")) return {};
+
+  const ua = h.get("User-Agent") ?? "";
+  if (!/^Mozilla\/5\.0\b/i.test(ua) || /bot|crawl|spider|headless|preview|lighthouse|curl|wget|python|facebookexternalhit/i.test(ua) ||
+      (request.cf?.botManagement as { verifiedBot?: boolean } | undefined)?.verifiedBot ||
+      ["Sec-Purpose", "Purpose", "X-Purpose", "X-Moz"].some(name => /prefetch|prerender|preview/i.test(h.get(name) ?? "")) ||
+      h.get("Cookie")?.split(";").some(pair => pair.trim() === checkoutCookie + "=1")) return {};
+
+  emitOps(ctx, request, { app: OPS_APP, kind: "funnel", stage: "upgrade_click", route });
+  return { "Set-Cookie": checkoutCookie + "=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax" };
+}
+
 export function checkout(request: Request, env: Env, ctx: ExecutionContext): Response {
   const url = new URL(request.url);
   const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
@@ -59,17 +77,13 @@ export function checkout(request: Request, env: Env, ctx: ExecutionContext): Res
     const base = dodo
       ? (/^https:\/\/checkout\.dodopayments\.com\/buy\/[\w-]+$/.test(env.DODO_CHECKOUT_URL) ? env.DODO_CHECKOUT_URL : null)
       : validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
-    const purpose = request.headers.get("Sec-Purpose") || request.headers.get("Purpose") || "";
-    if (!head && !/prefetch|prerender/i.test(purpose)) {
-      emitOps(ctx, request, { app: OPS_APP, kind: "funnel", stage: "upgrade_click", route: url.pathname });
-    }
     if (base) {
       const target = new URL(base);
       const workspace = url.searchParams.get("workspace_id");
       if (workspace && /^ws_(?:anon_)?[a-z0-9]{8,24}$/.test(workspace)) {
         target.searchParams.set(dodo ? "metadata_workspace_id" : "metadata[workspace_id]", workspace);
       }
-      return new Response(null, { status: 307, headers: { ...headers, Location: target.href } });
+      return new Response(null, { status: 307, headers: { ...headers, ...trackNavigation(request, ctx, url.pathname), Location: target.href } });
     }
     if (/\bapplication\/json\b/i.test(request.headers.get("Accept") || "")) {
       return new Response(head ? null : JSON.stringify({ error: "CHECKOUT_UNAVAILABLE", wiseUrl: WISE_URL }), {
@@ -77,5 +91,6 @@ export function checkout(request: Request, env: Env, ctx: ExecutionContext): Res
       });
     }
   }
-  return new Response(head ? null : fallback, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+  const tracking = url.pathname === "/billing/wise" ? trackNavigation(request, ctx, url.pathname) : {};
+  return new Response(head ? null : fallback, { headers: { ...headers, ...tracking, "Content-Type": "text/html; charset=utf-8" } });
 }

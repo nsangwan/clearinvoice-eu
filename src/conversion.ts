@@ -2,7 +2,7 @@ import { PRO_URL } from "./checkout";
 export { validatePolarCheckoutUrl } from "./checkout";
 import { z } from "zod";
 import { sha256Hex } from "./billing/ledger-do";
-import { emitOps, OPS_APP, sanitizeOpsMessage } from "./opsTelemetry";
+import { emitOps, OPS_APP } from "./opsTelemetry";
 import { escapeHtml } from "./ui/html";
 
 export const BILLING_CURRENCIES = ["EUR", "GBP", "USD", "CAD"] as const;
@@ -117,8 +117,7 @@ function getClientIp(request: Request): string {
 
 export async function handleIntent(
   request: Request,
-  env: Env,
-  ctx: ExecutionContext
+  env: Env
 ): Promise<Response> {
   if (request.method.toUpperCase() !== "POST") {
     return jsonFail(405, "Use POST to record conversion intent.");
@@ -151,21 +150,7 @@ export async function handleIntent(
     );
   }
 
-  const { tier, source, currency } = parsed.data;
-  const contextParts = [
-    tier ? `tier=${tier}` : null,
-    source ? `source=${source}` : null,
-    currency ? `currency=${currency}` : null,
-  ].filter(Boolean);
-
-  emitOps(ctx, request, {
-    app: OPS_APP,
-    kind: "funnel",
-    stage: "upgrade_click",
-    route: "/api/v1/intent",
-    ...(contextParts.length > 0 ? { context: sanitizeOpsMessage(contextParts.join("|"), 160) } : {}),
-  });
-
+  // Keep accepting legacy form-open beacons. Only checkout navigations count as clicks.
   return Response.json({ ok: true }, { status: 200, headers: NO_STORE_HEADERS });
 }
 

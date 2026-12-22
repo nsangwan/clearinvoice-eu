@@ -208,7 +208,7 @@ describe("GET /api/v1/config", () => {
 });
 
 describe("POST /api/v1/intent", () => {
-  it("forwards valid upgrade_click intent to pistack-ops and rejects invalid payloads", async () => {
+  it("acknowledges legacy intent without counting a checkout and rejects invalid payloads", async () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     try {
       const res = await worker.fetch(
@@ -223,18 +223,7 @@ describe("POST /api/v1/intent", () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ ok: true });
 
-      const opsEvents = mock.mock.calls
-        .filter(([u]) => String(u) === "https://ops.pistacks.com/v1/ingest")
-        .map(([, init]) => JSON.parse(String(init?.body)));
-      expect(opsEvents).toContainEqual(
-        expect.objectContaining({
-          app: "clearinvoice-eu",
-          kind: "funnel",
-          stage: "upgrade_click",
-          route: "/api/v1/intent",
-          context: "tier=pro|source=post-run-result|currency=EUR",
-        })
-      );
+      expect(mock).not.toHaveBeenCalled();
 
       // Invalid action -> 422
       const bad = await worker.fetch(
@@ -607,12 +596,57 @@ it.each([{}, { invoice: { lines: [] } }])("guides missing invoice identities on 
   expect(repairHint.recommendedAction).toContain("invoice.seller.name (BT-27)");
 });
 
+const navigation = {
+  "x-ops-telemetry-test": "1",
+  "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15",
+  "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-User": "?1", "Sec-Fetch-Site": "cross-site",
+  Referer: "https://example.org/private?token=secret",
+};
+
+it("keeps redirects functional without counting speculative, automated or unactivated requests", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  try {
+    for (const override of [
+      ...Object.keys(navigation).filter(k => k.startsWith("Sec-")).map(k => ({ [k]: "" })),
+      { "Sec-Fetch-Mode": "cors" }, { "Sec-Fetch-Dest": "iframe" }, { "Sec-Fetch-User": "?0" },
+      { "Sec-Purpose": "other", Purpose: "prerender" }, { "X-Moz": "prefetch" },
+      { "User-Agent": "curl/8" }, { "User-Agent": "Mozilla/5.0 Googlebot" }, { "User-Agent": "" },
+    ]) {
+      const res = await worker.fetch(new Request(PRO_URL, { headers: { ...navigation, ...override } }), env, ctx);
+      expect(res.status).toBe(307);
+      expect(res.headers.has("Set-Cookie")).toBe(false);
+    }
+    expect(mock).not.toHaveBeenCalled();
+  } finally { mock.mockRestore(); }
+});
+
+it("shares a fixed 30-second window across Wise and provider aliases", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  try {
+    const wise = await worker.fetch(new Request(origin + "/billing/wise", { headers: navigation }), env, ctx);
+    expect(wise.status).toBe(200);
+    const cookie = wise.headers.get("Set-Cookie");
+    expect(cookie).toBe("__Host-clearinvoice_checkout=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax");
+    for (const path of ["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo", "/billing/wise"]) {
+      const res = await worker.fetch(new Request(origin + path, {
+        headers: { ...navigation, Cookie: "other=1; " + cookie!.split(";")[0] },
+      }), env, ctx);
+      expect(res.status).toBe(path === "/billing/wise" ? 200 : 307);
+      expect(res.headers.has("Set-Cookie")).toBe(false);
+    }
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(new Headers(mock.mock.calls[0][1]?.headers).has("Referer")).toBe(false);
+    expect(JSON.parse(String(mock.mock.calls[0][1]?.body))).not.toHaveProperty("referrer");
+  } finally { mock.mockRestore(); }
+});
+
 it.each(["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo"])("tracks one checkout GET on %s", async path => {
   const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   try {
     const get = (method: string, purpose = "") => worker.fetch(new Request(
       origin + path + "?workspace_id=ws_quota402aa&redirect=https://evil.example&plan=enterprise",
-      { method, headers: { "x-ops-telemetry-test": "1", "Sec-Purpose": purpose } }
+      { method, headers: { ...navigation, "Sec-Purpose": purpose } }
     ), env, ctx);
     expect((await get("POST")).status).toBe(405);
     expect((await get("HEAD")).status).toBe(307);
@@ -620,6 +654,8 @@ it.each(["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo"])("tracks on
     const response = await get("GET");
     expect(response.status).toBe(307);
     expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("Set-Cookie")).toContain("__Host-clearinvoice_checkout=1");
+    expect(new Headers(mock.mock.calls[0][1]?.headers).has("Referer")).toBe(false);
     const dodo = path.endsWith("dodo");
     const target = new URL(response.headers.get("Location")!);
     expect(target.origin).toBe(dodo ? "https://checkout.dodopayments.com" : "https://buy.polar.sh");

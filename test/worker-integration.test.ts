@@ -1,4 +1,4 @@
-import { PRO_URL } from "../src/checkout";
+import { DODO_URL, PRO_URL, WISE_URL } from "../src/checkout";
 import { CLEARINVOICE_ICON_SVG } from "../src/ui/icon";
 import samples from "../src/ui/vendor-samples.json";
 import { describe, expect, it, vi } from "vitest";
@@ -194,7 +194,11 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     expect(gatedJson.x402).toMatchObject({
       x402Version: 1, currency: "USD", plans: [{ priceUsdMonthly: 49, includedInvoicesMonthly: 10000 }],
     });
-    expect(gatedJson.x402.plans[0].checkoutUrls.polar).toContain("ws_quota402aa");
+    const query = "?workspace_id=ws_quota402aa";
+    expect(gatedJson.x402.plans[0].checkoutUrls).toEqual({
+      polar: PRO_URL + query, dodo: DODO_URL + query, wise: WISE_URL,
+    });
+    expect(gatedJson._meta.upgrade).toMatchObject({ checkoutUrl: PRO_URL + query, wiseUrl: WISE_URL });
 
     // Test webhook signature rejection first
     const testEnv: Env = {

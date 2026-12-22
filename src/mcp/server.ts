@@ -235,6 +235,7 @@ function buildProUpgrade(check: QuotaCheckResult, env: Env, metered = true) {
 function formatProUpgradeSummary(proUpgrade: NonNullable<ReturnType<typeof buildProUpgrade>>): string {
   const links = [
     proUpgrade.checkoutUrl,
+    `Wise invoice: ${WISE_URL}`,
     `B2B Wise EUR/USD setup: ${proUpgrade.setupUrl}`,
   ].filter(Boolean);
   return `${proUpgrade.plan} · 10,000 runs/month · ${links.join(" · ")}`;
@@ -245,6 +246,7 @@ function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: En
   const checkoutUrl = PRO_URL + query;
   const upgradeLinks = [
     `Upgrade to Pro ($49/mo): ${checkoutUrl}`,
+    `Wise invoice: ${WISE_URL}`,
     `B2B Wise EUR/USD setup: ${SETUP_URL}`,
   ].filter(Boolean).join(" | ");
   return Response.json(

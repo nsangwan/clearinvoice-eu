@@ -213,6 +213,7 @@ export function buildPaymentRequiredResponse(
     code: "FREE_QUOTA_EXHAUSTED",
     message: `Workspace '${snapshot.workspaceId}' has used all ${snapshot.quotaLimit} free EN 16931 validations/compilations for ${snapshot.periodMonth}. Upgrade to ClearInvoice EU Pro (10,000 invoices/month) to continue immediately.`,
     quota: snapshot,
+    _meta: { upgrade: { checkoutUrl: polarCheckout, wiseUrl: WISE_URL } },
     x402: {
       x402Version: 1,
       scheme: "subscription-checkout",

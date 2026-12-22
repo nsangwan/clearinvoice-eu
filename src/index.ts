@@ -385,7 +385,7 @@ const routes = {
       if (method === "GET" && pathname === "/setup") return htmlResponse(renderSetup(url));
       if (method === "POST" && pathname === "/api/v1/setup-intake") return withCors(await handleIntake(request, env, ctx));
       if (method === "GET" && pathname === "/api/v1/config") return withCors(handleGetConfig(env));
-      if (pathname === "/api/v1/intent") return withCors(await handleIntent(request, env, ctx));
+      if (pathname === "/api/v1/intent") return withCors(await handleIntent(request, env));
       if (pathname === "/api/v1/lead") return withCors(await handleLead(request, env, ctx));
       if (method === "GET" && pathname === "/white-label") {
         return htmlResponse(renderWhiteLabelPage(url.origin));

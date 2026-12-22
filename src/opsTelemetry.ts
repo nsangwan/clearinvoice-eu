@@ -265,6 +265,7 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
     if (ua) headers["User-Agent"] = ua;
     // Intake referrers may contain private project or checkout details.
     const ref =
+      (event.kind === "funnel" && event.stage === "upgrade_click") || event.route === "/billing/wise" ||
       event.route.startsWith("/checkout/") || event.route.startsWith("/api/checkout/") ||
       event.route === "/api/v1/setup-intake" || event.route === "/api/v1/lead"
         ? null
