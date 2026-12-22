@@ -127,6 +127,13 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     const extracted = await extractFacturXFromPdf(pdfBytes);
     expect(extracted.fileName).toBe("factur-x.xml");
     expect(extracted.conformanceLevel).toBe("EN 16931");
+    const uploaded = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
+      method: "POST", headers: { "Content-Type": "application/pdf" }, body: pdfBytes,
+    });
+    expect(uploaded.status).toBe(200);
+    expect(await uploaded.json()).toMatchObject({
+      sourceKind: "xml", invoice: { invoiceNumber: mapped.invoice.invoiceNumber }, validation: { valid: true },
+    });
   });
 
   it("35. refuses compilation with HTTP 422 when invoice violates EN 16931 rules and allowInvalidDraft is omitted", async () => {
@@ -657,7 +664,15 @@ describe("HEAD routing", () => {
     const get = await exports.default.fetch(url);
     const head = await exports.default.fetch(url, { method: "HEAD" });
     expect(head.status).toBe(200);
-    expect(Object.fromEntries(head.headers)).toEqual(Object.fromEntries(get.headers));
+    const comparableHeaders = (response: Response) => {
+      const headers = Object.fromEntries(response.headers);
+      if (path === "/") {
+        expect(headers["set-cookie"]).toMatch(/^ci_browser=[a-f0-9]{32}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=31536000; Secure$/);
+        headers["set-cookie"] = headers["set-cookie"].replace(/[a-f0-9]{32}/, "<browser>");
+      }
+      return headers;
+    };
+    expect(comparableHeaders(head)).toEqual(comparableHeaders(get));
     expect(await head.text()).toBe("");
     expect(await get.text()).not.toBe("");
   });
@@ -994,7 +1009,7 @@ describe("Implementation sales and funnel integrity", () => {
     expect(html).toContain("else if (rep.valid === true)");
     expect(html).toContain('"/setup?source=workbench&profile=" + profile + "&errors=" + rules.map(encodeURIComponent).join(",")');
     expect(html).toContain('"/setup?source=workbench_pass&profile=" + profile');
-    const offer = html.slice(html.indexOf('id="setup-offer"'), html.indexOf('id="rule-cards-container"'));
+    const offer = html.slice(html.indexOf('id="setup-offer"'), html.indexOf('id="handoff"'));
     for (const id of ["sample-offer", "error-offer", "pass-offer"]) expect(offer).toContain('id="' + id + '"');
     for (const price of ["$329", "$649", "$1,089"]) expect(offer).toContain(price);
     expect(offer).toContain("B2B invoice");
@@ -1017,7 +1032,13 @@ describe("Implementation sales and funnel integrity", () => {
     const grid = html.indexOf('class="sample-grid"');
     const payload = html.indexOf('id="raw-payload-input"');
     expect(upload).toBeGreaterThan(0);
-    expect(html.slice(upload, grid)).toMatch(/<label for="file-upload-input" class="btn btn-primary upload-action">\s*Upload invoice file \(JSON \/ CSV \/ XML\)/);
+    expect(html.slice(upload, grid)).toContain("Drop your invoice here");
+    expect(html.slice(upload, grid)).toContain(".pdf,.json,.xml");
+    expect(html.slice(grid, payload)).toContain('<details id="advanced">');
+    expect(html).toContain("Try a sample invoice");
+    expect(html).toContain('<details id="manual">');
+    expect(html).toContain('href="/billing/wise"');
+    expect(html).not.toContain('escapeClient(err.fieldPath)');
     expect(grid).toBeGreaterThan(upload);
     expect(payload).toBeGreaterThan(grid);
     for (const sample of ["stripe", "shopify", "broken-xml"]) {
@@ -1399,4 +1420,27 @@ describe("Polar webhook boundaries", () => {
     } finally { mock.mockRestore(); }
     expect(await deliver("subscription.revoked", product)).toBe("free");
   });
+});
+
+it("keeps each browser's monthly quota across visits on a shared IP", async () => {
+  const origin = "https://clearinvoice.example";
+  const visit = async () => (await exports.default.fetch(origin + "/")).headers.get("Set-Cookie")!.split(";")[0];
+  const first = await visit();
+  const second = await visit();
+  expect(first).not.toBe(second);
+  const balance = async (cookie: string) => (await exports.default.fetch(origin + "/api/v1/quota", {
+    headers: { cookie },
+  })).json();
+  expect(await balance(first)).toMatchObject({ quota: { quotaRemaining: 25 } });
+  for (const input of [SAMPLE_BROKEN_XRECHNUNG_XML, SAMPLE_STRIPE_INVOICE_JSON]) {
+    const sample = typeof input === "string";
+    const result = await exports.default.fetch(origin + "/api/v1/map", {
+      method: "POST", headers: { cookie: first, "Content-Type": "application/json" },
+      body: JSON.stringify({ input, isSample: sample, autoRepairXmlMath: false }),
+    });
+    expect(await result.json()).toMatchObject({ quota: { quotaRemaining: sample ? 25 : 24 } });
+  }
+  expect((await exports.default.fetch(origin + "/", { headers: { cookie: first } })).headers.has("Set-Cookie")).toBe(false);
+  expect(await balance(first)).toMatchObject({ quota: { quotaRemaining: 24 } });
+  expect(await balance(second)).toMatchObject({ quota: { quotaRemaining: 25 } });
 });

@@ -5,6 +5,7 @@ import {
   InvoiceProfile,
   compileCiiXml,
   compileFacturXPdf,
+  extractFacturXFromPdf,
   compileUblXml,
   explainSchematronError,
   normalizeCountryCode,
@@ -124,6 +125,11 @@ function htmlResponse(html: string, status = 200): Response {
   });
 }
 
+// Keep anonymous web checks separate on shared networks. Stateless clients retain IP metering.
+function browserId(request: Request) {
+  return request.headers.get("Cookie")?.match(/(?:^|;\s*)ci_browser=([a-f0-9]{32})(?:;|$)/)?.[1];
+}
+
 function extractRawApiKey(request: Request): string | undefined {
   const auth = request.headers.get("Authorization")?.trim();
   if (auth && /^Bearer\s+/i.test(auth)) {
@@ -173,7 +179,8 @@ async function resolveTenantAndStub(request: Request, env: Env): Promise<{
     request.headers.get("CF-Connecting-IP") ??
     request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
     "anonymous-sandbox";
-  const workspaceId = await deriveAnonymousWorkspaceId(clientIp);
+  const browser = browserId(request);
+  const workspaceId = await deriveAnonymousWorkspaceId(browser ? "browser:" + browser : clientIp);
   return {
     workspaceId,
     keyFormatInvalid: false,
@@ -339,7 +346,14 @@ const routes = {
       }
       // 1. Public Web Workbench & Compliance/SEO Pages
       if (method === "GET" && pathname === "/") {
-        return htmlResponse(renderWorkbenchPage(url.origin, PRO_URL));
+        const page = htmlResponse(renderWorkbenchPage(url.origin, PRO_URL));
+        page.headers.set("Cache-Control", "private, no-store");
+        if (!browserId(request) && !extractRawApiKey(request)) {
+          const id = crypto.randomUUID().replaceAll("-", "");
+          const secure = url.protocol === "https:" ? "; Secure" : "";
+          page.headers.set("Set-Cookie", `ci_browser=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`);
+        }
+        return page;
       }
       if (method === "GET" && (
         pathname === "/xrechnung-leitweg-id-validator" ||
@@ -880,7 +894,8 @@ const routes = {
           );
         }
 
-        const parsedBody = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+        const pdfUpload = pathname === "/api/v1/map" && request.headers.get("Content-Type") === "application/pdf";
+        const parsedBody = pdfUpload ? null : (await request.json().catch(() => null)) as Record<string, unknown> | null;
         const builtinSample = isVerifiedBuiltinSample(pathname, parsedBody);
 
         let check: QuotaCheckResult;
@@ -1109,7 +1124,25 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
 
         // 8B. POST /api/v1/map
         if (pathname === "/api/v1/map") {
-          const body = parsedBody as {
+          let source = parsedBody;
+          if (pdfUpload) {
+            const size = Number(request.headers.get("Content-Length"));
+            if (!size || size > 5 * 1024 * 1024) {
+              return withCors(Response.json({ message: "Choose a PDF up to 5 MB.", quota: check.snapshot },
+                { status: 413, headers: quotaHeaders }));
+            }
+            try {
+              const { xml, fileName } = await extractFacturXFromPdf(new Uint8Array(await request.arrayBuffer()));
+              if (!/\.xml$/i.test(fileName) || !xml.trimStart().startsWith("<")) throw new Error("Missing invoice XML");
+              source = { input: xml, profile: "FACTUR-X", autoRepairXmlMath: false, allowAi: false };
+            } catch {
+              return withCors(Response.json({
+                message: "No readable invoice XML found. Upload a Factur-X or ZUGFeRD PDF, or the original XML.",
+                quota: check.snapshot,
+              }, { status: 422, headers: quotaHeaders }));
+            }
+          }
+          const body = source as {
             isSample?: boolean;
             input?: unknown;
             invoice?: unknown;

@@ -1,3 +1,4 @@
+import { specificationIds } from "../engine/model";
 import { packages } from "../setup";
 import { handoffFixes } from "./handoff";
 import {
@@ -174,18 +175,32 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
 
 
-    /* Split-Pane Workbench Grid */
     .workbench {
-      max-inline-size: 96rem;
+      max-inline-size: 54rem;
       margin: 0 auto;
-      padding: 1.1rem 1.25rem 2.5rem;
+      padding: 2rem 1.25rem;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
-      gap: 1.25rem;
-      align-items: start;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1rem;
     }
-    @media (width < 1060px) {
-      .workbench { grid-template-columns: 1fr; }
+    .pane { min-width:0; overflow-wrap:anywhere; }
+    .steps { display:flex; justify-content:space-between; gap:.5rem; padding:0; margin:1.25rem 0 0; list-style:none; }
+    .steps li { display:flex; align-items:center; gap:.4rem; font-size:.85rem; font-weight:600; }
+    .steps b { background:var(--accent-soft); color:var(--accent); border-radius:50%; padding:.2rem .62rem; }
+    #input-pane-heading { font-size:clamp(1.4rem,4vw,2rem); }
+    #input-pane-heading + p { font-size:.96rem; }
+    .workbench summary { cursor:pointer; color:var(--accent); font-weight:600; padding:.65rem 0; }
+    .workbench details { margin-block:.5rem; }
+    .workbench .quota { display:block; text-align:center; margin:.6rem 0; }
+    .workbench .upload-action {
+      border:2px dashed var(--accent); background:var(--accent-soft); padding:1.5rem .75rem;
+      color:var(--accent); gap:.6rem;
+    }
+    .workbench .upload-action:is(:hover,.dropzone-active) { background:#dceaff; }
+    .upload-action strong { padding:.55rem 1rem; border-radius:.55rem; background:var(--accent); color:white; }
+    .upload-action small { font-weight:400; color:var(--muted); }
+    @media (width < 520px) {
+      .steps li { flex:1; flex-direction:column; text-align:center; font-size:.78rem; }
     }
     .pane {
       background: var(--surface);
@@ -443,6 +458,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       padding: 0.75rem 0.9rem;
       font-size: 0.82rem;
     }
+    .rule-card { font-variant-numeric:tabular-nums; }
     .rule-card.is-warning {
       border-color: var(--warn-border);
       background: var(--warn-bg);
@@ -806,33 +822,34 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     </nav>
   </header>
 
-  <details id="billing">
-    <summary>Activate Polar License Key</summary>
-    <p id="checkout-success" role="status" hidden><strong>Checkout complete.</strong> Paste the CLEU-… key from your Polar receipt or customer portal below to unlock Pro.</p>
-    <form id="license-form" method="post">
-      <label for="license-key">ClearInvoice EU Pro license key</label>
-      <input id="license-key" type="password" placeholder="CLEU-…" autocomplete="off" spellcheck="false" required aria-describedby="license-status">
-      <button class="btn btn-dark" type="submit">Activate Pro</button>
-    </form>
-    <p id="license-status" role="status"></p>
-  </details>
-
   <main class="workbench">
     <!-- LEFT PANE: Messy Input Loader, Dropzone & Conversational Steering -->
     <section class="pane" aria-labelledby="input-pane-heading">
       <div class="pane-header">
         <h1 id="input-pane-heading">Check an EU e-invoice</h1>
-        <p>Upload a billing export or drop it in the text box. Check fields, VAT and totals against EN 16931 for Peppol, XRechnung or Factur-X. Download XML or Factur-X PDF/A-3 once the invoice passes.</p>
-        <p class="compact-setup"><a href="/setup">One-time setup</a> for recurring exports costs ${prices[0]}, ${prices[1]} or ${prices[2]}. We confirm the scope before invoicing your business.</p>
+        <p>Check VAT, totals and required details against EN 16931 for XRechnung, ZUGFeRD / Factur-X and Peppol.</p>
+        <ol class="steps" aria-label="How it works">
+          <li><b>1</b> Upload invoice</li>
+          <li><b>2</b> Review &amp; fix</li>
+          <li><b>3</b> Export XML</li>
+        </ol>
       </div>
 
       <form id="mapper-form" action="/api/v1/map" method="POST" aria-labelledby="input-pane-heading">
-        <input type="file" id="file-upload-input" name="payload_file" accept=".json,.xml,.csv,.txt" class="visually-hidden">
-        <label for="file-upload-input" class="btn btn-primary upload-action">
-          Upload invoice file (JSON / CSV / XML)
+        <input type="file" id="file-upload-input" name="payload_file" accept=".pdf,.json,.xml,.csv,.txt" class="visually-hidden">
+        <label for="file-upload-input" class="btn upload-action">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
+          <span id="file-name">Drop your invoice here</span>
+          <strong>Choose file</strong>
+          <small>XML, JSON, CSV or PDF with embedded invoice XML (up to 5 MB)</small>
         </label>
-        <p id="sample-heading">Try a sample without using your free checks</p>
+        <span id="quota-indicator" class="quota" role="status">25 free checks per month</span>
+        <p id="sample-heading">Samples use no free checks</p>
         <div class="sample-grid" role="group" aria-labelledby="sample-heading">
+          <button type="button" class="btn" id="sample-broken-xml-btn">
+            <span class="btn-title">Try a sample invoice</span>
+            <span class="btn-desc">Find a €0.04 VAT error in an XRechnung</span>
+          </button>
           <button type="button" class="btn" id="sample-stripe-btn">
             <span class="btn-title">Stripe invoice</span>
             <span class="btn-desc">Services billed by the hour</span>
@@ -841,14 +858,12 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
             <span class="btn-title">Shopify order</span>
             <span class="btn-desc">Cross-border sale with shipping</span>
           </button>
-          <button type="button" class="btn" id="sample-broken-xml-btn">
-            <span class="btn-title">Load sample with errors</span>
-            <span class="btn-desc">Find a €0.04 VAT gap in XRechnung XML</span>
-          </button>
         </div>
+        <details id="advanced">
+          <summary>Advanced JSON / Manual fields</summary>
         <div class="field">
           <div class="dropzone-bar">
-            <label for="raw-payload-input">Drop a file or paste invoice text</label>
+            <label for="raw-payload-input">Paste invoice text, XML or JSON</label>
             <button type="button" class="chip-btn" id="clear-sample-btn" hidden>Clear sample</button>
           </div>
           <span id="raw-payload-hint" class="hint">We process your invoice in memory and never store it.</span>
@@ -902,54 +917,19 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <span class="btn-title">Check invoice against EN 16931</span>
           <span class="btn-desc">Standardize units and codes, then check VAT and totals.</span>
         </button>
-        <span id="quota-indicator" class="quota" role="status">25 free checks per month</span>
+        </details>
       </form>
-
-      <!-- Conversational AI Steering Bar -->
-      <div class="steering-box">
-        <form id="steer-form" action="/api/v1/steer" method="POST" aria-labelledby="steer-heading">
-          <div class="field" style="margin-block-end:0.5rem;">
-            <label id="steer-heading" for="steer-input">Describe an invoice change</label>
-            <span id="steer-hint" class="hint">Type an instruction or choose an example to apply it and check the invoice again.</span>
-            <div class="preset-chips" role="group" aria-label="One-click steering instruction presets">
-              <button type="button" class="chip-btn" data-steer="Apply 20% French TVA, add Buyer Chorus Pro SIRET 73282932000074, and convert line 2 units to hours">
-                Apply 20% French TVA + Buyer SIRET 73282932000074 + Line 2 Hours
-              </button>
-              <button type="button" class="chip-btn" data-steer="Switch to XRechnung, set Leitweg-ID 04011000-1234512345-06, phone +49 30 44019200, and IBAN DE89370400440532013000">
-                Fix German XRechnung Contact Phone, Leitweg-ID &amp; Valid Mod-97 IBAN
-              </button>
-              <button type="button" class="chip-btn" data-steer="Apply VAT reverse charge 0% autoliquidation">
-                Switch All Items to 0% Cross-Border VAT Reverse Charge (AE)
-              </button>
-            </div>
-            <input
-              type="text"
-              id="steer-input"
-              name="instruction"
-              required
-              enterkeyhint="send"
-              aria-describedby="steer-hint"
-              placeholder="e.g. Set VAT to 20%"
-            >
-          </div>
-          <button type="submit" id="run-steer-btn" class="btn btn-dark" style="inline-size:100%;">
-            <span class="btn-title">Apply change &amp; verify invoice</span>
-          </button>
-        </form>
-      </div>
     </section>
 
-    <!-- RIGHT PANE: Deterministic Verification Badge, Rule Cards, Interactive Field Editor & 1-Click Compilers -->
-    <section class="pane" aria-labelledby="output-pane-heading">
+    <section class="pane" id="review" aria-labelledby="output-pane-heading" hidden>
       <div class="pane-header">
-        <h2 id="output-pane-heading" tabindex="-1">Validation results</h2>
-        <p>Review the findings, edit any fields or <a href="#downloads">go to downloads</a>.</p>
+        <h2 id="output-pane-heading" tabindex="-1">2 · Review and fix your invoice</h2>
       </div>
 
       <!-- Live Verification Banner -->
       <div id="verification-banner" class="verification-banner" role="region" aria-label="EN 16931 validation status">
         <div>
-          <span id="badge-headline" class="badge-headline">Checking the sample invoice…</span>
+          <span id="badge-headline" class="badge-headline">Checking invoice…</span>
           <span id="badge-sub" class="badge-sub">Samples use no free checks.</span>
         </div>
         <button type="button" id="quick-repair-btn" class="btn" hidden>
@@ -967,73 +947,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </div>
       </aside>
 
-      <aside class="result-offer" id="setup-offer" hidden>
-        <strong>One-time setup for your billing system</strong>
-        <p>For recurring invoices, we map one export for ${prices[0]}, cover multiple formats for ${prices[1]} or automate your workflow for ${prices[2]}. We confirm the scope by email before sending a B2B invoice.</p>
-        <div id="sample-offer" hidden>
-          <a href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup">Compare setup packages</a>
-        </div>
-        <div id="error-offer" hidden>
-          <a id="error-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_error_to_setup">Compare packages for this export</a>
-          <span class="hint">Only the format and error codes carry over.</span>
-        </div>
-        <div id="pass-offer" hidden>
-          <div class="offer-links">
-            <a id="pass-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Compare setup packages</a>
-            <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
-          </div>
-        </div>
-      </aside>
-
-      <div id="handoff" hidden>
-        <button type="button" class="chip-btn" id="copy-handoff" data-ops-stage="proof_click" data-ops-context="workbench_client_handoff">Copy client handoff summary</button>
-        <span class="hint" id="handoff-status" role="status"></span>
-      </div>
-
       <!-- Rule Error / Warning Cards -->
       <div id="rule-cards-container" class="rule-list" aria-live="polite"></div>
 
-      <aside class="result-offer" id="post-run-pro" hidden aria-labelledby="pro-title">
-        <strong id="pro-title">ClearInvoice EU Pro ($49/mo)</strong>
-        <div id="pro-next"></div>
-        <p>Process batches as ZIP files or run up to 10,000 checks and conversions each month through REST or MCP.</p>
-        <a id="post-run-polar-cta" href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="post-run-result">Open Polar checkout · $49/mo →</a>
-        <details id="wise-invoice-box">
-          <summary id="wise-invoice-trigger">Pay by Wise B2B invoice (EUR, GBP, USD, CAD)</summary>
-          <form id="wise-lead-form" class="wise-form-grid" action="/api/v1/lead" method="POST">
-            <label>Work email
-              <input type="email" name="email" required autocomplete="email" maxlength="254" placeholder="finance@company.eu">
-            </label>
-            <label>Company name
-              <input type="text" name="company" required autocomplete="organization" maxlength="120" placeholder="Acme GmbH">
-            </label>
-            <label>Plan
-              <select name="plan">
-                <option value="pro">ClearInvoice EU Pro ($49/mo)</option>
-                <option value="starter">Starter Implementation ($329)</option>
-                <option value="multi-format">Multi-Format Implementation ($649)</option>
-                <option value="automated">Automated Integration ($1,089)</option>
-                <option value="b2b_invoice">Custom B2B Invoice</option>
-              </select>
-            </label>
-            <label>Invoice currency
-              <select name="currency" id="wise-currency-select">
-                <option value="EUR">EUR</option>
-                <option value="GBP">GBP</option>
-                <option value="USD">USD</option>
-                <option value="CAD">CAD</option>
-              </select>
-            </label>
-            <label class="wide">Notes (optional)
-              <textarea name="notes" rows="2" maxlength="1000" placeholder="Billing entity, VAT ID, or target invoice volume"></textarea>
-            </label>
-            <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="visually-hidden">
-            <button type="submit" id="wise-lead-submit" class="btn btn-dark wide">Request Wise B2B invoice</button>
-            <output id="wise-lead-status" class="wide" role="status"></output>
-          </form>
-        </details>
-      </aside>
-
+      <div id="checked-invoice" hidden>
       <!-- Totals Summary Strip -->
       <div class="totals-box" aria-label="Canonical BG-22 Monetary Summation">
         <div class="tot-metric" id="line-net-summary">
@@ -1054,7 +971,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </div>
       </div>
 
-      <!-- Accessible Tablist -->
+      <details id="manual">
+        <summary>Manual fields and XML preview</summary>
       <div class="tablist" role="tablist" aria-label="Canonical EN 16931 invoice inspector views">
         <button type="button" role="tab" id="tab-editor" aria-selected="true">Fields &amp; Lines</button>
         <button type="button" role="tab" id="tab-turns" aria-selected="false" tabindex="-1">Verifier &amp; Gaps</button>
@@ -1136,6 +1054,14 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
                 <input type="text" id="ed-buyer-vat" name="buyerVat" autocorrect="off" autocapitalize="characters" spellcheck="false">
               </div>
               <div class="field">
+                <label for="ed-address">Buyer electronic address</label>
+                <input type="text" id="ed-address" placeholder="Email or Peppol participant ID">
+              </div>
+              <div class="field">
+                <label for="ed-scheme">Address scheme</label>
+                <input type="text" id="ed-scheme" placeholder="EM for email">
+              </div>
+              <div class="field">
                 <label for="ed-buyer-siret">Buyer Legal Reg / Chorus Pro SIRET <small class="term">BT-47</small></label>
                 <span class="hint">14-digit French SIRET or company register ID</span>
                 <input type="text" id="ed-buyer-siret" name="buyerSiret" autocorrect="off" autocapitalize="none" spellcheck="false">
@@ -1205,6 +1131,40 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </div>
       </div>
 
+      <!-- Conversational AI Steering Bar -->
+      <div class="steering-box">
+        <form id="steer-form" action="/api/v1/steer" method="POST" aria-labelledby="steer-heading">
+          <div class="field" style="margin-block-end:0.5rem;">
+            <label id="steer-heading" for="steer-input">Describe an invoice change</label>
+            <span id="steer-hint" class="hint">Type an instruction or choose an example to apply it and check the invoice again.</span>
+            <div class="preset-chips" role="group" aria-label="One-click steering instruction presets">
+              <button type="button" class="chip-btn" data-steer="Apply 20% French TVA, add Buyer Chorus Pro SIRET 73282932000074, and convert line 2 units to hours">
+                Apply 20% French TVA + Buyer SIRET 73282932000074 + Line 2 Hours
+              </button>
+              <button type="button" class="chip-btn" data-steer="Switch to XRechnung, set Leitweg-ID 04011000-1234512345-06, phone +49 30 44019200, and IBAN DE89370400440532013000">
+                Fix German XRechnung Contact Phone, Leitweg-ID &amp; Valid Mod-97 IBAN
+              </button>
+              <button type="button" class="chip-btn" data-steer="Apply VAT reverse charge 0% autoliquidation">
+                Switch All Items to 0% Cross-Border VAT Reverse Charge (AE)
+              </button>
+            </div>
+            <input
+              type="text"
+              id="steer-input"
+              name="instruction"
+              required
+              enterkeyhint="send"
+              aria-describedby="steer-hint"
+              placeholder="e.g. Set VAT to 20%"
+            >
+          </div>
+          <button type="submit" id="run-steer-btn" class="btn btn-dark" style="inline-size:100%;">
+            <span class="btn-title">Apply change &amp; verify invoice</span>
+          </button>
+        </form>
+      </div>
+      </details>
+      <h2>3 · Export or upgrade</h2>
       <div class="section-label" id="downloads" style="margin-block-start:1.25rem;">Downloads are available after the invoice passes validation</div>
       <div class="download-grid" role="group" aria-labelledby="downloads">
         <button type="button" id="dl-facturx-btn" class="btn btn-primary" disabled>
@@ -1220,8 +1180,84 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <span class="btn-desc">UN/CEFACT D16B CrossIndustryInvoice XML for Factur-X &amp; ZRE</span>
         </button>
       </div>
+      <aside class="result-offer" id="post-run-pro" hidden aria-labelledby="pro-title">
+        <strong id="pro-title">ClearInvoice EU Pro ($49/mo)</strong>
+        <div id="pro-next"></div>
+        <p>Process batches as ZIP files or run up to 10,000 checks and conversions each month through REST or MCP.</p>
+        <a id="post-run-polar-cta" href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="post-run-result">Upgrade to Pro · $49/mo →</a> · <a href="/billing/wise">Pay by Wise invoice</a>
+        <details id="wise-invoice-box">
+          <summary id="wise-invoice-trigger">Pay by Wise B2B invoice (EUR, GBP, USD, CAD)</summary>
+          <form id="wise-lead-form" class="wise-form-grid" action="/api/v1/lead" method="POST">
+            <label>Work email
+              <input type="email" name="email" required autocomplete="email" maxlength="254" placeholder="finance@company.eu">
+            </label>
+            <label>Company name
+              <input type="text" name="company" required autocomplete="organization" maxlength="120" placeholder="Acme GmbH">
+            </label>
+            <label>Plan
+              <select name="plan">
+                <option value="pro">ClearInvoice EU Pro ($49/mo)</option>
+                <option value="starter">Starter Implementation ($329)</option>
+                <option value="multi-format">Multi-Format Implementation ($649)</option>
+                <option value="automated">Automated Integration ($1,089)</option>
+                <option value="b2b_invoice">Custom B2B Invoice</option>
+              </select>
+            </label>
+            <label>Invoice currency
+              <select name="currency" id="wise-currency-select">
+                <option value="EUR">EUR</option>
+                <option value="GBP">GBP</option>
+                <option value="USD">USD</option>
+                <option value="CAD">CAD</option>
+              </select>
+            </label>
+            <label class="wide">Notes (optional)
+              <textarea name="notes" rows="2" maxlength="1000" placeholder="Billing entity, VAT ID, or target invoice volume"></textarea>
+            </label>
+            <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="visually-hidden">
+            <button type="submit" id="wise-lead-submit" class="btn btn-dark wide">Request Wise B2B invoice</button>
+            <output id="wise-lead-status" class="wide" role="status"></output>
+          </form>
+        </details>
+      </aside>
+
+      <aside class="result-offer" id="setup-offer" hidden>
+        <strong>One-time setup for your billing system</strong>
+        <p>For recurring invoices, we map one export for ${prices[0]}, cover multiple formats for ${prices[1]} or automate your workflow for ${prices[2]}. We confirm the scope by email before sending a B2B invoice.</p>
+        <div id="sample-offer" hidden>
+          <a href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup">Compare setup packages</a>
+        </div>
+        <div id="error-offer" hidden>
+          <a id="error-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_error_to_setup">Compare packages for this export</a>
+          <span class="hint">Only the format and error codes carry over.</span>
+        </div>
+        <div id="pass-offer" hidden>
+          <div class="offer-links">
+            <a id="pass-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Compare setup packages</a>
+            <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
+          </div>
+        </div>
+      </aside>
+
+      <div id="handoff" hidden>
+        <button type="button" class="chip-btn" id="copy-handoff" data-ops-stage="proof_click" data-ops-context="workbench_client_handoff">Copy client handoff summary</button>
+        <span class="hint" id="handoff-status" role="status"></span>
+      </div>
+
+      </div>
     </section>
   </main>
+
+  <details id="billing">
+    <summary>Activate Polar License Key</summary>
+    <p id="checkout-success" role="status" hidden><strong>Checkout complete.</strong> Paste the CLEU-… key from your Polar receipt or customer portal below to unlock Pro.</p>
+    <form id="license-form" method="post">
+      <label for="license-key">ClearInvoice EU Pro license key</label>
+      <input id="license-key" type="password" placeholder="CLEU-…" autocomplete="off" spellcheck="false" required aria-describedby="license-status">
+      <button class="btn btn-dark" type="submit">Activate Pro</button>
+    </form>
+    <p id="license-status" role="status"></p>
+  </details>
 
   <footer class="site-footer">
     <span>ClearInvoice EU by <a href="${PISTACK_ORIGIN}">PiStack</a></span>
@@ -1327,9 +1363,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         }
       })
       .catch(() => {});
-    fetch("/api/v1/quota", { headers: authHeaders() })
+    let quotaUpdated = false;
+    fetch("/api/v1/quota", { headers: authHeaders(), cache:"no-store" })
       .then(res => res.ok ? res.json() : null)
-      .then(data => updateQuotaBadge(data?.quota))
+      .then(data => { if (!quotaUpdated) updateQuotaBadge(data?.quota); })
       .catch(() => {});
     document.getElementById("license-form").addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -1383,6 +1420,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
     function updateQuotaBadge(quota) {
       if (!quota) return;
+      quotaUpdated = true;
       const el = document.getElementById("quota-indicator");
       el.textContent = quota.quotaRemaining + " of " + quota.quotaLimit + " checks left this month";
     }
@@ -1564,10 +1602,50 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       "BR-26": "ed-lines", "BR-27": "ed-lines",
     };
 
+    const labels = {
+      "totals.taxInclusiveAmount": "Invoice total (incl. VAT)",
+      "totals.taxExclusiveAmount": "Invoice total (excl. VAT)",
+      "totals.taxTotalAmount": "Total VAT", "totals.payableAmount": "Amount due",
+      "totals.sumOfLineNetAmounts": "Line subtotal", "totals.chargesTotal": "Total charges",
+      "totals.allowancesTotal": "Total discounts", "payment.iban": "Beneficiary IBAN",
+      "seller.contact.phone": "Seller phone number", "seller.contact.email": "Seller email",
+      "buyer.endpointId": "Buyer electronic address", "buyer.endpointScheme": "Buyer address scheme",
+      "seller.endpointId": "Seller electronic address", buyerReference: "Buyer reference",
+      invoiceNumber: "Invoice number", issueDate: "Invoice date", currencyCode: "Currency",
+      "seller.vatId": "Seller VAT number", "buyer.vatId": "Buyer VAT number",
+      "seller.name": "Seller name", "buyer.name": "Buyer name", taxBreakdown: "VAT breakdown",
+    };
+
+    function describeFinding(error, invoice) {
+      const { fieldPath: path, ruleId, expectedValue, actualValue } = error;
+      const vat = /^taxBreakdown\\[(\\d+)\\]\\.taxAmount$/.exec(path);
+      const line = /^lines\\[(\\d+)\\]/.exec(path);
+      const title = vat ? "VAT line amount" : line ? "Invoice line " + (Number(line[1]) + 1)
+        : Object.hasOwn(labels, path) ? labels[path] : "Invoice details";
+      const action = Object.hasOwn(fixes, ruleId) ? fixes[ruleId] : "Check this detail in your source invoice and upload it again.";
+      if (vat && ruleId === "BR-S-09" && !(invoice.taxBreakdown?.[Number(vat[1])]?.taxPercent > 0)) {
+        return { title: "Standard VAT rate", detail: "", action: "Enter a rate above 0% for standard VAT." };
+      }
+      let detail = "";
+      if (Number.isFinite(expectedValue) && (vat || path.startsWith("totals.") || path.endsWith(".lineNetAmount"))) {
+        const currency = invoice.currencyCode;
+        const money = value => /^[A-Z]{3}$/.test(currency)
+          ? value.toLocaleString("en-IE", { style:"currency", currency, minimumFractionDigits:2, maximumFractionDigits:2 })
+          : value.toFixed(2);
+        detail = (Number.isFinite(actualValue) ? "Entered " + money(actualValue) + ". " : "") + "Expected " + money(expectedValue);
+        const row = vat && invoice.taxBreakdown?.[Number(vat[1])];
+        if (Number.isFinite(row?.taxableAmount)) detail += " (" + row.taxPercent + "% of " + money(row.taxableAmount) + ")";
+        detail += ".";
+      }
+      return { title, detail, action };
+    }
+
     function editorField(err) {
+      if (err.fieldPath === "buyer.endpointId") return "ed-address";
+      if (err.fieldPath === "buyer.endpointScheme") return "ed-scheme";
       // The local validator also uses BR-DE-17 for Leitweg-ID checks.
       if (err.fieldPath === "buyerReference") return "ed-buyer-ref";
-      if (err.fieldPath === "payment" || err.fieldPath?.startsWith("payment.")) return "ed-iban";
+      if (err.fieldPath === "payment.iban") return "ed-iban";
       return Object.hasOwn(ruleFields, err.ruleId) ? ruleFields[err.ruleId] : null;
     }
 
@@ -1575,6 +1653,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       const button = event.target.closest(".jump-field-btn");
       if (!button) return;
       const target = document.getElementById(button.dataset.targetField);
+      document.getElementById("manual").open = true;
       selectTab(document.getElementById("tab-editor"));
       target.focus({ preventScroll: true });
       target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1622,7 +1701,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           : "Verification paused";
         document.getElementById("badge-sub").textContent = msg;
       }
-      if (actionErrorBanner && matchMedia("(width < 1060px)").matches) {
+      if (actionErrorBanner) {
         actionErrorBanner.scrollIntoView({block:"center"});
       }
       announce(msg);
@@ -1641,6 +1720,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     function renderOffers(rep) {
       hideOffers();
       document.getElementById("setup-offer").hidden = false;
+      document.getElementById("post-run-pro").hidden = false;
+      document.getElementById("pro-next").textContent = "";
       if (currentIsSample) {
         document.getElementById("sample-offer").hidden = false;
         return;
@@ -1671,6 +1752,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       if (data.validation) currentValidation = data.validation;
       if (data.quota) updateQuotaBadge(data.quota);
       if (!currentInvoice || !currentValidation) return;
+      document.getElementById("checked-invoice").hidden = false;
 
       const inv = currentInvoice;
       const rep = currentValidation;
@@ -1683,15 +1765,16 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       const repairBtn = document.getElementById("quick-repair-btn");
 
       const subject = currentIsSample ? "Sample" : "Invoice";
+      const format = { "XRECHNUNG":"XRechnung", "FACTUR-X":"ZUGFeRD / Factur-X", "PEPPOL-BIS-3":"Peppol", EN16931:"EN 16931" }[rep.profile] || "EN 16931";
       if (rep.valid) {
         banner.className = "verification-banner is-valid";
         headline.textContent = subject + " passed all " + rep.rulesChecked + " checks";
-        sub.textContent = rep.profile + " · 0 errors. You can download the verified invoice.";
+        sub.textContent = format + " · 0 errors. You can download the verified invoice.";
         repairBtn.hidden = true;
       } else {
         banner.className = "verification-banner is-invalid";
         headline.textContent = subject + " has " + rep.errors.length + (rep.errors.length === 1 ? " error" : " errors");
-        sub.textContent = rep.profile + " · " + rep.rulesChecked + " checks. Correct the fields below and check again.";
+        sub.textContent = format + " · " + rep.rulesChecked + " checks. Correct the fields below and check again.";
         repairBtn.hidden = false;
       }
 
@@ -1703,33 +1786,21 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       // Rule Cards
       const cardsEl = document.getElementById("rule-cards-container");
       cardsEl.innerHTML = "";
-      for (const err of rep.errors) {
-        const field = editorField(err);
+      for (const finding of [...rep.errors, ...(rep.warnings || [])]) {
+        const warning = !rep.errors.includes(finding);
+        const field = editorField(finding);
+        const { title, detail, action } = describeFinding(finding, inv);
         const card = document.createElement("div");
-        card.className = "rule-card";
+        card.className = warning ? "rule-card is-warning" : "rule-card";
         card.innerHTML = \`
           <div class="rule-meta">
-            <span class="rule-tag">\${escapeClient(err.ruleId)}</span>
-            <span class="rule-tag">\${escapeClient(err.btCode)}</span>
-            <span style="color:var(--muted);font-size:0.76rem;">Field: <code>\${escapeClient(err.fieldPath)}</code></span>
-            <button type="button" class="chip-btn" style="margin-inline-start:auto;min-block-size:32px;padding:0.25rem 0.55rem;" data-ops-report data-ops-rule="\${escapeAttr(err.ruleId)}" data-ops-detail="\${escapeAttr(err.ruleId + ' (' + err.btCode + '): ' + err.message)}">Report this finding to PiStack</button>
+            <strong>\${escapeClient(title)}</strong>
+            <span class="rule-tag">\${warning ? "Advisory · " : ""}\${escapeClient(finding.ruleId)}</span>
+            <button type="button" class="chip-btn" style="margin-inline-start:auto;min-block-size:32px;padding:0.25rem 0.55rem;" data-ops-report data-ops-rule="\${escapeAttr(finding.ruleId)}" data-ops-detail="\${escapeAttr(action)}">Report finding</button>
           </div>
-          <div>\${escapeClient(err.message)}</div>
-          <div class="rule-fix">Suggested fix: \${escapeClient(err.remediation || err.fixSuggestion)}</div>
+          <div>\${escapeClient(detail)}</div>
+          <div class="rule-fix">\${escapeClient(action)}</div>
           \${field ? \`<button type="button" class="jump-field-btn" data-target-field="\${field}">Fix field →</button>\` : ""}
-        \`;
-        cardsEl.appendChild(card);
-      }
-      for (const warn of rep.warnings || []) {
-        const card = document.createElement("div");
-        card.className = "rule-card is-warning";
-        card.innerHTML = \`
-          <div class="rule-meta">
-            <span class="rule-tag">ADVISORY · \${escapeClient(warn.ruleId)}</span>
-            <span class="rule-tag">\${escapeClient(warn.btCode)}</span>
-          </div>
-          <div>\${escapeClient(warn.message)}</div>
-          <div class="rule-fix">Recommendation: \${escapeClient(warn.fixSuggestion)}</div>
         \`;
         cardsEl.appendChild(card);
       }
@@ -1752,6 +1823,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       document.getElementById("ed-seller-vat").value = inv.seller?.vatId || "";
       document.getElementById("ed-seller-phone").value = inv.seller?.contact?.phone || "";
       document.getElementById("ed-seller-email").value = inv.seller?.contact?.email || "";
+      document.getElementById("ed-address").value = inv.buyer?.electronicAddress ?? inv.buyer?.endpointId ?? "";
+      document.getElementById("ed-scheme").value = inv.buyer?.electronicAddressScheme ?? inv.buyer?.endpointScheme ?? "";
       document.getElementById("ed-buyer-name").value = inv.buyer?.name || "";
       document.getElementById("ed-buyer-country").value = inv.buyer?.address?.countryCode ?? "";
       document.getElementById("ed-buyer-vat").value = inv.buyer?.vatId || "";
@@ -1794,8 +1867,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
             : data.humanInputGaps.map((g) => \`
                 <div class="rule-card is-warning" style="margin-block-end:0.5rem;">
                   <div class="rule-meta"><span class="rule-tag">\${escapeClient(g.ruleId)}</span><span class="rule-tag">\${escapeClient(g.btCode)}</span></div>
-                  <div>\${escapeClient(g.reason)}</div>
-                  <div class="rule-fix">How to supply: \${escapeClient(g.howToProvide)}</div>
+                  <div class="rule-fix">\${escapeClient(Object.hasOwn(fixes, g.ruleId) ? fixes[g.ruleId] : "Check the source invoice and upload it again.")}</div>
                 </div>
               \`).join(""));
       }
@@ -1840,6 +1912,14 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       next.buyer ??= {};
       next.buyer.address ??= {};
       next.buyer.address.countryCode = document.getElementById("ed-buyer-country").value.trim().toUpperCase();
+      const address = document.getElementById("ed-address").value.trim();
+      const scheme = document.getElementById("ed-scheme").value.trim();
+      if (next.buyer.electronicAddress !== undefined) {
+        next.buyer.electronicAddress = address;
+        next.buyer.electronicAddressScheme = scheme;
+      }
+      next.buyer.endpointId = address;
+      next.buyer.endpointScheme = scheme;
       next.buyer.name = document.getElementById("ed-buyer-name").value.trim();
       const bvat = document.getElementById("ed-buyer-vat").value.trim();
       if (bvat) next.buyer.vatId = bvat; else delete next.buyer.vatId;
@@ -1891,6 +1971,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
     function markEdited() {
       currentIsSample = false;
+      sourceRevision++;
       invalidateResult("Invoice edited", "Check your changes before downloading.", true);
     }
     editorForm.addEventListener("input", markEdited);
@@ -1916,6 +1997,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
 
     async function runMapPayload(rawText, preserveXmlErrors = false, isSample = matchesSample(rawText), initialPreview = false) {
+      currentInvoice = null;
+      document.getElementById("review").hidden = false;
+      document.getElementById("checked-invoice").hidden = true;
+      document.getElementById("manual").open = false;
+      document.getElementById("rule-cards-container").replaceChildren();
       invalidateResult("Checking invoice…", "Waiting for validation results.", false);
       clearSample.hidden = !isSample;
       activeMap?.abort();
@@ -1927,8 +2013,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         const res = await fetch("/api/v1/map", {
           signal: controller.signal,
           method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({
+          headers: rawText instanceof File ? authHeaders({"Content-Type":"application/pdf"}) : authHeaders(),
+          body: rawText instanceof File ? rawText : JSON.stringify({
             isSample, initialPreview, input: rawText,
             profile,
             autoRepairXmlMath: !preserveXmlErrors,
@@ -1942,7 +2028,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         if (controller.signal.aborted) return;
         currentIsSample = isSample;
         renderState(data);
-        if (!initialPreview && matchMedia("(width < 1060px)").matches) {
+        if (!initialPreview) {
           const results = document.getElementById("output-pane-heading");
           results.focus({preventScroll:true});
           results.scrollIntoView({block:"start"});
@@ -1962,8 +2048,14 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     // Sample Loaders
     const payloadInput = document.getElementById("raw-payload-input");
     const clearSample = document.getElementById("clear-sample-btn");
+    let sourceRevision = 0;
     function markSourceChanged() {
+      sourceRevision++;
       activeMap?.abort();
+      document.getElementById("run-map-btn").disabled = false;
+      document.getElementById("file-name").textContent = "Drop your invoice here";
+      document.getElementById("review").hidden = true;
+      currentInvoice = null;
       clearSample.hidden = true;
       invalidateResult("Input changed", "Check the new input to update the results below.", false);
     }
@@ -1974,18 +2066,21 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     });
     payloadInput.addEventListener("input", markSourceChanged);
     document.getElementById("sample-stripe-btn").addEventListener("click", () => {
+      markSourceChanged();
       setSelectedProfile("FACTUR-X");
       payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
       runMapPayload(payloadInput.value, false, true);
     });
 
     document.getElementById("sample-shopify-btn").addEventListener("click", () => {
+      markSourceChanged();
       setSelectedProfile("PEPPOL-BIS-3");
       payloadInput.value = JSON.stringify(SAMPLES.shopify, null, 2);
       runMapPayload(payloadInput.value, false, true);
     });
 
     document.getElementById("sample-broken-xml-btn").addEventListener("click", () => {
+      markSourceChanged();
       setSelectedProfile("XRECHNUNG");
       payloadInput.value = SAMPLES.brokenXrechnungXml;
       runMapPayload(payloadInput.value, true, true);
@@ -1993,31 +2088,69 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
     // Drag & drop + File Upload
     const fileInput = document.getElementById("file-upload-input");
-    fileInput.addEventListener("change", async () => {
-      const f = fileInput.files?.[0];
-      if (!f) return;
-      payloadInput.value = await f.text();
-      runMapPayload(payloadInput.value, f.name.endsWith(".xml"));
-    });
-    payloadInput.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      payloadInput.classList.add("dropzone-active");
-    });
-    payloadInput.addEventListener("dragleave", () => payloadInput.classList.remove("dropzone-active"));
-    payloadInput.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      payloadInput.classList.remove("dropzone-active");
-      const f = e.dataTransfer?.files?.[0];
-      if (f) {
-        payloadInput.value = await f.text();
-        runMapPayload(payloadInput.value, f.name.endsWith(".xml"));
+    const dropzone = document.querySelector(".upload-action");
+    async function loadFile(file) {
+      if (!file) return;
+      markSourceChanged();
+      payloadInput.value = "";
+      document.getElementById("file-name").textContent = file.name;
+      try {
+        if (!/\\.(xml|json|csv|txt|pdf)$/i.test(file.name) || !file.size || file.size > 5 * 1024 * 1024) {
+          throw new Error();
+        }
+        if (/\\.pdf$/i.test(file.name)) {
+          setSelectedProfile("FACTUR-X");
+          return runMapPayload(file, true, false);
+        }
+        const revision = sourceRevision;
+        const text = await file.text();
+        if (revision !== sourceRevision) return;
+        if (!text.trim()) throw new Error();
+        payloadInput.value = text;
+        if (!document.getElementById("advanced").open && !requestedProfile) {
+          let profile = "FACTUR-X";
+          if (text.trimStart().startsWith("<")) {
+            // BT-24 specifies the invoice format. The routing profile can separately mention Peppol.
+            const doc = new DOMParser().parseFromString(text, "application/xml");
+            const ids = ${JSON.stringify(specificationIds)};
+            const ubl = doc.getElementsByTagNameNS("*", "CustomizationID")[0];
+            const guideline = doc.getElementsByTagNameNS("*", "GuidelineSpecifiedDocumentContextParameter")[0];
+            const spec = (ubl || guideline)?.textContent.trim();
+            if (spec === ids.XRECHNUNG) profile = "XRECHNUNG";
+            else if (spec === ids["PEPPOL-BIS-3"]) profile = "PEPPOL-BIS-3";
+            else if (ubl && spec === ids.EN16931) profile = "EN16931";
+          }
+          setSelectedProfile(profile);
+        }
+        runMapPayload(text, true);
+      } catch {
+        document.getElementById("review").hidden = false;
+        document.getElementById("checked-invoice").hidden = true;
+        document.getElementById("rule-cards-container").replaceChildren();
+        showActionError(null, "Choose a readable XML, JSON, CSV, text or e-invoice PDF file up to 5 MB.");
       }
+    }
+    fileInput.addEventListener("change", () => {
+      loadFile(fileInput.files?.[0]);
+      fileInput.value = "";
     });
+    for (const zone of [dropzone, payloadInput]) {
+      zone.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        zone.classList.add("dropzone-active");
+      });
+      zone.addEventListener("dragleave", () => zone.classList.remove("dropzone-active"));
+      zone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        zone.classList.remove("dropzone-active");
+        loadFile(event.dataTransfer?.files?.[0]);
+      });
+    }
 
     // Form Submits
     document.getElementById("mapper-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      runMapPayload(payloadInput.value, false);
+      runMapPayload(payloadInput.value, true);
     });
 
     // Steering Form (with IME isComposing check per Modern Web Guidance)
@@ -2037,6 +2170,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     document.getElementById("steer-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!currentInvoice) return;
+      const revision = sourceRevision;
       const btn = document.getElementById("run-steer-btn");
       btn.disabled = true;
       try {
@@ -2050,6 +2184,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           }),
         });
         const data = await res.json();
+        if (revision !== sourceRevision) return;
         if (!res.ok) {
           showActionError(data, "Steering failed.", res.status);
           return;
@@ -2064,6 +2199,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
     // Field Editor Submit (Recalculate + Validate) & Raw Validate
     async function submitValidation(recalculate) {
+      const revision = sourceRevision;
       const edited = syncFormEditsIntoInvoice();
       if (!edited) return;
       setDownloadsEnabled(false);
@@ -2077,6 +2213,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         }),
       });
       const data = await res.json();
+      if (revision !== sourceRevision) return;
       if (!res.ok) {
         showActionError(data, "Validation failed.", res.status);
         return;
@@ -2135,8 +2272,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       const remaining = res.headers.get("X-Quota-Remaining");
       const limit = res.headers.get("X-Quota-Limit");
       if (remaining !== null && limit !== null) {
-        document.getElementById("quota-indicator").textContent =
-          remaining + " of " + limit + " checks left this month";
+        updateQuotaBadge({ quotaRemaining: remaining, quotaLimit: limit });
       }
 
       if (!download) {
@@ -2227,23 +2363,19 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       announce("Copied MCP server JSON configuration to clipboard.");
     });
 
-    // Boot with URL query params (?sample=stripe|shopify|broken-xml&profile=XRECHNUNG|FACTUR-X|PEPPOL-BIS-3|EN16931) or default Stripe sample
+    // Boot with URL query params (?sample=stripe|shopify|broken-xml&profile=XRECHNUNG|FACTUR-X|PEPPOL-BIS-3|EN16931)
     const bootParams = new URLSearchParams(window.location.search);
     const requestedProfile = (bootParams.get("profile") || "").toUpperCase();
     if (["FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3", "EN16931"].includes(requestedProfile)) {
       setSelectedProfile(requestedProfile);
     }
-    const requestedSample = (bootParams.get("sample") || "stripe").toLowerCase();
-    if (requestedSample === "shopify") {
-      if (!requestedProfile) setSelectedProfile("FACTUR-X");
-      payloadInput.value = JSON.stringify(SAMPLES.shopify, null, 2);
-    } else if (requestedSample === "broken-xml" || requestedSample === "broken") {
-      if (!requestedProfile) setSelectedProfile("XRECHNUNG");
-      payloadInput.value = SAMPLES.brokenXrechnungXml;
-    } else {
-      payloadInput.value = JSON.stringify(SAMPLES.stripe, null, 2);
+    const requestedSample = bootParams.get("sample")?.toLowerCase();
+    if (["stripe", "shopify", "broken", "broken-xml"].includes(requestedSample)) {
+      const broken = requestedSample.startsWith("broken");
+      if (!requestedProfile && broken) setSelectedProfile("XRECHNUNG");
+      payloadInput.value = broken ? SAMPLES.brokenXrechnungXml : JSON.stringify(SAMPLES[requestedSample], null, 2);
+      runMapPayload(payloadInput.value, broken, true, true);
     }
-    runMapPayload(payloadInput.value, requestedSample === "broken-xml" || requestedSample === "broken", true, true);
   </script>
   ${localPreview ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>'}
 </body>

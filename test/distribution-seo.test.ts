@@ -448,7 +448,7 @@ describe("Interactive diagnostics and post-run checkout", () => {
 
   it("places one direct Polar CTA in verification results and tracks its context", async () => {
     const html = await (await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + "/")).text();
-    const panel = html.slice(html.indexOf('id="verification-banner"'), html.indexOf('class="totals-box"'));
+    const panel = html.slice(html.indexOf('id="downloads"'), html.indexOf('id="setup-offer"'));
     expect(panel).toContain('id="post-run-pro" hidden');
     expect(panel).toContain("ClearInvoice EU Pro ($49/mo)");
     expect(panel).toContain(`href="${PRO_URL}" data-checkout="pro" data-ops-context="post-run-result"`);
