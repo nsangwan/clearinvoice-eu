@@ -99,8 +99,9 @@ export function parseXmlToInvoice(xml: string): {
     for (const pts of supplierTaxSchemes) {
       const schemeId = textOf(pts?.TaxScheme?.ID).toUpperCase();
       const cid = textOf(pts?.CompanyID);
-      if (schemeId === "FC") sellerTaxRegId = cid;
-      else if (cid) sellerVatId = cid;
+      if (!cid) continue;
+      if (schemeId === "VAT") sellerVatId = cid;
+      else sellerTaxRegId = cid;
     }
 
     const customerTaxSchemes = asArray(customerParty.PartyTaxScheme);
@@ -306,7 +307,7 @@ export function parseXmlToInvoice(xml: string): {
           : {}),
       },
       payment: {
-        meansCode: textOf(paymentMeans.PaymentMeansCode) || "58",
+        ...(root.PaymentMeans !== undefined ? { meansCode: textOf(paymentMeans.PaymentMeansCode) } : {}),
         ...(textOf(paymentTerms.Note) ? { paymentTerms: textOf(paymentTerms.Note) } : {}),
         ...(textOf(paymentMeans.PaymentID)
           ? { remittanceInformation: textOf(paymentMeans.PaymentID) }
@@ -570,7 +571,8 @@ export function parseXmlToInvoice(xml: string): {
         },
       },
       payment: {
-        meansCode: textOf(payMeans.TypeCode) || "58",
+        ...(settlement.SpecifiedTradeSettlementPaymentMeans !== undefined
+          ? { meansCode: textOf(payMeans.TypeCode) } : {}),
         ...(textOf(payTerms.Description) ? { paymentTerms: textOf(payTerms.Description) } : {}),
         ...(textOf(settlement.PaymentReference)
           ? { remittanceInformation: textOf(settlement.PaymentReference) }

@@ -577,3 +577,25 @@ it("preserves BT-72 across UBL and CII and rejects impossible delivery dates", (
   const invalid = validateInvoice({ ...invoice, actualDeliveryDate: "2026-02-29" });
   expect(invalid.errors).toContainEqual(expect.objectContaining({ btCode: "BT-72" }));
 });
+
+describe("Payment terms and optional payment instructions", () => {
+  it("keeps terms without inventing a SEPA transfer, while XRechnung requires instructions", () => {
+    const invoice = makeValidFrenchInvoice();
+    invoice.payment = { paymentTerms: "Net 30" };
+    expect(validateInvoice(invoice).valid).toBe(true);
+    expect(compileCiiXml(invoice)).not.toContain("SpecifiedTradeSettlementPaymentMeans");
+    expect(compileUblXml(invoice)).not.toContain("cac:PaymentMeans");
+    expect(validateInvoice(invoice, { profile: "XRECHNUNG" }).errors.map(e => e.ruleId)).toContain("BR-49");
+  });
+
+  it.each([
+    [{ meansCode: "" }, "BR-49"],
+    [{ iban: "DE89370400440532013000" }, "BR-49"],
+    [{ meansCode: "58" }, "BR-61"],
+    [{ meansCode: "30", iban: "DE99370400440532013000" }, "BR-IBAN-MOD97"],
+  ] as const)("rejects incomplete or invalid payment instructions %o", (payment, rule) => {
+    const invoice = makeValidFrenchInvoice();
+    invoice.payment = payment;
+    expect(validateInvoice(invoice).errors.map(e => e.ruleId)).toContain(rule);
+  });
+});

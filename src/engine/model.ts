@@ -103,7 +103,7 @@ export function buyerEndpoint(buyer?: BuyerParty) {
 
 export interface PaymentInstructions {
   /** BT-81: Payment means type code (UNTDID 4461, e.g. "30" Credit transfer, "58" SEPA credit transfer) */
-  meansCode: string;
+  meansCode?: string;
   /** BT-20: Payment terms text */
   paymentTerms?: string;
   /** BT-83: Remittance information / structured payment reference */

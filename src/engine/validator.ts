@@ -781,9 +781,13 @@ export function validateInvoice(
 
   // Payment Means & ISO 13616 Mod-97 IBAN verification (BR-61 / BR-65 / IBAN-MOD97)
   const meansCode = (invoice.payment?.meansCode ?? "").trim();
-  if (meansCode && PAYMENT_MEANS_CODES[meansCode]) {
+  // BT-20 (terms) is independent of BG-16. XRechnung requires BG-16 even
+  // when no payment instructions were supplied. An explicit empty BT-81 fails.
+  const termsOnly = invoice.payment && typeof invoice.payment === "object" &&
+    !Array.isArray(invoice.payment) && Object.keys(invoice.payment).every(key => key === "paymentTerms");
+  if (meansCode && Object.hasOwn(PAYMENT_MEANS_CODES, meansCode)) {
     recordPass("BR-49");
-  } else {
+  } else if (profile === "XRECHNUNG" || !termsOnly) {
     recordError({
       ruleId: "BR-49",
       btCode: "BT-81",

@@ -371,7 +371,7 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
   });
   let payY = payStartY - 14;
   const payLines = [
-    `Means Code (BT-81): ${invoice.payment.meansCode}`,
+    invoice.payment.meansCode ? `Means Code (BT-81): ${invoice.payment.meansCode}` : undefined,
     invoice.payment.iban ? `IBAN (BT-84): ${invoice.payment.iban}` : undefined,
     invoice.payment.bic ? `BIC (BT-86): ${invoice.payment.bic}` : undefined,
     invoice.payment.paymentTerms ? `Terms (BT-20): ${invoice.payment.paymentTerms}` : undefined,
@@ -467,7 +467,10 @@ export async function extractFacturXFromPdf(pdfBytes: Uint8Array): Promise<{
   xmpMetadata: string;
   conformanceLevel: string | null;
 }> {
-  const pdfDoc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+  return readEmbeddedInvoice(await PDFDocument.load(pdfBytes, { updateMetadata: false }));
+}
+
+export function readEmbeddedInvoice(pdfDoc: PDFDocument) {
 
   // 1. Read uncompressed XMP Metadata stream from Catalog
   let xmpMetadata = "";

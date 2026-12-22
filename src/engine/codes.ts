@@ -307,6 +307,7 @@ export const UNECE_UNIT_CODES: Readonly<Record<string, string>> = {
   LS: "Lump sum",
   SET: "Set",
   PR: "Pair",
+  XPP: "Piece",
   XPK: "Package",
   XBX: "Box",
   XCT: "Carton",

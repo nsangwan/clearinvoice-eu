@@ -1,3 +1,5 @@
+import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
+import { readTextInvoice } from "./engine/text-pdf";
 import { captureRun, priceFeedback } from "./evals";
 import { repairHint, invoiceRepairHint } from "./repair";
 import { invoiceNumberOf, normalizeInvoiceAliases } from "./engine/normalize";
@@ -6,7 +8,7 @@ import {
   InvoiceProfile,
   compileCiiXml,
   compileFacturXPdf,
-  extractFacturXFromPdf,
+  readEmbeddedInvoice,
   compileUblXml,
   explainSchematronError,
   normalizeCountryCode,
@@ -20,6 +22,7 @@ import {
   SAMPLE_SHOPIFY_B2B_ORDER_JSON,
   SAMPLE_STRIPE_INVOICE_JSON,
   mapMessyInputToEn16931,
+  validatePdfDraft,
   steerInvoice,
 } from "./ai";
 import {
@@ -1131,6 +1134,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
         // 8B. POST /api/v1/map
         if (pathname === "/api/v1/map") {
           let source = parsedBody;
+          let draft: EN16931Invoice | undefined;
           if (pdfUpload) {
             const size = Number(request.headers.get("Content-Length"));
             if (!size || size > 5 * 1024 * 1024) {
@@ -1138,9 +1142,17 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
                 { status: 413, headers: quotaHeaders }));
             }
             try {
-              const { xml, fileName } = await extractFacturXFromPdf(new Uint8Array(await request.arrayBuffer()));
-              if (!/\.xml$/i.test(fileName) || !xml.trimStart().startsWith("<")) throw new Error("Missing invoice XML");
-              source = { input: xml, profile: "FACTUR-X", autoRepairXmlMath: false, allowAi: false };
+              const doc = await PDFDocument.load(await request.arrayBuffer(), { updateMetadata: false });
+              const names = doc.catalog.lookupMaybe(PDFName.of("Names"), PDFDict);
+              if (names?.has(PDFName.of("EmbeddedFiles"))) {
+                const { xml, fileName } = readEmbeddedInvoice(doc);
+                if (!/\.xml$/i.test(fileName) || !xml.trimStart().startsWith("<")) throw new Error("Missing invoice XML");
+                source = { input: xml, profile: "FACTUR-X", autoRepairXmlMath: false, allowAi: false };
+              } else {
+                draft = readTextInvoice(doc);
+                if (!draft) throw new Error("Unsupported text layout");
+                source = { input: draft, profile: "FACTUR-X", allowAi: false };
+              }
             } catch {
               return withCors(Response.json({
                 message: "No readable invoice XML found. Upload a Factur-X or ZUGFeRD PDF, or the original XML.",
@@ -1179,7 +1191,7 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
             );
           }
 
-          const mapped = await mapMessyInputToEn16931(rawInput, {
+          const mapped = draft ? validatePdfDraft(draft) : await mapMessyInputToEn16931(rawInput, {
             profile: body.profile ?? "FACTUR-X",
             ai: env.AI,
             allowAi: check.allowAi && body.allowAi !== false,

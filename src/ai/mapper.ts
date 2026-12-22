@@ -52,7 +52,7 @@ export interface HumanInputGap {
 export interface MapInvoiceResult {
   invoice: EN16931Invoice;
   validation: ValidationReport;
-  sourceKind: VendorKind | "stripe-json" | "shopify-json" | "erp-json" | "xml" | "csv" | "plain-text";
+  sourceKind: VendorKind | "stripe-json" | "shopify-json" | "erp-json" | "xml" | "csv" | "plain-text" | "pdf-text";
   usedWorkersAi: boolean;
   aiTokensUsed: number;
   turnsExecuted: number;
@@ -1074,11 +1074,27 @@ function collectHumanInputGaps(report: ValidationReport, invoice: EN16931Invoice
       fieldPath: "payment.iban",
       btCode: "BT-84",
       ruleId: "ADVISORY-SEPA-IBAN",
-      reason: "No Beneficiary SEPA IBAN (BT-84) was found in the source payload (defaulted payment means to card/48).",
+      reason: "No Beneficiary SEPA IBAN (BT-84) was found in the source payload.",
       howToProvide: "Provide your settlement IBAN in payment.iban to emit SEPA Credit Transfer (BT-81 = 58).",
     });
   }
   return gaps;
+}
+
+// Preserve the printed amounts even if inconsistent. Never self-repair a PDF draft.
+export function validatePdfDraft(invoice: EN16931Invoice): MapInvoiceResult {
+  const validation = validateInvoice(invoice, { profile: invoice.profile });
+  return {
+    invoice, validation, sourceKind: "pdf-text", usedWorkersAi: false, aiTokensUsed: 0,
+    humanInputGaps: collectHumanInputGaps(validation, invoice),
+    turnsExecuted: 1,
+    verificationTurns: [{
+      turn: 1, strategy: "heuristic-parse", valid: validation.valid,
+      errorCount: validation.errors.length, fixedRules: [],
+      remainingRules: validation.errors.map(error => error.ruleId),
+      notes: "Text PDF draft. Amount-only rows assume one unit. Verify parties, quantities, VAT, payment terms and totals.",
+    }],
+  };
 }
 
 /**
