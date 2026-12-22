@@ -309,6 +309,8 @@ export async function readSessionCookie(
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
     const parsed = JSON.parse(new TextDecoder().decode(plain)) as FreshBooksSession;
     if (!parsed?.accessToken || !isValidAccountId(parsed?.accountId)) return null;
+    const age = Date.now() - Date.parse(parsed.connectedAt);
+    if (!Number.isFinite(age) || age < 0 || age >= SESSION_TTL_SECONDS * 1000) return null;
     return parsed;
   } catch {
     return null;
@@ -694,7 +696,47 @@ function jsonWithCookie(body: unknown, status: number, setCookie?: string): Resp
   return new Response(JSON.stringify(body), { status, headers });
 }
 
+const BACKOFF_COOKIE = "fb_retry_after";
+
+class FreshBooksRateLimit extends Error {
+  constructor(readonly until: number) {
+    super("FreshBooks is rate limiting requests.");
+  }
+}
+
+function currentBackoff(request: Request): FreshBooksRateLimit | null {
+  const until = Number(parseCookies(request.headers.get("Cookie"))[BACKOFF_COOKIE]);
+  return Number.isSafeInteger(until) && until > Date.now() ? new FreshBooksRateLimit(until) : null;
+}
+
+// Keep the cooldown with this browser across Worker isolates, including during token refresh.
+function withBackoff(request: Request, fetcher: FetchLike): FetchLike {
+  return async (input, init) => {
+    const cooldown = currentBackoff(request);
+    if (cooldown) throw cooldown;
+    const response = await fetcher(input, init);
+    if (response.status !== 429) return response;
+    const retry = response.headers.get("Retry-After")?.trim() ?? "";
+    const now = Date.now();
+    const deadline = /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry);
+    throw new FreshBooksRateLimit(Number.isSafeInteger(deadline) && deadline > now ? deadline : now + 60_000);
+  };
+}
+
+function rateLimitResponse(err: FreshBooksRateLimit, isHttps: boolean, refreshedCookie?: string, restart = false) {
+  const seconds = Math.max(1, Math.ceil((err.until - Date.now()) / 1000));
+  const action = restart ? "Return to /integrations/freshbooks and connect again" : "Try again";
+  const message = `${err.message} ${action} after ${seconds} seconds.`;
+  const response = jsonWithCookie({ ok: false, error: "FRESHBOOKS_RATE_LIMITED", message }, 429, refreshedCookie);
+  response.headers.set("Retry-After", String(seconds));
+  response.headers.append("Set-Cookie", formatCookie(BACKOFF_COOKIE, String(err.until), {
+    maxAge: seconds, isHttps,
+  }));
+  return response;
+}
+
 function errorResponse(err: unknown, isHttps?: boolean, refreshedCookie?: string): Response {
+  if (err instanceof FreshBooksRateLimit) return rateLimitResponse(err, isHttps ?? true, refreshedCookie);
   if (err instanceof FreshBooksApiError) {
     const clearSession =
       isHttps !== undefined && err.status === 401 && err.code !== "FRESHBOOKS_NOT_CONNECTED"
@@ -768,6 +810,8 @@ export async function handleFreshBooksAuthorize(request: Request, env: Env): Pro
   }
 
   const isHttps = url.protocol === "https:";
+  const cooldown = currentBackoff(request);
+  if (cooldown) return rateLimitResponse(cooldown, isHttps);
   const { state, cookie } = await createOAuthState(config.clientSecret, isHttps);
   const target = buildFreshBooksAuthorizeUrl(config, state);
   const headers = new Headers({
@@ -801,17 +845,6 @@ export async function handleFreshBooksCallback(
     );
   }
 
-  const oauthError = url.searchParams.get("error");
-  if (oauthError) {
-    const desc = url.searchParams.get("error_description") || oauthError;
-    const headers = new Headers({
-      Location: `${url.origin}/integrations/freshbooks?error=${encodeURIComponent(desc)}`,
-      "Cache-Control": "no-store",
-    });
-    headers.append("Set-Cookie", clearState);
-    return new Response(null, { status: 302, headers });
-  }
-
   const stateCheck = await verifyOAuthState(
     url.searchParams.get("state"),
     request.headers.get("Cookie"),
@@ -829,6 +862,17 @@ export async function handleFreshBooksCallback(
     );
   }
 
+  const oauthError = url.searchParams.get("error");
+  if (oauthError) {
+    const desc = oauthError === "access_denied" ? "Connection cancelled." : "FreshBooks authorization failed.";
+    const headers = new Headers({
+      Location: `${url.origin}/integrations/freshbooks?error=${encodeURIComponent(desc)}`,
+      "Cache-Control": "no-store",
+    });
+    headers.append("Set-Cookie", clearState);
+    return new Response(null, { status: 302, headers });
+  }
+
   const code = url.searchParams.get("code")?.trim();
   if (!code) {
     return jsonWithCookie(
@@ -843,6 +887,7 @@ export async function handleFreshBooksCallback(
   }
 
   try {
+    fetcher = withBackoff(request, fetcher);
     const tokens = await exchangeFreshBooksCode(code, config, fetcher);
     const identity = await fetchFreshBooksIdentity(tokens.accessToken, fetcher);
     const session: FreshBooksSession = {
@@ -866,6 +911,7 @@ export async function handleFreshBooksCallback(
     headers.append("Set-Cookie", sessionCookie);
     return new Response(null, { status: 302, headers });
   } catch (err) {
+    if (err instanceof FreshBooksRateLimit) return rateLimitResponse(err, isHttps, clearState, true);
     const resp = errorResponse(err);
     resp.headers.append("Set-Cookie", clearState);
     return resp;
@@ -903,6 +949,7 @@ export async function handleFreshBooksInvoicesList(
   }
   let refreshedCookie: string | undefined;
   try {
+    fetcher = withBackoff(request, fetcher);
     const fresh = await ensureFreshSession(request, config, fetcher);
     const session = fresh.session;
     refreshedCookie = fresh.refreshedCookie;
@@ -944,6 +991,7 @@ export async function handleFreshBooksInvoiceGet(
   }
   let refreshedCookie: string | undefined;
   try {
+    fetcher = withBackoff(request, fetcher);
     const fresh = await ensureFreshSession(request, config, fetcher);
     const session = fresh.session;
     refreshedCookie = fresh.refreshedCookie;
@@ -1023,6 +1071,7 @@ export async function handleFreshBooksConvert(
 
   let refreshedCookie: string | undefined;
   try {
+    fetcher = withBackoff(request, fetcher);
     const fresh = await ensureFreshSession(request, config, fetcher);
     const session = fresh.session;
     refreshedCookie = fresh.refreshedCookie;

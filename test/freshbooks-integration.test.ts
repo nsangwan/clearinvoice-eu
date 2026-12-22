@@ -378,15 +378,69 @@ describe("FreshBooks OAuth2 CSRF state validation & unconfigured graceful degrad
     expect(badCb.headers.get("Set-Cookie")).toContain("Max-Age=0");
   });
 
-  it("handles FreshBooks access_denied OAuth error callback gracefully", async () => {
+  it("checks state on OAuth denial and keeps provider error text out of redirects", async () => {
+    const url = TEST_ENV.FRESHBOOKS_REDIRECT_URI + "?error=access_denied&error_description=private";
+    const invalid = await handleFreshBooksCallback(new Request(url), TEST_ENV);
+    expect(invalid.status).toBe(400);
+    expect(invalid.headers.has("Location")).toBe(false);
+    const { state, cookie } = await createOAuthState(TEST_ENV.FRESHBOOKS_CLIENT_SECRET!, true);
     const cb = await handleFreshBooksCallback(
-      new Request(
-        `${ORIGIN}/api/integrations/freshbooks/callback?error=access_denied&error_description=User+cancelled`
-      ),
+      new Request(url + "&state=" + state, { headers: { Cookie: cookie.split(";")[0] } }),
       TEST_ENV
     );
     expect(cb.status).toBe(302);
-    expect(cb.headers.get("Location")).toBe(`${ORIGIN}/integrations/freshbooks?error=User%20cancelled`);
+    expect(cb.headers.get("Location")).toBe(`${ORIGIN}/integrations/freshbooks?error=Connection%20cancelled.`);
+    expect(cb.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  });
+
+  it("requires a new OAuth flow after throttling and holds authorization until the cooldown ends", async () => {
+    const { state, cookie } = await createOAuthState(TEST_ENV.FRESHBOOKS_CLIENT_SECRET!, true);
+    const cb = await handleFreshBooksCallback(
+      new Request(TEST_ENV.FRESHBOOKS_REDIRECT_URI + "?code=test&state=" + state, {
+        headers: { Cookie: cookie.split(";")[0] },
+      }),
+      TEST_ENV,
+      async () => new Response(null, { status: 429 })
+    );
+    expect(cb.status).toBe(429);
+    expect(await cb.text()).toContain("connect again after 60 seconds");
+    expect(cb.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    const auth = await handleFreshBooksAuthorize(
+      new Request(ORIGIN + "/api/integrations/freshbooks/authorize", {
+        headers: { Cookie: extractCookiePair(cb.headers, "fb_retry_after") },
+      }),
+      TEST_ENV
+    );
+    expect(auth.status).toBe(429);
+    expect(auth.headers.has("Location")).toBe(false);
+  });
+
+  it("rejects expired sessions and pauses refresh on 429 without logging out", async () => {
+    const secret = TEST_ENV.FRESHBOOKS_CLIENT_SECRET!;
+    const session = {
+      accessToken: "expired", refreshToken: "refresh", expiresAt: Date.now() - 1,
+      accountId: "A123", businessName: "Example", userEmail: "test@example.org",
+      connectedAt: new Date(Date.now() - 43_201_000).toISOString(),
+    };
+    expect(await readSessionCookie(await createSessionCookie(session, secret, true), secret)).toBeNull();
+    session.connectedAt = new Date().toISOString();
+    const cookie = (await createSessionCookie(session, secret, true)).split(";")[0];
+    let calls = 0;
+    const list = (Cookie: string) => handleFreshBooksInvoicesList(
+      new Request(ORIGIN + "/api/integrations/freshbooks/invoices", { headers: { Cookie } }),
+      TEST_ENV,
+      async () => {
+        calls++;
+        return new Response(null, { status: 429, headers: { "Retry-After": "30" } });
+      }
+    );
+    const response = await list(cookie);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("30");
+    expect(response.headers.get("Set-Cookie")).not.toContain(FRESHBOOKS_SESSION_COOKIE);
+    const cooldown = extractCookiePair(response.headers, "fb_retry_after");
+    expect((await list(cookie + "; " + cooldown)).status).toBe(429);
+    expect(calls).toBe(1);
   });
 });
 
