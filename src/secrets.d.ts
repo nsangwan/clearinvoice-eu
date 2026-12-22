@@ -1,5 +1,6 @@
 declare namespace Cloudflare {
   interface Env {
+    OPS_EVAL_INGEST_TOKEN?: string;
     POLAR_ORGANIZATION_ID?: string;
     POLAR_BENEFIT_ID?: string;
     POLAR_WEBHOOK_SECRET?: string;
@@ -11,6 +12,7 @@ declare namespace Cloudflare {
 }
 
 interface Env {
+  OPS_EVAL_INGEST_TOKEN?: string;
   POLAR_ORGANIZATION_ID?: string;
   POLAR_BENEFIT_ID?: string;
   POLAR_WEBHOOK_SECRET?: string;

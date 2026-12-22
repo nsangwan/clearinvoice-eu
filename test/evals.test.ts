@@ -3,12 +3,14 @@ import { env } from "cloudflare:workers";
 import worker from "../src/index";
 
 const base = "https://ops.pistacks.com/v1/evals/";
-const post = async (path: string, body: object, headers = {}) => {
+const token = crypto.randomUUID();
+const bindings = { ...env, OPS_EVAL_INGEST_TOKEN: token };
+const post = async (path: string, body: object, headers = {}, workerEnv: Env = bindings) => {
   const pending: Promise<unknown>[] = [];
   const response = await worker.fetch(new Request("https://clearinvoice.pistacks.com" + path, {
     method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "x-ops-telemetry-test": "1", ...headers },
-  }), env, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as unknown as ExecutionContext);
+  }), workerEnv, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as unknown as ExecutionContext);
   await Promise.all(pending);
   return response;
 };
@@ -41,7 +43,7 @@ const invoice = { invoiceNumber: "user-123", seller: { name: "Test" } };
 it("captures scrubbed validation output without changing the response on Ops failure", async () => {
   const mock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
   const response = await post(route, { invoice, api_key: "hidden", extra: {
-    accessToken: "hidden", iban: "hidden", pan: "hidden", password: "hidden",
+    contact: "buyer@example.org", accessToken: "hidden", iban: "hidden", pan: "hidden", password: "hidden",
     raw: JSON.stringify({ secret: "hidden", text: "Bearer hidden DE89 3704 0044 0532 0130 00" }),
     card: "4242-4242-4242-4242",
   } });
@@ -50,9 +52,12 @@ it("captures scrubbed validation output without changing the response on Ops fai
   const captures = mock.mock.calls.filter(([url]) => url === base + "real-runs");
   expect(captures).toHaveLength(1);
   const init = captures[0][1];
-  expect(new Headers(init?.headers).get("X-PiStack-Internal")).toBe("1");
+  const headers = new Headers(init?.headers);
+  expect(headers.get("Authorization")).toBe(`Bearer ${token}`);
+  expect(headers.has("X-PiStack-Internal")).toBe(false);
   const body = String(init?.body);
-  expect(JSON.stringify(JSON.parse(body).inputPayload)).not.toMatch(/hidden|DE89|4242/);
+  expect(body).not.toContain(token);
+  expect(body).not.toMatch(/hidden|DE89|4242-4242|buyer@example/);
   expect(JSON.parse(body)).toMatchObject({
     app: "clearinvoice-eu", route, inputPayload: { invoice }, outputPayload: { validation: { valid: false } },
     runId: expect.any(String), isInternal: false, isSample: false, ts: expect.any(String),
@@ -60,9 +65,21 @@ it("captures scrubbed validation output without changing the response on Ops fai
   });
 });
 
+it("returns validation results without ingest when the secret is absent", async () => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const response = await post(route, { invoice }, {}, { ...env, OPS_EVAL_INGEST_TOKEN: undefined });
+  expect(response.status).toBe(200);
+  expect(mock.mock.calls.some(([url]) => url === base + "real-runs")).toBe(false);
+});
+
 it("skips samples, internal traffic and probes", async () => {
   const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   await post(route, { invoice, isSample: true });
+  await post(route, { invoice, sample_run: true });
+  await post(route, { invoice, stage: "sample_run" });
+  await post(route, { invoice, initialPreview: true });
+  await post(route + "?preview=1", { invoice });
+  await post(route + "?qa=1", { invoice });
   await post(route, { invoice }, { "X-PiStack-Sample": "1" });
   await post(route, { invoice }, { "X-PiStack-Internal": "1" });
   await post(route + "?internal=1", { invoice });
@@ -104,7 +121,7 @@ it("returns while the eval POST is still pending", async () => {
     const response = await worker.fetch(new Request("https://clearinvoice.pistacks.com/api/v1/map", {
       method: "POST", headers: { "x-ops-telemetry-test": "1" },
       body: JSON.stringify({ input: invoice, allowAi: false }),
-    }), env, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as unknown as ExecutionContext);
+    }), bindings, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as unknown as ExecutionContext);
     expect(response.status).toBe(200);
     expect(mock.mock.calls.some(([url]) => url === base + "real-runs")).toBe(true);
     expect(pending.length).toBeGreaterThan(0);
@@ -112,4 +129,15 @@ it("returns while the eval POST is still pending", async () => {
     finish(new Response(null, { status: 500 }));
     await Promise.all(pending);
   }
+});
+
+it("renders collapsed price feedback without upgrade tracking on expand or submit", async () => {
+  const { priceFeedbackForm, feedbackScript, feedbackStyles } = await import("../src/ui/price-feedback");
+  expect(priceFeedbackForm).toContain(`<details class="price-feedback">
+  <summary>Need a lower price? Tell us what's fair.</summary>`);
+  expect(priceFeedbackForm).toContain(`action="/api/price-feedback"`);
+  expect(feedbackStyles).toContain("margin:14px 0 0");
+  expect(priceFeedbackForm + feedbackScript).not.toMatch(/upgrade_click|data-ops-upgrade|data-checkout|intent|sendBeacon/);
+  expect(feedbackScript.match(/fetch\(/g)).toHaveLength(1);
+  expect(feedbackScript).toContain("fetch(form.action,");
 });

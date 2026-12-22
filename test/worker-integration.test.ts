@@ -836,13 +836,15 @@ describe("Implementation sales and funnel integrity", () => {
   it("separates sample and own data across mapping and compilation and preserves internal traffic", async () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     try {
-      const preview = await post("/api/v1/map", { input: SAMPLE_STRIPE_INVOICE_JSON, isSample: true, initialPreview: true });
+      const evalEnv = { ...env, OPS_EVAL_INGEST_TOKEN: crypto.randomUUID() };
+      const run = (path: string, data: unknown, headers = {}) => post(path, data, headers, evalEnv);
+      const preview = await run("/api/v1/map", { input: SAMPLE_STRIPE_INVOICE_JSON, isSample: true, initialPreview: true });
       expect(preview.status).toBe(200);
-      const res = await post("/api/v1/map", { input: SAMPLE_STRIPE_INVOICE_JSON, isSample: true }, { "X-PiStack-Internal": "1" });
+      const res = await run("/api/v1/map", { input: SAMPLE_STRIPE_INVOICE_JSON, isSample: true }, { "X-PiStack-Internal": "1" });
       const { invoice } = await res.json() as any;
-      expect((await post("/api/v1/compile", { invoice, format: "ubl", isSample: true })).status).toBe(200);
-      expect((await post("/api/v1/map", {})).status).toBe(400);
-      await post("/api/v1/compile", { invoice: { ...invoice, invoiceNumber: "OWN-42" }, format: "ubl" });
+      expect((await run("/api/v1/compile", { invoice, format: "ubl", isSample: true })).status).toBe(200);
+      expect((await run("/api/v1/map", {})).status).toBe(400);
+      await run("/api/v1/compile", { invoice: { ...invoice, invoiceNumber: "OWN-42" }, format: "ubl" });
       const runs = mock.mock.calls.filter(([url]) => url === "https://ops.pistacks.com/v1/evals/real-runs");
       expect(runs).toHaveLength(1);
       expect(JSON.parse(String(runs[0][1]?.body))).toMatchObject({

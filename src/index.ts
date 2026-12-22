@@ -694,7 +694,7 @@ const routes = {
           );
         }
         const explanation = explainSchematronError(body.ruleOrError);
-        captureRun(ctx, request, startMs, body, explanation);
+        captureRun(env, ctx, request, startMs, body, explanation);
         return withCors(Response.json(explanation));
       }
 
@@ -874,7 +874,7 @@ const routes = {
                 ctx.waitUntil(tenant.stub.recordAiTokens(tenant.workspaceId, tokens));
               }
             },
-            onRun: (args, output) => captureRun(ctx, request, startMs, args, output),
+            onRun: (args, output) => captureRun(env, ctx, request, startMs, args, output),
             onOpsEvent: (ev) => emitOps(ctx, request, ev),
           });
           return withCors(mcpResp);
@@ -953,7 +953,7 @@ const routes = {
         // Telemetry recognizes sample markers independently of quota verification.
         const isSample = parsedBody?.isSample === true || request.headers.get("X-PiStack-Sample") === "1";
         const recordRun = (valid: boolean, output: object, input = parsedBody) => {
-          captureRun(ctx, request, startMs, input, output, isSample);
+          captureRun(env, ctx, request, startMs, input, output, isSample);
           const event = { app: OPS_APP, kind: "funnel", route: pathname } as const;
           emitOps(ctx, request, { ...event, stage: isSample ? "sample_run" : "real_run" });
           if (!isSample && valid) emitOps(ctx, request, { ...event, stage: "own_data_success" });

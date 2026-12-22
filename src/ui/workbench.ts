@@ -1239,8 +1239,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <div class="offer-links">
             <a id="pass-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Compare setup packages</a>
             <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
-            ${priceFeedbackForm}
           </div>
+          ${priceFeedbackForm}
         </div>
       </aside>
 

@@ -1,7 +1,7 @@
 export const privacyNotice = "We may retain uploaded inputs and outputs for up to 30 days to improve accuracy and troubleshoot issues. We scrub sensitive payment details first.";
 
 export const priceFeedbackForm = `<details class="price-feedback">
-  <summary>I'd pay less for this</summary>
+  <summary>Need a lower price? Tell us what's fair.</summary>
   <form method="post" action="/api/price-feedback">
     <label>Email<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
     <label>What would you pay / quick note? <small>(optional)</small><input name="note" maxlength="1000"></label>
@@ -11,8 +11,10 @@ export const priceFeedbackForm = `<details class="price-feedback">
 </details>`;
 
 export const feedbackStyles = `
-  details.price-feedback { max-width:100%; min-width:0; margin:0; font-size:14px; text-align:left; }
-  details.price-feedback > summary { cursor:pointer; padding:10px 0; color:inherit; font-weight:500; text-decoration:underline; text-underline-offset:3px; }
+  a.btn:has(+ details.price-feedback) { vertical-align:top; }
+  a:not(.cta-btn):not(.btn):has(+ details.price-feedback) { display:inline-block; vertical-align:top; }
+  details.price-feedback { max-width:100%; min-width:0; margin:14px 0 0; font-size:14px; text-align:left; }
+  details.price-feedback > summary { cursor:pointer; padding:0 0 10px; color:inherit; font-weight:500; text-decoration:underline; text-underline-offset:3px; }
   .price-feedback form { display:grid; gap:12px; padding:14px; background:#f5f8fc; color:#162d46; border:1px solid #c8d5e2; border-radius:9px; }
   .price-feedback form[hidden] { display:none; }
   .price-feedback label { display:block; min-width:0; font:500 14px/1.5 system-ui; }

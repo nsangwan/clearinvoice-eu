@@ -51,6 +51,7 @@ function scrub(value: unknown, depth = 0): unknown {
     return redacted;
   }
   return value
+    .replace(/[\w.%+-]{1,64}@[\w.-]+/g, redacted)
     .replace(/(<(?!\/)[^<>\s]*(?:Token|Secret|Password|ApiKey|IBANID|IBAN|CardNumber|PrimaryAccountNumberID)\b[^<>]*>)[^<]*/gi, "$1" + redacted)
     .replace(/\b(?:Bearer\s+|Basic\s+|ci_(?:live|test)_|CLEU-|sk[-_]|pk_|whsec_|ghp_|polar_)[^\s"'<>;,]+/gi, redacted)
     .replace(/(?:[\w-]{0,40}(?:token|secret|password|api[_-]?key|authorization|cookie|iban|cvv|cvc|pan))["']?\s*[:=]\s*["']?[^\n"',;<]+/gi, redacted)
@@ -66,17 +67,18 @@ function bounded(value: unknown, limit: number) {
   return Array.isArray(clean) ? [summary] : summary;
 }
 
-export function captureRun(ctx: ExecutionContext, request: Request, start: number,
+export function captureRun(env: Env, ctx: ExecutionContext, request: Request, start: number,
   input: Record<string, unknown> | null, output: object, sample = false) {
+  if (!env.OPS_EVAL_INGEST_TOKEN?.trim()) return;
   if (!input || sample || input.isSample || input.sample_run || input.isInternal || input.isQA ||
-      input.isReplay || input.isProbe || input.initialPreview || input.isQa || input.internal ||
+      input.isReplay || input.isProbe || input.initialPreview || input.isPreview || input.preview || input.isQa || input.internal ||
       [input.stage, input.event, input.mode, input.source].some(v =>
-        typeof v === "string" && /^(sample_run|sample|internal|qa|probe|replay)$/i.test(v)) ||
+        typeof v === "string" && /^(sample_run|sample|preview|internal|qa|probe|replay)$/i.test(v)) ||
       /^(1|true)$/i.test(request.headers.get("X-PiStack-Sample") ?? "") || shouldSkipOpsFetch(request) ||
       /^(1|true)$/i.test(request.headers.get("X-PiStack-Internal") ?? "") ||
       ["Probe", "QA", "Replay"].some(name => request.headers.has("X-PiStack-" + name)) ||
       /pistack.*(?:probe|qa|replay|internal)|healthcheck|uptimerobot/i.test(request.headers.get("user-agent") ?? "") ||
-      [request.url, request.headers.get("Referer")].some(url => url && /[?&](?:internal|qa|replay|probe)=1(?:&|$)/i.test(url))) return;
+      [request.url, request.headers.get("Referer")].some(url => url && /[?&](?:internal|qa|replay|probe|preview)=1(?:&|$)/i.test(url))) return;
 
   const durationMs = Date.now() - start;
   const result = output as Record<string, unknown>;
@@ -85,7 +87,7 @@ export function captureRun(ctx: ExecutionContext, request: Request, start: numbe
     ctx.waitUntil(Promise.resolve().then(async () => {
       // Budget the entire JSON envelope below 64 KiB, including diagnostics.
       await fetch(base + "real-runs", {
-        method: "POST", headers: { "Content-Type": "application/json", "X-PiStack-Internal": "1" },
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OPS_EVAL_INGEST_TOKEN}` },
         body: JSON.stringify({
           app: OPS_APP, route: new URL(request.url).pathname, runId: crypto.randomUUID(),
           isSample: false, isInternal: false, inputPayload: bounded(input, 28000), outputPayload: bounded(output, 28000),
