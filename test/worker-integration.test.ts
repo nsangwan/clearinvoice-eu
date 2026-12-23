@@ -512,8 +512,15 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
 
     for (const { result } of [compileRpc, valRpc, expRpc]) {
       const { proUpgrade, quota } = result.structuredContent;
-      expect(result._meta.upgrade).toMatchObject({
-        checkoutUrl: PRO_URL, lifetimeFreeExports: 3,
+      const { upgrade } = result._meta;
+      const query = new URL(upgrade.checkoutUrl).search;
+      expect(query).toMatch(/^\?workspace_id=ws_/);
+      expect(upgrade).toMatchObject({
+        checkoutUrl: PRO_URL + query, lifetimeFreeExports: 3,
+        packUrl: "https://clearinvoice.pistacks.com/checkout/pack19" + query,
+        starterUrl: "https://clearinvoice.pistacks.com/checkout/starter" + query,
+        pricing: expect.stringContaining("$19 One-Time 25-Invoice Compliance Pack"),
+        recovery: expect.stringContaining("Polar order ID"),
         remainingFreeQuota: quota?.quotaRemaining ?? expect.any(Number),
         wiseInvoiceRequest: { method: "POST", url: "https://clearinvoice.pistacks.com/api/v1/lead" },
       });
@@ -522,7 +529,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
         checkoutUrl: PRO_URL,
         setupUrl: "https://clearinvoice.pistacks.com/setup",
         deliverables: [
-          "10,000 validations/compilations per month",
+          "10,000 exports per month",
           "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
           "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp)",
         ],

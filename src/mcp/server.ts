@@ -117,7 +117,7 @@ const explainSchematronTool = {
   name: "explain_schematron_error",
   title: "Explain an EN 16931 / XRechnung / Peppol Schematron error",
   description:
-    "Explains any EN 16931 (BR-*, BR-CO-*, BR-S-*), German XRechnung (BR-DE-*), or Peppol BIS 3.0 Schematron rule code or raw error log in plain English with exact BT-code mapping and deterministic remediation.",
+    "Explains any EN 16931 (BR-*, BR-CO-*, BR-S-*), German XRechnung (BR-DE-*), or Peppol BIS 3.0 Schematron rule code or raw error log in plain English with exact BT-code mapping and suggested fixes.",
   inputSchema: {
     type: "object",
     properties: {
@@ -138,11 +138,40 @@ const explainSchematronTool = {
   },
 };
 
-export const MCP_TOOLS_CATALOG: [
-  typeof validateInvoiceTool,
-  typeof mapAndCompileTool,
-  typeof explainSchematronTool,
-] = [validateInvoiceTool, mapAndCompileTool, explainSchematronTool];
+const activation = "For Pro, send your Polar license key in the X-Polar-License-Key header with your existing bearer key.";
+const recovery = "For license or order recovery, email hello@pistacks.com with your Polar order ID and workspace ID. Never email keys.";
+
+function upgradeDetails(query = "") {
+  const { packUrl, starterUrl } = offers(query);
+  const checkoutUrl = PRO_URL + query;
+  const pricing = [
+    `$19 One-Time 25-Invoice Compliance Pack (25 non-expiring exports) ${packUrl}`,
+    `Starter $19/mo (100 exports per month) ${starterUrl}`,
+    `Pro $49/mo (10,000 exports per month) ${checkoutUrl}`,
+    `Wise B2B invoice ${WISE_URL}`,
+  ].join(" | ");
+  return {
+    lifetimeFreeExports: 3, pricing, packUrl, starterUrl, checkoutUrl,
+    wiseUrl: WISE_URL, wiseInvoiceRequest, setupUrl: SETUP_URL, activation, recovery,
+  };
+}
+
+const upgradeMeta = { upgrade: upgradeDetails() };
+
+function withUpgrade<T extends { description: string }>(tool: T) {
+  const { lifetimeFreeExports, pricing } = upgradeMeta.upgrade;
+  return {
+    ...tool,
+    description: `${tool.description}\n\n${lifetimeFreeExports} lifetime free exports. ${pricing}\n${activation} ${recovery}`,
+    _meta: upgradeMeta,
+  };
+}
+
+export const MCP_TOOLS_CATALOG = [
+  withUpgrade(validateInvoiceTool),
+  withUpgrade(mapAndCompileTool),
+  withUpgrade(explainSchematronTool),
+] as const;
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -152,10 +181,6 @@ function uint8ToBase64(bytes: Uint8Array): string {
   }
   return btoa(binary);
 }
-
-const upgradeMeta = {
-  upgrade: { ...offers(), checkoutUrl: PRO_URL, wiseUrl: WISE_URL, wiseInvoiceRequest, setupUrl: SETUP_URL },
-};
 
 export function handleMcpGetDiscovery(origin: string, env?: Env): Response {
   return Response.json({
@@ -226,7 +251,7 @@ function buildProUpgrade(check: QuotaCheckResult, env: Env, metered = true) {
     plan: "ClearInvoice EU Pro ($49/mo)",
     ...(metered ? { remainingFreeQuota: check.snapshot.quotaRemaining } : {}),
     deliverables: [
-      "10,000 validations/compilations per month",
+      "10,000 exports per month",
       "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
       "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp)",
     ],
@@ -241,30 +266,24 @@ function formatProUpgradeSummary(proUpgrade: NonNullable<ReturnType<typeof build
     `Wise invoice: ${WISE_URL}`,
     `B2B Wise EUR/USD setup: ${proUpgrade.setupUrl}`,
   ].filter(Boolean);
-  return `${proUpgrade.plan} · 10,000 runs/month · ${links.join(" · ")}`;
+  return `${proUpgrade.plan} · 10,000 exports/month · ${links.join(" · ")}`;
 }
 
 function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: Env): Response {
   const query = "?workspace_id=" + encodeURIComponent(check.snapshot.workspaceId);
-  const checkoutUrl = PRO_URL + query;
-  const upgradeLinks = [
-    `25 exports for $19: ${offers(query).packUrl} · Starter $19/mo: ${offers(query).starterUrl}`,
-    `Upgrade to Pro ($49/mo): ${checkoutUrl}`,
-    `Wise invoice: ${WISE_URL}`,
-    `B2B Wise EUR/USD setup: ${SETUP_URL}`,
-  ].filter(Boolean).join(" | ");
+  const upgrade = upgradeDetails(query);
   return Response.json(
     {
       jsonrpc: "2.0",
       id: rpcId,
       error: {
         code: -32002,
-        message: `Payment Required: Export allowance (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}. ${upgradeLinks}`,
+        message: `Payment Required: Export allowance (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}. ${upgrade.pricing} | B2B setup ${SETUP_URL}\n${upgrade.activation} ${upgrade.recovery}`,
         data: {
-          _meta: { upgrade: { ...upgradeMeta.upgrade, ...offers(query), checkoutUrl } },
+          _meta: { upgrade },
           httpStatus: 402,
           quota: check.snapshot,
-          polarCheckoutUrl: checkoutUrl,
+          polarCheckoutUrl: upgrade.checkoutUrl,
           setupUrl: SETUP_URL,
           wiseInvoiceRequest,
           dodoCheckoutUrl: DODO_URL + query,
@@ -283,13 +302,9 @@ function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = tr
   return {
     content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
     ...(proUpgrade && { _meta: { upgrade: {
-      ...upgradeMeta.upgrade,
       ...proUpgrade,
-      ...offers("?workspace_id=" + encodeURIComponent(check.snapshot.workspaceId)),
-      lifetimeFreeExports: check.snapshot.quotaLimit,
+      ...upgradeDetails("?workspace_id=" + encodeURIComponent(check.snapshot.workspaceId)),
       remainingFreeQuota: check.snapshot.quotaRemaining,
-      wiseInvoiceRequest,
-      activation: "Send the purchased key in X-Polar-License-Key with your existing bearer key to activate this workspace.",
     } } }),
     structuredContent: proUpgrade ? { ...out, proUpgrade } : out,
     isError: false,
