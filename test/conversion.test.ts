@@ -679,3 +679,76 @@ it("serves a Wise invoice page or explicit JSON on missing or unsafe Polar confi
     expect(await json.json()).toMatchObject({ wiseUrl: origin + "/billing/wise" });
   }
 });
+
+describe("map seller VAT and payment account", () => {
+  const input = {
+    invoiceNumber: "INV-103", issueDate: "2026-12-01", currencyCode: "EUR",
+    seller: { name: "Seller GmbH", country: "DE", vat: { number: " de-136\u00a0695 976 " } },
+    buyer: { name: "Buyer SARL", country: "FR" },
+    payment: { meansCode: "58", bank_account: { iban: " de89-3704\u00a00044 0532 0130 00 " } },
+    lines: [{ name: "Work", quantity: 1, unitPrice: 100, taxPercent: 19 }],
+  };
+  async function map(raw: unknown) {
+    const res = await worker.fetch(jsonReq("/api/v1/map", { input: raw, allowAi: false }), env, ctx);
+    return await res.json() as any;
+  }
+
+  it("normalizes nested aliases on the first pass", async () => {
+    const result = await map(JSON.stringify(input));
+    expect(result.invoice.payment.iban).toBe("DE89370400440532013000");
+    expect(result.invoice.seller.vatId).toBe("DE136695976");
+    expect(result.verificationTurns[0].valid).toBe(true);
+  });
+
+  it("keeps invalid canonical values ahead of valid aliases and gives private repair instructions", async () => {
+    const result = await map({ ...input, seller: { ...input.seller, vatId: "de-DE136695976" },
+      payment: { ...input.payment, iban: "DE99 3704 0044 0532 0130 00" } });
+    expect(result.validation.valid).toBe(false);
+    expect(result.invoice.payment.iban).toBe("DE99370400440532013000");
+    expect(result.invoice.seller.vatId).toBe("DEDE136695976");
+    expect(result.validation.errors.map((e: any) => e.ruleId)).toEqual(expect.arrayContaining(["BR-CO-09", "BR-IBAN-MOD97"]));
+    expect(result.repairHint.recommendedAction).toContain("Mod-97");
+    expect(result.repairHint.recommendedAction).toContain("repeated prefix");
+    expect(JSON.stringify(result.repairHint)).not.toContain("37040044");
+    expect(result.repairHint).toMatchObject({ checkoutUrl: origin + "/checkout/pro", wiseUrl: origin + "/billing/wise" });
+  });
+
+  it("requires seller identification and never uses the buyer VAT ID", async () => {
+    const result = await map({ ...input, seller: { name: "Seller", vatId: "\u00a0" },
+      buyer: { ...input.buyer, vatId: "FR40303265045" } });
+    expect(result.validation.valid).toBe(false);
+    expect(result.repairHint.missingOrInvalidFields).toContainEqual(expect.objectContaining({
+      ruleId: "BR-CO-26", message: expect.stringContaining("country prefix"),
+    }));
+    expect(result.repairHint.wiseUrl).toBe(origin + "/billing/wise");
+  });
+
+  it("preserves explicit transfers without an account", async () => {
+    const result = await map({ ...input, payment: { meansCode: "30", iban: "---" } });
+    expect(result.invoice.payment.meansCode).toBe("30");
+    expect(result.validation.errors.map((e: any) => e.ruleId)).toContain("BR-61");
+    expect(result.repairHint.recommendedAction).toContain("payment.iban");
+  });
+
+  it("rejects unknown country prefixes even with a matching remainder", async () => {
+    const result = await map({ ...input, payment: { iban: "ZZ22370400440532013000" } });
+    expect(result.validation.errors.map((e: any) => e.ruleId)).toContain("BR-IBAN-MOD97");
+  });
+
+  it("does not convert flags into VAT IDs", async () => {
+    const result = await map({ ...input, seller: { name: "Seller", vat: true } });
+    expect(result.invoice.seller.vatId).toBeUndefined();
+    expect(result.validation.errors.map((e: any) => e.ruleId)).toContain("BR-CO-26");
+  });
+
+  it("keeps customer VAT out of seller identification in text", async () => {
+    const result = await map("Invoice #123\nSeller: Test\nCustomer VAT: FR40303265045\nAmount: 100");
+    expect(result.invoice.buyer.vatId).toBe("FR40303265045");
+    expect(result.validation.errors.map((e: any) => e.ruleId)).toContain("BR-CO-26");
+  });
+
+  it("retains an invalid IBAN from text for validation", async () => {
+    const result = await map("Invoice #123\nSeller: Test\nIBAN: de99-3704 0044 0532 0130 00\nAmount: 100");
+    expect(result.validation.errors.map((e: any) => e.ruleId)).toContain("BR-IBAN-MOD97");
+  });
+});

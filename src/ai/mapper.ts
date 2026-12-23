@@ -23,7 +23,6 @@ import {
 import {
   normalizeCountryCode,
   normalizeUnitCode,
-  validateIban,
 } from "../engine/codes";
 import { validateInvoice } from "../engine/validator";
 import { parseXmlToInvoice } from "../engine/xml-parser";
@@ -116,6 +115,31 @@ function firstNonBlank(...values: unknown[]): string {
   return "";
 }
 
+// Never replace an invalid explicit identifier with a more convenient alias.
+function identifier(...values: unknown[]): string {
+  for (const value of values) {
+    if (value == null || (typeof value === "string" && !value.trim())) continue;
+    if (typeof value === "string") return value;
+    if (typeof value === "object" && "value" in value && typeof value.value === "string") return value.value;
+    return ""; // Objects, arrays and flags are not identifiers.
+  }
+  return "";
+}
+
+function sellerVat(obj: Record<string, any>, seller: Record<string, any>): string {
+  return identifier(seller.vatId, seller.vat_id, seller.vatNumber, seller.vat_number,
+    seller.vat?.id, seller.vat?.number, seller.vat, seller.tax?.vatId, seller.tax?.vat_id,
+    obj.sellerVatId, obj.seller_vat_id, obj.seller_vat, obj.sellerVatNumber, obj.seller_vat_number);
+}
+
+function paymentIban(obj: Record<string, any>, seller: Record<string, any>): string {
+  const payment = obj.payment;
+  return identifier(payment?.iban, payment?.IBAN, payment?.bankAccount?.iban, payment?.bank_account?.iban,
+    payment?.bank?.iban, payment?.account?.iban, payment?.accountIban, payment?.account_iban,
+    obj.iban, obj.IBAN, obj.paymentIban, obj.payment_iban, obj.bankAccount?.iban, obj.bank_account?.iban,
+    seller.iban, seller.bankAccount?.iban, seller.bank_account?.iban, seller.bank?.iban, obj.seller_iban);
+}
+
 function partyName(source: Record<string, any>, keys: string[], role: "seller" | "buyer"): string {
   for (const key of keys) {
     const name = extractPartyName(source[key], role);
@@ -141,6 +165,8 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     const first = obj.account_tax_ids[0];
     sellerVatId = typeof first === "string" ? first : first?.value;
   }
+
+  sellerVatId = identifier(sellerVatId, sellerVat(obj, obj.seller ?? obj.merchant ?? {}));
 
   let buyerVatId: string | undefined = obj.customer_vat_id ?? obj.metadata?.buyer_vat_id;
   if (!buyerVatId && Array.isArray(obj.customer_tax_ids) && obj.customer_tax_ids[0]) {
@@ -201,7 +227,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     });
   }
 
-  const iban = obj.payment_settings?.iban ?? obj.metadata?.iban ?? obj.seller_iban;
+  const iban = identifier(obj.payment_settings?.iban, obj.metadata?.iban, paymentIban(obj, obj.seller ?? obj.merchant ?? {}));
   const prepaidCents = Number(obj.amount_paid ?? 0) || 0;
 
   const base: EN16931Invoice = {
@@ -218,7 +244,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     seller: {
       name: firstNonBlank(obj.account_name, obj.seller_name, obj.merchant_name) ||
         partyName(obj, sellerKeys, "seller"),
-      ...(sellerVatId ? { vatId: String(sellerVatId).replace(/\s+/g, "").toUpperCase() } : {}),
+      ...(sellerVatId ? { vatId: sellerVatId } : {}),
       ...(obj.metadata?.seller_siret
         ? { legalRegistrationId: String(obj.metadata.seller_siret), legalRegistrationScheme: "0002" }
         : {}),
@@ -265,7 +291,7 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     payment: {
       meansCode: iban ? "58" : "48",
       paymentTerms: obj.due_date ? `Due by ${toIsoDate(obj.due_date)}` : "Net 30 days",
-      ...(iban ? { iban: String(iban).replace(/\s+/g, "").toUpperCase() } : {}),
+      ...(iban ? { iban } : {}),
       ...(obj.metadata?.bic ? { bic: String(obj.metadata.bic).toUpperCase() } : {}),
     },
     lines,
@@ -343,7 +369,8 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     }
   }
 
-  const iban = sellerObj.iban ?? obj.payment_details?.iban;
+  const iban = identifier(sellerObj.iban, obj.payment_details?.iban, paymentIban(obj, sellerObj));
+  const vatId = sellerVat(obj, sellerObj);
   const noteAttrs: Record<string, string> = {};
   for (const attr of Array.isArray(obj.note_attributes) ? obj.note_attributes : []) {
     if (attr?.name) noteAttrs[String(attr.name).toLowerCase()] = String(attr.value ?? "");
@@ -377,9 +404,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     seller: {
       name: firstNonBlank(sellerObj.legal_name) ||
         partyName(obj, ["shop", "seller", "vendor_details", ...sellerKeys], "seller"),
-      ...(sellerObj.vat_id
-        ? { vatId: String(sellerObj.vat_id).replace(/\s+/g, "").toUpperCase() }
-        : {}),
+      ...(vatId ? { vatId } : {}),
       ...(sellerObj.registration_id
         ? { legalRegistrationId: String(sellerObj.registration_id) }
         : {}),
@@ -416,7 +441,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     payment: {
       meansCode: iban ? "58" : "48",
       paymentTerms: String(obj.payment_terms?.payment_terms_name ?? "Net 30 days"),
-      ...(iban ? { iban: String(iban).replace(/\s+/g, "").toUpperCase() } : {}),
+      ...(iban ? { iban } : {}),
     },
     lines,
     ...(allowancesCharges.length ? { allowancesCharges } : {}),
@@ -503,9 +528,10 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
     };
   });
 
-  const iban = obj.payment?.iban ?? obj.iban ?? sellerSrc.iban;
+  const iban = paymentIban(obj, sellerSrc);
+  const vatId = sellerVat(obj, sellerSrc);
   const meansCode = String(
-    obj.payment?.meansCode ?? obj.payment?.means_code ?? obj.paymentMeansCode ?? (iban ? "58" : "30")
+    obj.payment?.meansCode ?? obj.payment?.means_code ?? obj.paymentMeansCode ?? (iban ? "58" : "48")
   ).trim();
   const rawCurrency = obj.currencyCode ?? obj.currency_code ?? obj.currency;
   const resolvedCurrency =
@@ -549,13 +575,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
               : {}),
           }
         : {}),
-      ...(sellerSrc.vatId ?? sellerSrc.vat_id ?? obj.sellerVatId ?? obj.seller_vat_id ?? obj.seller_vat
-        ? {
-            vatId: String(sellerSrc.vatId ?? sellerSrc.vat_id ?? obj.sellerVatId ?? obj.seller_vat_id ?? obj.seller_vat)
-              .replace(/\s+/g, "")
-              .toUpperCase(),
-          }
-        : {}),
+      ...(vatId ? { vatId } : {}),
       ...(sellerSrc.taxRegistrationId ? { taxRegistrationId: String(sellerSrc.taxRegistrationId) } : {}),
       ...(sellerSrc.endpointId ?? sellerSrc.email
         ? {
@@ -648,7 +668,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
       ...(obj.payment?.remittanceInformation
         ? { remittanceInformation: String(obj.payment.remittanceInformation) }
         : {}),
-      ...(iban ? { iban: String(iban).replace(/\s+/g, "").toUpperCase() } : {}),
+      ...(iban ? { iban } : {}),
       ...(obj.payment?.accountName ? { accountName: String(obj.payment.accountName) } : {}),
       ...(obj.payment?.bic ?? obj.bic ? { bic: String(obj.payment?.bic ?? obj.bic).toUpperCase() } : {}),
     },
@@ -760,7 +780,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
     seller: {
       name: partyName(first, sellerHeaders, "seller"),
       ...(first.seller_vat || first.seller_vat_id
-        ? { vatId: (first.seller_vat || first.seller_vat_id).replace(/\s+/g, "").toUpperCase() }
+        ? { vatId: first.seller_vat || first.seller_vat_id }
         : {}),
       address: {
         ...(first.seller_street ? { line1: first.seller_street } : {}),
@@ -784,7 +804,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
     payment: {
       meansCode: iban ? "58" : "48",
       paymentTerms: "Net 30 days",
-      ...(iban ? { iban: iban.replace(/\s+/g, "").toUpperCase() } : {}),
+      ...(iban ? { iban } : {}),
     },
     lines,
     taxBreakdown: [],
@@ -813,12 +833,12 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
       : "";
   const dateMatch = /(\d{4}-\d{2}-\d{2}|\d{2}[./]\d{2}[./]\d{4})/.exec(text);
   const ccyMatch = /\b(EUR|USD|GBP|CHF|SEK|PLN|NOK|DKK)\b/i.exec(text);
-  const vatMatches = Array.from(
-    text.matchAll(/\b((?:FR|DE|NL|BE|ES|IT|AT|PL|PT|IE|SE|LU)[A-Z0-9]{8,12})\b/gi)
-  ).map((m) => m[1].toUpperCase());
-  const ibanMatch = /\b([A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,4})?)\b/.exec(text);
-  const ibanCandidate = ibanMatch ? ibanMatch[1].replace(/\s+/g, "").toUpperCase() : undefined;
-  const validIban = ibanCandidate && validateIban(ibanCandidate).valid ? ibanCandidate : undefined;
+  // A lone VAT number may belong to the customer. Require an explicit party label.
+  const sellerVatId = /\b(?:seller|supplier|vendor)[ \t]+vat(?:[ \t]+(?:id|number))?[ \t]*[:=][ \t]*([^\r\n,;]*)/i.exec(text)?.[1].trim();
+  const buyerVatId = /\b(?:buyer|customer|client)[ \t]+vat(?:[ \t]+(?:id|number))?[ \t]*[:=][ \t]*([^\r\n,;]*)/i.exec(text)?.[1].trim();
+  const ibanMatch = /\bIBAN\b[ \t]*[:=]?[ \t]*([^\r\n,;]+)/i.exec(text)
+    ?? /\b([A-Z]{2}\d{2}(?:[ \t\u00a0-]?[A-Z0-9]{4}){3,7}(?:[ \t\u00a0-]?[A-Z0-9]{1,4})?)\b/i.exec(text);
+  const iban = ibanMatch?.[1];
 
   // Keep empty labels from consuming the next line or another party's name.
   const parties: Record<string, string> = Object.create(null);
@@ -868,8 +888,8 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
     });
   }
 
-  const sellerCC = vatMatches[0] ? vatMatches[0].slice(0, 2) : "";
-  const buyerCC = vatMatches[1] ? vatMatches[1].slice(0, 2) : "";
+  const sellerCC = sellerVatId ? sellerVatId.slice(0, 2).toUpperCase() : "";
+  const buyerCC = buyerVatId ? buyerVatId.slice(0, 2).toUpperCase() : "";
 
   return recalculateInvoiceTotals({
     profile,
@@ -879,18 +899,18 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
     currencyCode: ccyMatch ? ccyMatch[1].toUpperCase() : "EUR",
     seller: {
       name: partyName(parties, sellerHeaders, "seller"),
-      ...(vatMatches[0] ? { vatId: vatMatches[0] } : {}),
+      ...(sellerVatId ? { vatId: sellerVatId } : {}),
       address: { countryCode: sellerCC },
     },
     buyer: {
       name: partyName(parties, buyerHeaders, "buyer"),
-      ...(vatMatches[1] ? { vatId: vatMatches[1] } : {}),
+      ...(buyerVatId ? { vatId: buyerVatId } : {}),
       address: { countryCode: buyerCC },
     },
     payment: {
-      meansCode: validIban ? "58" : "48",
+      meansCode: iban ? "58" : "48",
       paymentTerms: "Net 30 days",
-      ...(validIban ? { iban: validIban } : {}),
+      ...(iban ? { iban } : {}),
     },
     lines,
     taxBreakdown: [],
@@ -994,9 +1014,6 @@ export function applyDeterministicSelfRepair(
   if (next.buyer?.address) {
     next.buyer.address.countryCode = normalizeCountryCode(next.buyer.address.countryCode);
   }
-  if (next.seller?.vatId) {
-    next.seller.vatId = next.seller.vatId.replace(/[\s.-]+/g, "").toUpperCase();
-  }
   if (next.buyer?.vatId) {
     next.buyer.vatId = next.buyer.vatId.replace(/[\s.-]+/g, "").toUpperCase();
   }
@@ -1022,16 +1039,6 @@ export function applyDeterministicSelfRepair(
 
   if (!next.payment) {
     next.payment = { meansCode: "48", paymentTerms: "Net 30 days" };
-  }
-  if (next.payment.iban) {
-    next.payment.iban = next.payment.iban.replace(/[\s-]+/g, "").toUpperCase();
-  }
-  if (
-    (next.payment.meansCode === "58" || next.payment.meansCode === "30") &&
-    !next.payment.iban
-  ) {
-    // Do not claim SEPA credit transfer without an IBAN; switch to instrument 48 / 1 unless user supplies IBAN
-    next.payment.meansCode = "48";
   }
   if (!next.dueDate && !next.payment.paymentTerms?.trim()) {
     next.payment.paymentTerms = "Net 30 days";
@@ -1201,7 +1208,12 @@ export async function mapMessyInputToEn16931(
       if (aiRes.parsed) {
         usedWorkersAi = true;
         candidate = mapGenericErpJson(aiRes.parsed, profile);
-        candidate.invoiceNumber = mapPlainTextHeuristic(rawString, profile).invoiceNumber;
+        const source = mapPlainTextHeuristic(rawString, profile);
+        candidate.invoiceNumber = source.invoiceNumber;
+        candidate.seller.vatId = source.seller.vatId;
+        candidate.seller.legalRegistrationId = source.seller.legalRegistrationId;
+        candidate.seller.taxRegistrationId = source.seller.taxRegistrationId;
+        candidate.payment.iban = source.payment.iban;
       } else {
         candidate = mapPlainTextHeuristic(rawString, profile);
       }
@@ -1211,6 +1223,10 @@ export async function mapMessyInputToEn16931(
   }
 
   if (options.profile) candidate.profile = options.profile;
+
+  // Normalize before the first validation, including drafts that never need a repair turn.
+  if (candidate.seller.vatId) candidate.seller.vatId = candidate.seller.vatId.replace(/[\s-]+/g, "").toUpperCase();
+  if (candidate.payment.iban) candidate.payment.iban = candidate.payment.iban.replace(/[\s-]+/g, "").toUpperCase();
 
   // Verifier Turn 1
   let report = validateInvoice(candidate, { profile: candidate.profile ?? profile });
@@ -1271,9 +1287,6 @@ export async function mapMessyInputToEn16931(
         candidate.profile ?? profile
       );
       // Merge only non-empty extracted fields from AI into candidate so we never lose already-valid fields
-      if (!candidate.seller.vatId && aiCandidate.seller.vatId) {
-        candidate.seller.vatId = aiCandidate.seller.vatId;
-      }
       if (!candidate.buyerReference && aiCandidate.buyerReference) {
         candidate.buyerReference = aiCandidate.buyerReference;
       }

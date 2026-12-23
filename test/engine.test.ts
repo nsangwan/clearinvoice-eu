@@ -450,7 +450,7 @@ describe("Messy Input Auto-Mapper & Plain-English Steering Engine", () => {
       currencyCode: "eur",
       seller: { name: "Alpha SARL", vatId: "FR40303265045", address: { countryCode: "France" } },
       buyer: { name: "Beta GmbH", address: { countryCode: "Germany" } },
-      payment: { meansCode: "58" }, // missing IBAN initially -> Turn 2 changes meansCode to 48 and leaves IBAN empty
+      payment: { meansCode: "58" },
       lines: [
         { id: "1", name: "Audit", quantity: 3, unitCode: "HUR", unitPrice: 100, lineNetAmount: 299.99, taxCategory: "S", taxPercent: 20 },
       ],
@@ -461,9 +461,10 @@ describe("Messy Input Auto-Mapper & Plain-English Steering Engine", () => {
     const res = await mapMessyInputToEn16931(dirtyErp, { profile: "EN16931", allowAi: false });
     expect(res.turnsExecuted).toBe(2);
     expect(res.verificationTurns[0].valid).toBe(false);
-    expect(res.verificationTurns[1].valid).toBe(true);
+    expect(res.verificationTurns[1].valid).toBe(false);
     expect(res.invoice.totals.taxInclusiveAmount).toBe(360);
-    // Missing IBAN stays empty and triggers an advisory
+    expect(res.invoice.payment.meansCode).toBe("58");
+    expect(res.validation.errors.map(e => e.ruleId)).toEqual(["BR-61"]);
     expect(res.invoice.payment.iban).toBeUndefined();
     expect(res.humanInputGaps.some((g) => g.fieldPath === "payment.iban")).toBe(true);
   });

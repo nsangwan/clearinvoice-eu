@@ -814,20 +814,13 @@ export function validateInvoice(
     if (ibanCheck.valid) {
       recordPass("BR-IBAN-MOD97");
     } else {
-      const suggestedIban =
-        ibanCheck.expectedCheckDigits && ibanCheck.countryCode && ibanCheck.normalized.length >= 5
-          ? `${ibanCheck.countryCode}${ibanCheck.expectedCheckDigits}${ibanCheck.normalized.slice(4)}`
-          : undefined;
       recordError({
         ruleId: "BR-IBAN-MOD97",
         btCode: "BT-84",
         fieldPath: "payment.iban",
         actualValue: rawIban,
-        ...(suggestedIban ? { expectedValue: suggestedIban } : {}),
         message: `Payment IBAN (BT-84) failed ISO 13616 validation: ${ibanCheck.reason}`,
-        fixSuggestion: suggestedIban
-          ? `Verify the account number with the beneficiary bank; for this BBAN, Mod-97 check digits yield '${suggestedIban}'.`
-          : "Provide a valid ISO 13616 IBAN with matching country length and Mod-97 check digits.",
+        fixSuggestion: "Confirm the full IBAN with the beneficiary bank, including country, length and Mod-97 check digits.",
       });
     }
   } else {

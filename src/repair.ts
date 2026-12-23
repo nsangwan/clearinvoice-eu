@@ -1,5 +1,5 @@
 import type { ValidationIssue } from "./engine";
-import { PRO_URL } from "./checkout";
+import { PRO_URL, WISE_URL } from "./checkout";
 import registry from "../server.json";
 
 export const SETUP_URL = `${registry.websiteUrl}/setup`;
@@ -24,6 +24,17 @@ export function repairHint(
   recommendedAction: string,
   minimalValidExample?: Record<string, unknown>
 ) {
+  const guidance = new Map<string, string>();
+  for (const { ruleId, btCode } of errors) {
+    if (ruleId === "BR-IBAN-MOD97" || ruleId === "BR-61") {
+      guidance.set(btCode, "Check " + root + ".payment.iban (BT-84) with the bank. Use one two-letter country prefix, two check digits and the domestic account number. Verify the country-specific length and Mod-97 checksum. Never guess check digits.");
+    }
+    if (ruleId === "BR-CO-26" || (ruleId === "BR-CO-09" && btCode === "BT-31")) {
+      guidance.set(btCode, "Enter the registered " + root + ".seller.vatId (BT-31) with one two-letter country prefix (including EL or XI where applicable) followed by 2–13 letters or digits, e.g. DE123456789. Check for a missing or repeated prefix." +
+        (ruleId === "BR-CO-26" ? " If applicable, supply the seller’s legal registration ID (BT-30) or tax registration ID (BT-32)." : ""));
+    }
+  }
+  for (const message of guidance.values()) recommendedAction += " " + message;
   const missingOrInvalidFields = [];
   const seen = new Set<string>();
   for (const { ruleId, btCode, fieldPath } of errors) {
@@ -31,7 +42,7 @@ export function repairHint(
     if (seen.has(key)) continue;
     seen.add(key);
     const path = `${root}.${fieldPath}`;
-    missingOrInvalidFields.push({ ruleId, btCode, fieldPath: path, message: `Check ${path} (${btCode}).` });
+    missingOrInvalidFields.push({ ruleId, btCode, fieldPath: path, message: guidance.get(btCode) ?? `Check ${path} (${btCode}).` });
     if (missingOrInvalidFields.length === 5) break;
   }
   const identity = !errors.length || errors.some(e => e.ruleId === "BR-02" || e.ruleId === "BR-06");
@@ -50,6 +61,7 @@ export function repairHint(
     recommendedAction,
     ...(identity && minimalValidExample ? { minimalValidExample } : {}),
     checkoutUrl: PRO_URL,
+    wiseUrl: WISE_URL,
     setupUrl: SETUP_URL,
     wiseInvoiceRequest,
   };

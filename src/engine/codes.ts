@@ -86,7 +86,7 @@ export function validateIban(rawIban: string): IbanValidationResult {
       reason: `IBAN for country ${countryCode} must be exactly ${expectedLength} characters (received ${normalized.length}).`,
     };
   }
-  if (!expectedLength && (normalized.length < 15 || normalized.length > 34)) {
+  if (!expectedLength && (!ISO_3166_COUNTRIES.has(countryCode) || normalized.length < 15 || normalized.length > 34)) {
     return {
       valid: false,
       normalized,
@@ -100,14 +100,14 @@ export function validateIban(rawIban: string): IbanValidationResult {
   const expectedCheckDigits = String(98 - checkBaseRemainder).padStart(2, "0");
 
   const remainder = computeMod97(`${bban}${normalized.slice(0, 4)}`);
-  if (remainder !== 1) {
+  if (remainder !== 1 || normalized.slice(2, 4) !== expectedCheckDigits) {
     return {
       valid: false,
       normalized,
       countryCode,
       expectedLength,
       expectedCheckDigits,
-      reason: `ISO 13616 Mod-97 checksum failed (remainder ${remainder} !== 1). Expected check digits '${expectedCheckDigits}' for this BBAN.`,
+      reason: `ISO 13616 Mod-97 checksum failed. Verify the entire IBAN with the beneficiary bank.`,
     };
   }
 
@@ -446,6 +446,7 @@ export function isValidVatIdFormat(vatId: string): boolean {
   // ISO 3166-1 alpha-2 prefix (or EL for Greece / XI for Northern Ireland) + 2..13 alphanumeric chars
   if (!/^(?:[A-Z]{2})[A-Z0-9]{2,13}$/.test(clean)) return false;
   const prefix = clean.slice(0, 2);
+  if (clean.startsWith(prefix, 2)) return false;
   return prefix === "EL" || prefix === "XI" || ISO_3166_COUNTRIES.has(prefix);
 }
 
