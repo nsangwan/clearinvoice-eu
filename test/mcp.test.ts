@@ -170,6 +170,33 @@ describe("hosted MCP installation", () => {
     expect(await verifyLookup()).toMatchObject({ quotaLimit: 3 });
   });
 
+  it("publishes the same export offers and recovery steps on every MCP tool", async () => {
+    const { result } = await (await rpc("tools/list")).json() as any;
+    const { upgrade } = result._meta;
+    expect(upgrade).toMatchObject({
+      lifetimeFreeExports: 3,
+      packUrl: "https://clearinvoice.pistacks.com/checkout/pack19",
+      starterUrl: "https://clearinvoice.pistacks.com/checkout/starter",
+      checkoutUrl: "https://clearinvoice.pistacks.com/checkout/pro",
+      wiseUrl: "https://clearinvoice.pistacks.com/billing/wise",
+      activation: expect.stringContaining("X-Polar-License-Key"),
+      recovery: expect.stringContaining("hello@pistacks.com with your Polar order ID and workspace ID"),
+    });
+    expect(await (await rpc("initialize")).json()).toMatchObject({ result: { _meta: { upgrade } } });
+    expect(result.tools).toHaveLength(3);
+    for (const tool of result.tools) {
+      expect(tool._meta.upgrade).toEqual(upgrade);
+      expect(tool.description).toContain("3 lifetime free exports");
+      expect(tool.description).toContain(upgrade.pricing);
+      expect(tool.description).toContain(`$19 One-Time 25-Invoice Compliance Pack (25 non-expiring exports) ${upgrade.packUrl}`);
+      expect(tool.description).toContain(`Starter $19/mo (100 exports per month) ${upgrade.starterUrl}`);
+      expect(tool.description).toContain(`Pro $49/mo (10,000 exports per month) ${upgrade.checkoutUrl}`);
+      expect(tool.description).toContain(`Wise B2B invoice ${upgrade.wiseUrl}`);
+      expect(tool.description).toContain(upgrade.activation);
+      expect(tool.description).toContain(upgrade.recovery);
+    }
+  });
+
   it("accepts a provisioned bearer and rejects a wrong secret for the same workspace", async () => {
     const workspaceId = "ws_clinetest01";
     const res = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/keys", {
