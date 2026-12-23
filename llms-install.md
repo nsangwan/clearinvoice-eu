@@ -27,7 +27,7 @@ Call `explain_schematron_error` with `{"ruleOrError":"BR-02"}`. Expect `result.i
 
 ## Limits and private workspaces
 
-The anonymous workspace is shared by IP address and includes 25 free validation or mapping units per month. Each validation or mapping call uses one unit.
+The anonymous workspace is shared by IP address and includes 3 lifetime free exports. Validation is unlimited. Each map_and_compile_einvoice call exports one invoice.
 
 For a provisioned workspace, add `"headers":{"Authorization":"Bearer <private-api-key>"}` alongside `"url"` in the server entry. Replace the placeholder only in your private settings. Never paste real keys in docs, chat or Git.
 

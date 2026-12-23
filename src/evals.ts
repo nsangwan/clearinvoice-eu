@@ -6,10 +6,14 @@ const feedback = z.object({
   email: z.string().trim().max(254).email(),
   targetPrice: z.string().trim().max(120).default(""),
   note: z.string().trim().max(1000).default(""),
-  plan: z.literal("pro").default("pro"),
-});
+  plan: z.enum(["pack19", "starter", "pro"]).default("pro"),
+}).or(z.object({
+  reason: z.enum(["Too expensive", "Need one-time pack", "Missing format"]),
+}).transform(({ reason }) => ({
+  email: "anonymous@checkout.invalid", note: reason, plan: "checkout-canceled", targetPrice: "",
+})));
 
-export async function priceFeedback(request: Request): Promise<Response> {
+export async function priceFeedback(request: Request, env: Env): Promise<Response> {
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
   if (!/^application\/json(?:;|$)/i.test(request.headers.get("content-type") ?? "")) {
     return Response.json({ ok: false }, { status: 415 });
@@ -17,9 +21,10 @@ export async function priceFeedback(request: Request): Promise<Response> {
   if (Number(request.headers.get("content-length")) > 8192) return Response.json({ ok: false }, { status: 413 });
   const parsed = feedback.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ ok: false }, { status: 400 });
+  if (!env.OPS_EVAL_INGEST_TOKEN) return Response.json({ ok: false }, { status: 503 });
   try {
     const response = await fetch(base + "price-feedback", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OPS_EVAL_INGEST_TOKEN}` },
       body: JSON.stringify({ app: OPS_APP, ...parsed.data, timestamp: new Date().toISOString() }),
       signal: AbortSignal.timeout(5000), redirect: "error",
     });

@@ -254,7 +254,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(manifest.version).toBe("1.0.3");
       expect(manifest.transport.type).toBe("streamable-http");
       expect(manifest.transport.url).toBe("https://clearinvoice.pistacks.com/mcp");
-      expect(manifest.authentication.freeTier.monthlyQuota).toBe(25);
+      expect(manifest.authentication.freeTier.lifetimeExports).toBe(3);
       expect(manifest.authentication.proTier.priceMonthlyUsd).toBe(49);
       expect(manifest.authentication.proTier.checkoutUrl).toBe(PRO_URL);
       expect(manifest.authentication.proTier.setupUrl).toBe("https://clearinvoice.pistacks.com/setup");
@@ -288,7 +288,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
     });
     expect(card.capabilities).toEqual({ tools: { listChanged: false } });
     expect(card.pricing).toMatchObject({
-      freeTier: { monthlyQuota: 25, priceUsd: 0, signupRequired: false },
+      freeTier: { lifetimeExports: 3, priceUsd: 0, signupRequired: false },
       proTier: {
         name: "ClearInvoice EU Pro",
         monthlyQuota: 10000,

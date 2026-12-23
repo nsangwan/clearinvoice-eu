@@ -64,7 +64,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     expect(createRes.status).toBe(201);
     const created = (await createRes.json()) as any;
     expect(created.apiKey).toMatch(/^ci_live_ws_persist001_[0-9a-f]{40}$/);
-    expect(created.snapshot.quotaLimit).toBe(25);
+    expect(created.snapshot.quotaLimit).toBe(3);
 
     const stub = env.BILLING_LEDGER.getByName("ws_persist001");
     // Inspect underlying SQLite storage directly per Durable Objects testing best practices
@@ -85,7 +85,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     expect(quotaRes.status).toBe(200);
     const quotaJson = (await quotaRes.json()) as any;
     expect(quotaJson.quota.workspaceId).toBe("ws_persist001");
-    expect(quotaJson.quota.quotaRemaining).toBe(25);
+    expect(quotaJson.quota.quotaRemaining).toBe(3);
   });
 
   it("33. rejects malformed or wrong Bearer API keys with 401 Unauthorized", async () => {
@@ -163,7 +163,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     expect(draft.headers.get("X-Invoice-Valid")).toBe("false");
   });
 
-  it("36. enforces 25-request free quota with HTTP 402 x402 payload, then unlocks via HMAC-verified Polar.sh webhook", async () => {
+  it("36. enforces 3-export lifetime quota with HTTP 402 x402 payload, then unlocks via HMAC-verified Polar.sh webhook", async () => {
     const keyRes = await exports.default.fetch("https://clearinvoice.example/api/v1/keys", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -171,31 +171,32 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     });
     const { apiKey } = (await keyRes.json()) as any;
 
-    // Fast-forward quota_used to 25 inside SQLite DO
     const stub = env.BILLING_LEDGER.getByName("ws_quota402aa");
-    await runInDurableObject(stub, (_instance, state) => {
-      state.storage.sql.exec(
-        "UPDATE workspace_state SET quota_used = 25 WHERE workspace_id = 'ws_quota402aa'"
-      );
+    const post = (route: string, body: object) => exports.default.fetch("https://clearinvoice.example/api/v1/" + route, {
+      method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
     });
-
-    // 26th call must return HTTP 402 Payment Required with x402 upgrade URLs
-    const gated = await exports.default.fetch("https://clearinvoice.example/api/v1/map", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ input: SAMPLE_SHOPIFY_B2B_ORDER_JSON }),
+    const { invoice } = await (await post("map", { input: SAMPLE_STRIPE_INVOICE_JSON })).json() as any;
+    const exportBody = { invoice: { ...invoice, invoiceNumber: "REAL-35" }, format: "ubl", isSample: true };
+    for (let i = 0; i < 3; i++) expect((await post("compile", exportBody)).status).toBe(200);
+    await runInDurableObject(stub, (_, state) => {
+      state.storage.sql.exec("UPDATE workspace_state SET period_month = '2020-01'");
     });
+    await evictDurableObject(stub);
+    expect((await post("validate", { invoice })).status).toBe(200);
+    const preview = await post("compile", { ...exportBody, preview: true });
+    expect(preview.status).toBe(200);
+    expect(await preview.text()).toMatch(/…$/);
+    expect((await post("compile", { invoice, format: "ubl", isSample: true })).status).toBe(200);
+    const gated = await post("compile", exportBody);
     expect(gated.status).toBe(402);
     const gatedJson = (await gated.json()) as any;
     expect(gatedJson.code).toBe("FREE_QUOTA_EXHAUSTED");
     expect(gatedJson.x402).toMatchObject({
-      x402Version: 1, currency: "USD", plans: [{ priceUsdMonthly: 49, includedInvoicesMonthly: 10000 }],
+      x402Version: 1, currency: "USD", plans: [{ priceUsd: 19, includedInvoices: 25 }, { priceUsdMonthly: 19 }, { priceUsdMonthly: 49, includedInvoicesMonthly: 10000 }],
     });
     const query = "?workspace_id=ws_quota402aa";
-    expect(gatedJson.x402.plans[0].checkoutUrls).toEqual({
+    expect(gatedJson.x402.plans[2].checkoutUrls).toEqual({
       polar: PRO_URL + query, dodo: DODO_URL + query, wise: WISE_URL,
     });
     expect(gatedJson._meta.upgrade).toMatchObject({ checkoutUrl: PRO_URL + query, wiseUrl: WISE_URL });
@@ -304,7 +305,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     });
     const paidResult = (await paid.json() as any).result;
     expect(paidResult.structuredContent.quota).toMatchObject({
-      plan: "pro", quotaUsed: 27, quotaLimit: 10000, workspaceId: "ws_quota402aa",
+      plan: "pro", quotaUsed: 1, quotaLimit: 10000, workspaceId: "ws_quota402aa",
     });
     expect(paidResult._meta?.upgrade).toBeUndefined();
 
@@ -512,7 +513,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     for (const { result } of [compileRpc, valRpc, expRpc]) {
       const { proUpgrade, quota } = result.structuredContent;
       expect(result._meta.upgrade).toMatchObject({
-        checkoutUrl: PRO_URL, freeQuotaMonthly: 25,
+        checkoutUrl: PRO_URL, lifetimeFreeExports: 3,
         remainingFreeQuota: quota?.quotaRemaining ?? expect.any(Number),
         wiseInvoiceRequest: { method: "POST", url: "https://clearinvoice.pistacks.com/api/v1/lead" },
       });
@@ -1258,13 +1259,13 @@ it("does not consume quota or return 402 for verified built-in samples, while st
   });
   expect(sampleRes1.status).toBe(200);
   const sampleData1 = (await sampleRes1.json()) as any;
-  expect(sampleData1.quota.quotaRemaining).toBe(25);
+  expect(sampleData1.quota.quotaRemaining).toBe(3);
   expect(sampleData1.usedWorkersAi).toBe(false);
 
-  // Exhaust all 25 own-data compiles on the workspace
+  // Exhaust all 3 own-data exports on the workspace
   const stub = env.BILLING_LEDGER.getByName("ws_sample001a");
   await runInDurableObject(stub, (_instance, state) => {
-    state.storage.sql.exec("UPDATE workspace_state SET quota_used = 25 WHERE workspace_id = 'ws_sample001a'");
+    state.storage.kv.put("freeExports", 3);
   });
 
   // Built-in sample preview must STILL succeed (200 OK) with 0 remaining quota
@@ -1280,7 +1281,7 @@ it("does not consume quota or return 402 for verified built-in samples, while st
   });
   expect(sampleAfterExhaust.status).toBe(200);
 
-  // Spoofed isSample:true on a non-sample custom payload MUST still be gated with 402
+  // Mapping remains free even after exhaustion.
   const spoofed = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/map", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
@@ -1290,7 +1291,7 @@ it("does not consume quota or return 402 for verified built-in samples, while st
       profile: "FACTUR-X",
     }),
   });
-  expect(spoofed.status).toBe(402);
+  expect(spoofed.status).toBe(200);
 });
 
 describe("Polar webhook boundaries", () => {
@@ -1434,7 +1435,7 @@ describe("Polar webhook boundaries", () => {
   });
 });
 
-it("keeps each browser's monthly quota across visits on a shared IP", async () => {
+it("shares lifetime free exports across fresh browser cookies on the same IP", async () => {
   const origin = "https://clearinvoice.example";
   const visit = async () => (await exports.default.fetch(origin + "/")).headers.get("Set-Cookie")!.split(";")[0];
   const first = await visit();
@@ -1443,16 +1444,113 @@ it("keeps each browser's monthly quota across visits on a shared IP", async () =
   const balance = async (cookie: string) => (await exports.default.fetch(origin + "/api/v1/quota", {
     headers: { cookie },
   })).json();
-  expect(await balance(first)).toMatchObject({ quota: { quotaRemaining: 25 } });
+  expect(await balance(first)).toMatchObject({ quota: { quotaRemaining: 3 } });
   for (const input of [SAMPLE_BROKEN_XRECHNUNG_XML, SAMPLE_STRIPE_INVOICE_JSON]) {
     const sample = typeof input === "string";
     const result = await exports.default.fetch(origin + "/api/v1/map", {
       method: "POST", headers: { cookie: first, "Content-Type": "application/json" },
       body: JSON.stringify({ input, isSample: sample, autoRepairXmlMath: false }),
     });
-    expect(await result.json()).toMatchObject({ quota: { quotaRemaining: sample ? 25 : 24 } });
+    expect(await result.json()).toMatchObject({ quota: { quotaRemaining: 3 } });
   }
   expect((await exports.default.fetch(origin + "/", { headers: { cookie: first } })).headers.has("Set-Cookie")).toBe(false);
-  expect(await balance(first)).toMatchObject({ quota: { quotaRemaining: 24 } });
-  expect(await balance(second)).toMatchObject({ quota: { quotaRemaining: 25 } });
+  expect(await balance(first)).toMatchObject({ quota: { quotaRemaining: 3 } });
+  const mapped = await exports.default.fetch(origin + "/api/v1/map", {
+    method: "POST", headers: { cookie: first }, body: JSON.stringify({ input: SAMPLE_STRIPE_INVOICE_JSON }),
+  });
+  const { invoice } = await mapped.json() as any;
+  expect((await exports.default.fetch(origin + "/api/v1/compile", {
+    method: "POST", headers: { cookie: first }, body: JSON.stringify({ invoice, format: "ubl" }),
+  })).status).toBe(200);
+  expect(await balance(second)).toMatchObject({ quota: { quotaRemaining: 2 } });
+});
+
+describe("Polar export purchases", () => {
+  const origin = "https://clearinvoice.pistacks.com";
+  const bindings = {
+    ...env, POLAR_WEBHOOK_SECRET: "fixture-only",
+    POLAR_PACK_PRODUCT_ID: "pack-product", POLAR_STARTER_PRODUCT_ID: "starter-product",
+    POLAR_PACK_CHECKOUT_URL: "https://buy.polar.sh/pack", POLAR_STARTER_CHECKOUT_URL: "https://buy.polar.sh/starter",
+  };
+  const request = (path: string, init?: RequestInit) => worker.fetch(new Request(origin + path, init),
+    bindings, { waitUntil() {} } as unknown as ExecutionContext);
+  async function deliver(type: string, data: object, timestamp?: string) {
+    const id = crypto.randomUUID();
+    const ts = String(Math.floor(Date.now() / 1000));
+    const body = JSON.stringify({ type, data, timestamp });
+    const res = await request("/api/webhooks/polar", { method: "POST", body, headers: {
+      "webhook-id": id, "webhook-timestamp": ts,
+      "webhook-signature": await signStandardWebhook(bindings.POLAR_WEBHOOK_SECRET, id, ts, body),
+    } });
+    expect(res.status).toBe(200);
+    return await res.json() as any;
+  }
+  it.each(["pack19", "starter", "pro"])("binds /checkout/%s to the buying browser", async plan => {
+    const res = await request("/checkout/" + plan);
+    expect(res.status).toBe(307);
+    const url = new URL(res.headers.get("Location")!);
+    expect(url.origin).toBe("https://buy.polar.sh");
+    const reference_id = url.searchParams.get("reference_id");
+    expect(reference_id).toMatch(/^ws_anon_/);
+    const cookie = res.headers.get("Set-Cookie")!.split(";")[0];
+    const product_id = plan === "pack19" ? "pack-product" : plan === "starter" ? "starter-product" : "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
+    await deliver(plan === "pack19" ? "order.paid" : "subscription.active", {
+      id: crypto.randomUUID(), product_id, metadata: { reference_id, plan: "enterprise" },
+    });
+    const result = await request("/api/v1/quota", { headers: { cookie } });
+    expect((await result.json() as any).quota).toMatchObject({
+      workspaceId: reference_id, quotaRemaining: plan === "pack19" ? 25 : plan === "starter" ? 100 : 10000,
+    });
+  });
+  it("spends exactly 25 credits under concurrent authenticated requests and tombstones refunds", async () => {
+    const workspaceId = "ws_packrace01";
+    const ledger = env.BILLING_LEDGER.getByName(workspaceId);
+    const session = await ledger.provisionApiKey(workspaceId);
+    const spend = () => ledger.verifyAndConsume({ workspaceId, rawApiKey: session!.apiKey, operation: "export", units: 1 });
+    await Promise.all([spend(), spend(), spend()]);
+    const order = { id: crypto.randomUUID(), product_id: "pack-product", metadata: { reference_id: workspaceId } };
+    await deliver("order.created", order);
+    expect((await spend()).allowed).toBe(false);
+    await deliver("order.paid", order);
+    await deliver("order.paid", order);
+    expect((await request("/api/v1/keys", { method: "POST", body: JSON.stringify({ workspaceId }) })).status).toBe(401);
+    await runInDurableObject(ledger, (_, state) => { state.storage.sql.exec("UPDATE workspace_state SET period_month = '2025-01'"); });
+    await evictDurableObject(ledger);
+    const results = await Promise.all(Array.from({ length: 32 }, spend));
+    expect(results.filter(r => r.allowed)).toHaveLength(25);
+    const next = { ...order, id: crypto.randomUUID() };
+    await deliver("order.paid", next);
+    expect((await spend()).snapshot.packRemaining).toBe(24);
+    await deliver("order.refunded", next);
+    await deliver("order.paid", next);
+    expect((await spend()).allowed).toBe(false);
+    const late = { ...order, id: crypto.randomUUID() };
+    await deliver("order.refunded", late);
+    await deliver("order.paid", late);
+    expect((await spend()).allowed).toBe(false);
+  });
+  it("handles Starter cancellation, reactivation and terminal revocation while preserving pack credits", async () => {
+    const metadata = { reference_id: "ws_starttest01" };
+    const sub = { id: crypto.randomUUID(), product_id: "starter-product", metadata };
+    await deliver("order.paid", { id: crypto.randomUUID(), product_id: "pack-product", metadata });
+    const event = async (name: string, day: number) =>
+      (await deliver("subscription." + name, sub, "2026-12-0" + day + "T00:00:00Z")).quota;
+    expect(await event("active", 1)).toMatchObject({ plan: "starter", quotaLimit: 100 });
+    expect(await event("canceled", 3)).toMatchObject({ plan: "free", packRemaining: 25 });
+    expect(await event("active", 2)).toMatchObject({ plan: "free" });
+    expect(await event("active", 4)).toMatchObject({ plan: "starter" });
+    expect(await event("revoked", 5)).toMatchObject({ plan: "free", packRemaining: 25 });
+    expect(await event("active", 6)).toMatchObject({ plan: "free" });
+  });
+  it("only shows the three feedback choices after cancellation", async () => {
+    const page = await request("/pricing?checkout=canceled");
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    for (const label of ["Too expensive", "Need one-time pack", "Missing format"]) expect(html).toContain(label);
+    expect(await (await request("/pricing")).text()).not.toContain("Too expensive");
+  });
+  it("keeps the published Clockify manifest byte-identical", async () => {
+    const manifest = await request("/clockify/manifest.json");
+    expect(await sha256Hex(await manifest.text())).toBe("28d066ec0c3438849c57b1a4f5e71c1391ce057755364154a1dff88c5d932420");
+  });
 });

@@ -54,7 +54,7 @@
   ],
   "vars": {
     "APP_NAME": "ClearInvoice EU",
-    "FREE_TIER_QUOTA": "25",
+    "FREE_TIER_QUOTA": "3",
     "AI_MONTHLY_TOKEN_CAP": "150000",
     "POLAR_CHECKOUT_URL": "https://buy.polar.sh/polar_cl_niR49dFI5doEPhvP5dOo5JbJXBKqedBNQUBjt2HMhqL",
     "DODO_CHECKOUT_URL": "https://checkout.dodopayments.com/buy/clearinvoice-eu-pro",

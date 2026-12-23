@@ -1,6 +1,6 @@
 import { repairHint, SETUP_URL, wiseInvoiceRequest } from "../repair";
 import { invoiceNumberOf, normalizeInvoiceAliases, safeJsonParse, sanitizePlainValue } from "../engine/normalize";
-import { DODO_URL, PRO_URL, WISE_URL } from "../checkout";
+import { offers, DODO_URL, PRO_URL, WISE_URL } from "../checkout";
 import { validationExample } from "./example";
 import registry from "../../server.json";
 import {
@@ -154,7 +154,7 @@ function uint8ToBase64(bytes: Uint8Array): string {
 }
 
 const upgradeMeta = {
-  upgrade: { checkoutUrl: PRO_URL, wiseUrl: WISE_URL, wiseInvoiceRequest, setupUrl: SETUP_URL },
+  upgrade: { ...offers(), checkoutUrl: PRO_URL, wiseUrl: WISE_URL, wiseInvoiceRequest, setupUrl: SETUP_URL },
 };
 
 export function handleMcpGetDiscovery(origin: string, env?: Env): Response {
@@ -168,9 +168,11 @@ export function handleMcpGetDiscovery(origin: string, env?: Env): Response {
     authentication: {
       header: "Authorization: Bearer ci_live_<workspace>_<secret>",
       sandboxKeyEndpoint: `${origin}/api/v1/keys`,
-      freeQuotaMonthly: 25,
+      lifetimeFreeExports: 3,
     },
+    _meta: upgradeMeta,
     upgrade: {
+      ...offers(),
       plan: "ClearInvoice EU Pro ($49/mo)",
       checkoutUrl: PRO_URL,
       setupUrl: SETUP_URL,
@@ -246,6 +248,7 @@ function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: En
   const query = "?workspace_id=" + encodeURIComponent(check.snapshot.workspaceId);
   const checkoutUrl = PRO_URL + query;
   const upgradeLinks = [
+    `25 exports for $19: ${offers(query).packUrl} · Starter $19/mo: ${offers(query).starterUrl}`,
     `Upgrade to Pro ($49/mo): ${checkoutUrl}`,
     `Wise invoice: ${WISE_URL}`,
     `B2B Wise EUR/USD setup: ${SETUP_URL}`,
@@ -256,9 +259,9 @@ function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: En
       id: rpcId,
       error: {
         code: -32002,
-        message: `Payment Required: Monthly free quota (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}. ${upgradeLinks}`,
+        message: `Payment Required: Export allowance (${check.snapshot.quotaLimit}) exhausted for ${check.snapshot.workspaceId}. ${upgradeLinks}`,
         data: {
-          _meta: { upgrade: { ...upgradeMeta.upgrade, checkoutUrl } },
+          _meta: { upgrade: { ...upgradeMeta.upgrade, ...offers(query), checkoutUrl } },
           httpStatus: 402,
           quota: check.snapshot,
           polarCheckoutUrl: checkoutUrl,
@@ -282,7 +285,8 @@ function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = tr
     ...(proUpgrade && { _meta: { upgrade: {
       ...upgradeMeta.upgrade,
       ...proUpgrade,
-      freeQuotaMonthly: check.snapshot.quotaLimit,
+      ...offers("?workspace_id=" + encodeURIComponent(check.snapshot.workspaceId)),
+      lifetimeFreeExports: check.snapshot.quotaLimit,
       remainingFreeQuota: check.snapshot.quotaRemaining,
       wiseInvoiceRequest,
       activation: "Send the purchased key in X-Polar-License-Key with your existing bearer key to activate this workspace.",
@@ -472,7 +476,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         return invalidParams("Missing invoice number (BT-1). Use the seller's actual invoice number.", report.errors);
       }
 
-      const check = await deps.meterOperation("mcp:validate_en16931_invoice", 1);
+      const check = await deps.meterOperation("mcp:validate_en16931_invoice", 0);
       if (!check.authenticated) {
         return Response.json(
           {
@@ -553,7 +557,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         return invalidParams("Missing invoice number (BT-1). Supply the seller's actual invoice number.", mapped.validation.errors);
       }
 
-      const check = await deps.meterOperation("mcp:map_and_compile_einvoice", 1);
+      let check = await deps.meterOperation("mcp:map_and_compile_einvoice", 0);
       if (!check.authenticated) {
         return Response.json(
           {
@@ -602,6 +606,8 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         artifacts.facturXPdfFileName = pdf.fileName;
       }
 
+      check = await deps.meterOperation("mcp:map_and_compile_einvoice", 1);
+      if (!check.allowed) return quotaExhaustedResponse(rpcId, check, deps.env);
       if (mapped.validation.valid === true && !isSample) funnel("own_data_success");
       const out = {
         ...(!mapped.validation.valid && {

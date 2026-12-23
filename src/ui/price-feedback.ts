@@ -38,7 +38,7 @@ export const feedbackScript = `<script>
       try {
         const response = await fetch(form.action, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: fields.get("email"), note, plan: "pro",
+          body: JSON.stringify({ email: fields.get("email"), note, plan: form.closest("[data-plan]")?.dataset.plan || "pro",
             targetPrice: /[0-9]/.test(note) ? note.slice(0, 120) : "" }),
         });
         if (!response.ok || !(await response.json()).ok) throw new Error();
@@ -53,3 +53,38 @@ export const feedbackScript = `<script>
     });
   });
 </script>`;
+
+export const canceledBanner = `
+  <aside class="cancel-note" aria-label="Checkout feedback">
+    <div><strong>Checkout canceled.</strong> What held you back?</div>
+    <form action="/api/price-feedback" method="post">
+      <button>Too expensive</button>
+      <button>Need one-time pack</button>
+      <button>Missing format</button>
+    </form>
+    <div role="status"></div>
+  </aside>`;
+
+export const canceledScript = `
+  const form = document.querySelector(".cancel-note form");
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!event.submitter || event.submitter.disabled || form.hidden) return;
+    const status = form.nextElementSibling;
+    const reason = event.submitter.textContent.trim();
+    for (const button of form.elements) button.disabled = true;
+    status.textContent = "Sending…";
+    try {
+      const response = await fetch(form.action, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      if (!response.ok || !(await response.json()).ok) throw new Error();
+      form.hidden = true;
+      status.textContent = "Thanks for your feedback.";
+    } catch {
+      status.textContent = "We couldn’t send your answer. Please try again.";
+      for (const button of form.elements) button.disabled = false;
+    }
+  });
+`;

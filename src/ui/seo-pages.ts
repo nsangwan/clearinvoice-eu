@@ -1,4 +1,4 @@
-import { privacyNotice, priceFeedbackForm, feedbackScript, feedbackStyles } from "./price-feedback";
+import { canceledBanner, canceledScript, privacyNotice, priceFeedbackForm, feedbackScript, feedbackStyles } from "./price-feedback";
 import { PRO_URL } from "../checkout";
 import { samplePacks } from "../sample-packs";
 import validationResults from "./validation-results.json";
@@ -75,11 +75,19 @@ export function renderSeoShell(opts: SeoShellOptions): string {
         offers: [
           {
             "@type": "Offer",
-            name: lang === "de" ? "Kostenlose Sandbox (25 E-Rechnungen/Monat)" : "Free Sandbox (25 E-Invoices/Month)",
+            name: lang === "de" ? "3 kostenlose Exporte" : "3 free lifetime exports",
             price: "0",
             priceCurrency: "USD",
             availability: "https://schema.org/InStock",
             url: `${CLEARINVOICE_CANONICAL_ORIGIN}/`,
+          },
+          {
+            "@type": "Offer", name: "25-Invoice Compliance Pack", price: "19.00",
+            priceCurrency: "USD", url: CLEARINVOICE_CANONICAL_ORIGIN + "/checkout/pack19",
+          },
+          {
+            "@type": "Offer", name: "Starter (100 exports/month)", price: "19.00",
+            priceCurrency: "USD", url: CLEARINVOICE_CANONICAL_ORIGIN + "/checkout/starter",
           },
           {
             "@type": "Offer",
@@ -110,36 +118,29 @@ export function renderSeoShell(opts: SeoShellOptions): string {
   };
 
   const vendorPage = opts.path === "/white-label" || opts.path.startsWith("/samples");
-  const navLinks = vendorPage ? [
-    { href: "/", label: "Workbench" },
+  const pricing = opts.path === "/pricing";
+  const navLinks = pricing || lang === "de" ? [
+    { href: "/", label: lang === "de" ? "Rechnung prüfen" : "Check an invoice" },
+    { href: "/pricing", label: lang === "de" ? "Preise" : "Pricing" },
+    { href: "/docs", label: "API" },
+  ] : vendorPage ? [
+    { href: "/", label: "Invoice Generator" },
     { href: "/docs", label: "API docs" },
     { href: "/white-label", label: "White-label" },
     { href: "/samples", label: "Samples" },
     { href: opts.path === "/white-label" ? "#licenses" : "/white-label#licenses", label: "Licensing" },
-  ] :
-    lang === "de"
-      ? [
-          { href: "/", label: "Live EN 16931 Workbench öffnen" },
-          { href: "/de/e-rechnung-generator", label: "E-Rechnung Generator 2027" },
-          { href: "/stripe-to-xrechnung", label: "Stripe → XRechnung" },
-          { href: "/shopify-to-zugferd", label: "Shopify → ZUGFeRD" },
-          { href: "/factur-x-validator", label: "41-Regel Validator" },
-          { href: "/white-label", label: "White-label" },
-          { href: "/pricing", label: "Preise ($49/Monat Pro)" },
-          { href: "/docs", label: "REST & MCP API" },
-        ]
-      : [
-          { href: "/", label: "Open Live EN 16931 Workbench" },
-          { href: "/stripe-to-xrechnung", label: "Stripe → XRechnung 3.0" },
-          { href: "/shopify-to-zugferd", label: "Shopify → ZUGFeRD PDF/A-3" },
-          { href: "/factur-x-validator", label: "41-Rule Factur-X Validator" },
-          { href: "/de/e-rechnung-generator", label: "Deutsch: E-Rechnung 2027" },
-          { href: "/white-label", label: "White-label" },
-          { href: "/pricing", label: "Pricing ($49/mo Pro)" },
-          { href: "/docs", label: "REST & MCP API" },
-        ];
+  ] : [
+    { href: "/", label: "Invoice generator" },
+    { href: "/stripe-to-xrechnung", label: "Stripe → XRechnung 3.0" },
+    { href: "/shopify-to-zugferd", label: "Shopify → ZUGFeRD PDF/A-3" },
+    { href: "/factur-x-validator", label: "41-Rule Factur-X Validator" },
+    { href: "/de/e-rechnung-generator", label: "Deutsch: E-Rechnung 2027" },
+    { href: "/white-label", label: "White-label" },
+    { href: "/pricing", label: "Pricing" },
+    { href: "/docs", label: "REST & MCP API" },
+  ];
 
-  const faqHeading =
+  const faqHeading = pricing ? "About invoice exports" :
     lang === "de"
       ? "Häufig gestellte Fragen zur E-Rechnungspflicht ab 1. Januar 2027"
       : "Frequently Asked Questions (Jan 1, 2027 Mandate & EN 16931 Verification)";
@@ -454,21 +455,43 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     }
     footer nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.85rem; margin-block-top: 0.6rem; }
     ${vendorPage ? vendorStyles : ""}
+    .cancel-note {
+      background:var(--accent-soft); color:var(--ink); padding:1rem 1.25rem; border-radius:.65rem;
+      margin-bottom:1.5rem; display:flex; flex-wrap:wrap; align-items:center; gap:.75rem 1rem;
+    }
+    .cancel-note form:not([hidden]) { display:flex; flex-wrap:wrap; gap:.5rem; }
+    .cancel-note [role=status]:empty { display:none; }
+    .cancel-note button {
+      font:600 .9rem system-ui; padding:.65rem .8rem; border-radius:.45rem; border:1px solid #8daade;
+      color:var(--accent-hover); background:white; cursor:pointer; min-height:44px;
+    }
+    .cancel-note button:hover { background:#f6faff; border-color:var(--accent); }
+    .cancel-note button:disabled { opacity:.65; cursor:wait; }
+    .plans { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); margin:1.5rem 0; }
+    .plan { padding:1.25rem; border:1px solid var(--border); border-radius:.75rem; min-width:0; font-variant-numeric:tabular-nums; }
+    .plan:first-child { border-color:var(--accent); background:#f6faff; }
+    .plan h3 { margin:0; font-size:1rem; }
+    .plan strong { font-size:1.8rem; }
+    @supports (grid-template-rows:subgrid) {
+      .plan { display:grid; grid-row:span 5; grid-template-rows:subgrid; gap:0; align-items:start; }
+    }
+    .plan p { min-height:3.2em; color:var(--ink-secondary); margin:.6rem 0 1.25rem; }
+    .plan .cta-btn[aria-disabled] { opacity:.65; cursor:wait; }
+    .plan .cta-btn { font-weight:600; align-items:center; min-block-size:44px; padding:.7rem; }
+    @media (max-width:640px) {
+      .topbar { padding:.9rem 1rem; gap:.5rem; }
+      main { padding-inline:.85rem; margin-top:1rem; }
+      .card { padding:1rem; }
+      .cta-grid { grid-template-columns:1fr; }
+      h1 { font-size:1.5rem; }
+    }
     ${feedbackStyles}
   </style>
 </head>
 <body>
-  ${vendorPage ? "" : `<div class="deadline-banner" role="region" aria-label="${
-    lang === "de" ? "Gesetzlicher Frist-Hinweis E-Rechnungspflicht 2027" : "German transition dates"
-  }">
-    <span>${
-      lang === "de"
-        ? "Inländische B2B-Umsätze · Versand in der Regel ab 2027 über 800.000 € Vorjahresumsatz, sonst ab 2028. Ausnahmen gelten."
-        : "German domestic B2B issuance generally starts in 2027 above €800,000 prior-year turnover and in 2028 otherwise. Exemptions apply."
-    }</span>
-    <div><a href="${escapeHtml(opts.polarCheckoutUrl)}">${
-    lang === "de" ? "ClearInvoice EU Pro freischalten ($49/Monat) →" : "Unlock ClearInvoice EU Pro ($49/mo) →"
-  }</a>${priceFeedbackForm}</div>
+  ${vendorPage || pricing || lang === "de" ? "" : `<div class="deadline-banner" role="region" aria-label="German transition dates">
+    <span>German domestic B2B issuance generally starts in 2027 above €800,000 prior-year turnover and in 2028 otherwise. Exemptions apply.</span>
+    <a href="/pricing">Compare export plans from $19</a>
   </div>
 `}
   <header class="topbar">
@@ -476,7 +499,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
       <span class="brand-mark" aria-hidden="true">CI</span>
       <span>
         <span class="brand-title">ClearInvoice EU</span>
-        <span class="brand-sub">Deterministic EN 16931 · XRechnung 3.0 · Factur-X · Peppol &amp; MCP</span>
+        <span class="brand-sub">EN 16931 · XRechnung · Factur-X</span>
       </span>
     </a>
     <nav aria-label="Primary site navigation">
@@ -493,38 +516,16 @@ export function renderSeoShell(opts: SeoShellOptions): string {
   <main>
     ${opts.bodyHtml}
 
-    ${vendorPage ? "" : `<section class="pro-banner" aria-labelledby="pro-upgrade-heading">
-      <div>
-        <h2 id="pro-upgrade-heading">${
-          lang === "de"
-            ? "Produktionsreif für Januar 2027: ClearInvoice EU Pro ($49/Monat)"
-            : "ClearInvoice EU Pro ($49/mo)"
-        }</h2>
-        <p>${
-          lang === "de"
-            ? "Starten Sie sofort mit 25 kostenlosen E-Rechnungen/Monat ohne Registrierung. Upgraden Sie auf Pro für 10.000 deterministische XRechnung 3.0, ZUGFeRD/Factur-X PDF/A-3 & Peppol Kompilierungen pro Monat über REST API und MCP."
-            : "You can check or convert 25 invoices per month for free. Pro includes 10,000 monthly checks or conversions through REST and MCP."
-        }</p>
-      </div>
-      <div><a class="cta-btn cta-primary" href="${escapeHtml(opts.polarCheckoutUrl)}">
-        <span class="cta-title">${
-          lang === "de" ? "Auf ClearInvoice EU Pro upgraden — $49/Monat" : "Upgrade to ClearInvoice EU Pro — $49/mo"
-        }</span>
-        <span class="cta-desc">${
-          lang === "de"
-            ? "Sofortige Freischaltung über Polar.sh · 10.000 E-Rechnungen/Monat"
-            : "Activate through Polar for 10,000 invoices per month"
-        }</span>
-      </a>${priceFeedbackForm}</div>
-    </section>
-
-`}
+    ${vendorPage || pricing || lang === "de" ? "" : `<section class="pro-banner">
+      <h2>Check and preview for free. Export three invoices free.</h2>
+      <a class="cta-btn" href="/pricing">Compare plans from $19</a>
+    </section>`}
     ${faqSectionHtml}
   </main>
   <footer>
-    <div>ClearInvoice EU by <a href="${PISTACK_ORIGIN}">PiStack</a> — Deterministic European B2B E-Invoicing Engine (EN 16931-1 · Factur-X 1.0.07 · KoSIT XRechnung 3.0 · Peppol BIS Billing 3.0)</div>
+    <div>ClearInvoice EU by <a href="${PISTACK_ORIGIN}">PiStack</a> — European B2B E-Invoicing Engine (EN 16931-1 · Factur-X 1.0.07 · KoSIT XRechnung 3.0 · Peppol BIS Billing 3.0)</div>
     <nav aria-label="Footer navigation">
-      <a href="/">Live Workbench</a>
+      <a href="/">Invoice Generator</a>
       <a href="/stripe-to-xrechnung">Stripe to XRechnung</a>
       <a href="/shopify-to-zugferd">Shopify to ZUGFeRD</a>
       <a href="/factur-x-validator">Factur-X Validator</a>
@@ -542,6 +543,33 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     <div>${privacyNotice}</div>
   </footer>
   ${feedbackScript}
+  ${pricing || lang === "de" ? `<script>
+    (async () => {
+      let key;
+      try { key = localStorage.getItem("clearinvoice_api_key"); } catch { return; }
+      if (!key) return;
+      const links = document.querySelectorAll(".plan a.cta-btn");
+      for (const link of links) {
+        link.removeAttribute("href");
+        link.setAttribute("aria-disabled", "true");
+      }
+      try {
+        const response = await fetch("/api/v1/quota", { headers: { Authorization: "Bearer " + key }, cache:"no-store" });
+        if (!response.ok) throw new Error();
+        const { quota } = await response.json();
+        if (!/^ws_[a-z0-9]{8,24}$/.test(quota.workspaceId)) throw new Error();
+        for (const link of links) {
+          link.href = "/checkout/" + link.closest(".plan").dataset.plan + "?workspace_id=" + quota.workspaceId;
+          link.removeAttribute("aria-disabled");
+        }
+      } catch {
+        const notice = document.createElement("p");
+        notice.setAttribute("role", "alert");
+        notice.textContent = "${lang === "de" ? "API-Schlüssel konnte nicht geprüft werden. Bitte laden Sie die Seite neu oder kontaktieren Sie den Support." : "Couldn’t verify your API key for checkout. Reload the page or contact support."}";
+        document.querySelector(".plans").before(notice);
+      }
+    })();
+  </script>` : ""}
   ${opts.inlineScript ? `<script type="module">${opts.inlineScript}</script>` : ""}
   ${opts.includeBeacon === false ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearinvoice-eu"></script>'}
 </body>
@@ -561,7 +589,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
 
       <div class="cta-grid">
         <a class="cta-btn cta-primary" href="/?sample=stripe&amp;profile=XRECHNUNG">
-          <span class="cta-title">Open Pre-Filled Stripe → XRechnung in Live Workbench</span>
+          <span class="cta-title">Open Pre-Filled Stripe → XRechnung in Invoice Generator</span>
           <span class="cta-desc">Loads a live Stripe EUR invoice under the XRECHNUNG profile so you can edit BT-10 Leitweg-ID &amp; download XML</span>
         </a>
         <button type="button" id="run-inline-stripe-btn" class="cta-btn cta-dark">
@@ -627,7 +655,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
       btn.disabled = true;
       box.hidden = false;
       box.removeAttribute("data-error");
-      box.textContent = "Mapping Stripe invoice JSON and running 41 deterministic EN 16931 / KoSIT XRechnung 3.0 checks...";
+      box.textContent = "Mapping Stripe invoice JSON and running 41 EN 16931 / KoSIT XRechnung 3.0 checks...";
       try {
         const enriched = {
           ...SAMPLE,
@@ -651,7 +679,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
           ") · Invoice <code>" + data.invoice.invoiceNumber + "</code> · Gross Total: <strong>" +
           data.invoice.totals.taxInclusiveAmount.toFixed(2) + " " + data.invoice.currencyCode +
           "</strong> · Leitweg-ID (BT-10): <code>" + (data.invoice.buyerReference || "—") +
-          "</code>. <a href='/?sample=stripe&profile=XRECHNUNG' style='font-weight:700;margin-inline-start:0.5rem;'>Inspect &amp; download CII/UBL XML in Workbench →</a>";
+          "</code>. <a href='/?sample=stripe&profile=XRECHNUNG' style='font-weight:700;margin-inline-start:0.5rem;'>Inspect &amp; download CII/UBL XML in Invoice Generator →</a>";
       } catch (err) {
         box.setAttribute("data-error", "true");
         box.textContent = "Network error: " + (err instanceof Error ? err.message : String(err));
@@ -666,13 +694,13 @@ export function renderStripeToXrechnungPage(env: Env): string {
     path: "/stripe-to-xrechnung",
     title: "Stripe to XRechnung 3.0 Converter (Jan 2027 German B2B E-Invoicing API & MCP) — ClearInvoice EU",
     description:
-      "Convert Stripe Invoices & JSON webhooks into deterministic German KoSIT XRechnung 3.0 XML (BR-DE-* & Mod-97 Leitweg-ID verified) for the Jan 1, 2027 E-Rechnungspflicht mandate.",
+      "Convert Stripe Invoices & JSON webhooks into German KoSIT XRechnung 3.0 XML (BR-DE-* & Mod-97 Leitweg-ID verified) for the Jan 1, 2027 E-Rechnungspflicht mandate.",
     softwareName: "ClearInvoice EU — Stripe to XRechnung 3.0 Compiler",
     featureList: [
       "Stripe invoice.finalized integer-cent to EN 16931 half-up 2-decimal mapper",
       "German KoSIT XRechnung 3.0 BR-DE-2..17 Seller Contact & address verification",
       "ISO 7064 Mod 97-10 German Leitweg-ID (BT-10) & ISO 13616 IBAN check-digit verification",
-      "Dual UN/CEFACT D16B CII XML and OASIS UBL 2.1 XML deterministic compilation",
+      "Dual UN/CEFACT D16B CII XML and OASIS UBL 2.1 XML compilation",
       "Streamable HTTP MCP server for Claude Desktop, Cursor, and AI billing agents",
     ],
     faqs: [
@@ -712,7 +740,7 @@ export function renderShopifyToZugferdPage(env: Env): string {
 
       <div class="cta-grid">
         <a class="cta-btn cta-primary" href="/?sample=shopify&amp;profile=FACTUR-X">
-          <span class="cta-title">Open Pre-Filled Shopify → ZUGFeRD PDF/A-3 in Workbench</span>
+          <span class="cta-title">Open Pre-Filled Shopify → ZUGFeRD PDF/A-3 in Invoice Generator</span>
           <span class="cta-desc">Loads a multi-line Shopify B2B EUR order so you can download the live hybrid PDF/A-3 + embedded XML</span>
         </a>
         <button type="button" id="run-inline-shopify-btn" class="cta-btn cta-dark">
@@ -781,7 +809,7 @@ curl -X POST ${CLEARINVOICE_CANONICAL_ORIGIN}/api/v1/compile \\
         box.innerHTML = "<strong>Verified ZUGFeRD / Factur-X EN 16931 Ready:</strong> Order <code>" +
           data.invoice.invoiceNumber + "</code> · " + data.validation.passedRules.length +
           " rules passed · Payable: <strong>" + data.invoice.totals.payableAmount.toFixed(2) + " " +
-          data.invoice.currencyCode + "</strong>. <a href='/?sample=shopify&profile=FACTUR-X' style='font-weight:700;margin-inline-start:0.5rem;'>Download Hybrid PDF/A-3 in Workbench →</a>";
+          data.invoice.currencyCode + "</strong>. <a href='/?sample=shopify&profile=FACTUR-X' style='font-weight:700;margin-inline-start:0.5rem;'>Download Hybrid PDF/A-3 in Invoice Generator →</a>";
       } catch (err) {
         box.setAttribute("data-error", "true");
         box.textContent = "Network error: " + (err instanceof Error ? err.message : String(err));
@@ -802,7 +830,7 @@ curl -X POST ${CLEARINVOICE_CANONICAL_ORIGIN}/api/v1/compile \\
       "Shopify orders/paid JSON mapper for line_items, discounts, shipping, and VAT rates",
       "Hybrid PDF/A-3B generator embedding factur-x.xml with XMP fx:ConformanceLevel EN 16931",
       "Supports German ZUGFeRD 2.3 (DATEV, Lexoffice, Sevdesk) and French Factur-X 1.0.07",
-      "41-rule deterministic EN 16931 arithmetic and ISO 13616 IBAN Mod-97 verification",
+      "41-rule EN 16931 arithmetic and ISO 13616 IBAN Mod-97 verification",
     ],
     faqs: [
       {
@@ -856,14 +884,14 @@ export function renderFacturXValidatorPage(env: Env): string {
 
       <div id="inline-validator-result" class="live-output" hidden aria-live="polite"></div>
 
-      <h2>All 41 Deterministic Rules Checked on Every Call</h2>
+      <h2>All 41 Rules Checked on Every Call</h2>
       <div class="table-wrapper" tabindex="0" role="region" aria-label="41-rule EN 16931 validation coverage">
         <table>
           <thead>
             <tr>
               <th>Rule Family</th>
               <th>Checks</th>
-              <th>What ClearInvoice EU Deterministically Verifies</th>
+              <th>What ClearInvoice EU Verifies</th>
             </tr>
           </thead>
           <tbody>
@@ -923,7 +951,7 @@ export function renderFacturXValidatorPage(env: Env): string {
         const codes = errs.map((e) => "<code>" + e.ruleId + " (" + e.btCode + ")</code>").join(", ");
         box.innerHTML = "<strong>Found " + errs.length + " errors</strong> " +
           codes + " · (" + data.validation.passedRules.length + " rules passed). " +
-          "<a href='/?sample=broken-xml&profile=XRECHNUNG' style='font-weight:700;margin-inline-start:0.5rem;'>Review and fix the errors in the workbench →</a>";
+          "<a href='/?sample=broken-xml&profile=XRECHNUNG' style='font-weight:700;margin-inline-start:0.5rem;'>Review and fix the errors in the invoice generator →</a>";
       } catch (err) {
         box.setAttribute("data-error", "true");
         box.textContent = "Network error: " + (err instanceof Error ? err.message : String(err));
@@ -938,11 +966,11 @@ export function renderFacturXValidatorPage(env: Env): string {
     path: "/factur-x-validator",
     title: "Free Factur-X, XRechnung 3.0 & Peppol UBL 2.1 Validator (41 EN 16931 Rules) — ClearInvoice EU",
     description:
-      "Validate Factur-X / ZUGFeRD CII XML, German KoSIT XRechnung 3.0, and Peppol BIS Billing 3.0 UBL 2.1 XML against 41 deterministic EN 16931, BR-CO-*, BR-DE-*, and IBAN Mod-97 rules.",
+      "Validate Factur-X / ZUGFeRD CII XML, German KoSIT XRechnung 3.0, and Peppol BIS Billing 3.0 UBL 2.1 XML against 41 EN 16931, BR-CO-*, BR-DE-*, and IBAN Mod-97 rules.",
     softwareName: "ClearInvoice EU — EN 16931 Factur-X, XRechnung & Peppol Validator",
     featureList: [
       "Round-trip XML parser for OASIS UBL 2.1 Invoice and UN/CEFACT D16B CrossIndustryInvoice",
-      "41 deterministic EN 16931, BR-CO-10..17, BR-S-01..10, and KoSIT BR-DE-2..17 checks",
+      "41 EN 16931, BR-CO-10..17, BR-S-01..10, and KoSIT BR-DE-2..17 checks",
       "ISO 13616 Mod-97 IBAN and German KoSIT Mod-97 Leitweg-ID check-digit diagnostics",
       "VAT and total recalculation and plain-English Schematron rule explainer",
     ],
@@ -978,7 +1006,8 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
   const bodyHtml = `
     <article class="card">
       <span class="pill pill-urgent">Nächste Stufe der E-Rechnungspflicht ab 01.01.2027 · EN 16931 · XRechnung 3.0 &amp; ZUGFeRD</span>
-      <h1>E-Rechnung Generator &amp; Validator ab Januar 2027 (XRechnung &amp; ZUGFeRD aus Stripe, Shopify &amp; JSON)</h1>
+      <h1>E-Rechnung Generator &amp; Validator ab Januar 2027</h1>
+      <p class="lead"><a href="/">Rechnung hochladen</a>, kostenlos prüfen und als XRechnung oder ZUGFeRD exportieren. Drei Exporte sind gratis. <a href="#preise">25 weitere für einmalig $19</a></p>
       <p class="lead">Seit dem 1. Januar 2025 müssen inländische Unternehmen E-Rechnungen empfangen können. Bei inländischen B2B-Umsätzen gilt die Ausstellungspflicht grundsätzlich ab 1. Januar 2027 bei mehr als 800.000 € Vorjahresumsatz und ab 1. Januar 2028 bei höchstens 800.000 €. Gesetzliche Ausnahmen und EDI-Übergangsregeln bleiben unberührt.</p>
 
       <div class="cta-grid">
@@ -1001,7 +1030,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
       <h2>Was passiert bei der Umwandlung in ClearInvoice EU?</h2>
       <div class="grid-3">
         <div class="feature-box">
-          <h3>1. 100 % Deterministische Cent-Mathematik</h3>
+          <h3>1. Beträge und Steuern prüfen</h3>
           <p>Keine KI-Rechenfehler: Alle Netto-Positionen (<code>BT-131</code>), Umsatzsteuer-Gruppen (<code>BG-23</code>) und Bruttosummen (<code>BR-CO-10..17</code>) werden kaufmännisch exakt auf den Cent geprüft.</p>
         </div>
         <div class="feature-box">
@@ -1014,11 +1043,9 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
         </div>
       </div>
 
-      <h2>Integration per REST API oder Model Context Protocol (MCP)</h2>
-      <p>Für SaaS-Anbieter, Agenturen und Steuerkanzlei-Workflows bietet ClearInvoice EU sowohl eine REST-v1-Schnittstelle als auch einen nativen Streamable-HTTP-MCP-Server (<code>${CLEARINVOICE_CANONICAL_ORIGIN}/mcp</code>) für Claude Desktop, Cursor und KI-Buchhaltungsagenten. <strong>25 E-Rechnungen pro Monat sind dauerhaft kostenlos</strong> (ohne Registrierung); mit <a href="${escapeHtml(
-        polarUrl
-      )}"><strong>ClearInvoice EU Pro ($49/Monat)</strong></a> verarbeiten Sie bis zu 10.000 E-Rechnungen monatlich.</p>
-      ${priceFeedbackForm}
+      <h2 id="preise">Exporte für die E-Rechnungspflicht ab 1. Januar 2027</h2>
+      <p>EN 16931-Prüfung und Vorschau bleiben unbegrenzt kostenlos. Die ersten drei Exporte sind gratis.</p>
+      ${renderPlans("de")}
     </article>
   `;
 
@@ -1072,7 +1099,7 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
     featureList: [
       "E-Rechnung Generator für XRechnung 3.0 (CII & UBL) und ZUGFeRD / Factur-X PDF/A-3",
       "Automatische Konvertierung von Stripe Invoices, Shopify Orders, CSV und ERP-JSON",
-      "Deterministische Prüfung von 41 EN 16931, BR-CO-* und KoSIT BR-DE-* Geschäftsregeln",
+      "Prüfung von 41 EN 16931, BR-CO-* und KoSIT BR-DE-* Geschäftsregeln",
       "ISO 13616 IBAN Mod-97 und deutsche Leitweg-ID Prüfziffern-Validierung",
       "REST v1 API und Streamable HTTP MCP Server für automatisierte Buchhaltungsprozesse",
     ],
@@ -1100,101 +1127,69 @@ export function renderDeERechnungGeneratorPage(env: Env): string {
   });
 }
 
-export function renderPricingPage(env: Env, includeBeacon = true): string {
-  const polarUrl = PRO_URL;
-  const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
+function renderPlans(lang: "en" | "de") {
+  const de = lang === "de";
+  const plans = [
+    {
+      id: "pack19", title: de ? "Paket für 25 Rechnungen" : "25-Invoice Compliance Pack",
+      price: "$19", term: de ? "einmalig" : "one time",
+      detail: de ? "25 Exporte ohne Ablaufdatum und ohne Abo." : "25 exports that never expire. No automatic renewal.",
+      action: de ? "Paket kaufen" : "Buy the pack",
+    },
+    {
+      id: "starter", title: "Starter", price: "$19", term: de ? "pro Monat" : "per month",
+      detail: de ? "100 Exporte pro Monat für regelmäßige Rechnungen." : "100 exports per month for regular invoicing.",
+      action: de ? "Starter abonnieren" : "Subscribe to Starter",
+    },
+    {
+      id: "pro", title: "Pro", price: "$49", term: de ? "pro Monat" : "per month",
+      detail: de ? "10.000 Exporte pro Monat für Teams mit API und MCP." : "10,000 exports per month for high-volume API and MCP teams.",
+      action: de ? "Pro abonnieren" : "Subscribe to Pro",
+    },
+  ];
+  return `<div class="plans">${plans.map(plan => `
+    <section class="plan" data-plan="${plan.id}">
+      <h3>${plan.title}</h3>
+      <div><strong>${plan.price}</strong> ${plan.term}</div>
+      <p>${plan.detail}</p>
+      <a class="cta-btn${plan.id === "pack19" ? " cta-primary" : ""}" href="/checkout/${plan.id}">${plan.action}</a>
+      ${priceFeedbackForm}
+    </section>`).join("")}</div>`;
+}
 
+export function renderPricingPage(env: Env, includeBeacon = true, canceled = false): string {
   const bodyHtml = `
     <article class="card">
-
+      ${canceled ? canceledBanner : ""}
       <h1>ClearInvoice EU pricing</h1>
-      <p class="lead">Test every deterministic compiler and validator rule immediately in the browser or via API without creating an account. Upgrade a workspace to <strong>ClearInvoice EU Pro ($49/month)</strong> when you are ready to automate production Stripe, Shopify, ERP, or MCP billing pipelines.</p>
-
-      <div class="grid-3">
-        <div class="feature-box">
-          <h3>Free Sandbox</h3>
-          <p style="font-size:1.75rem;font-weight:800;margin:0.25rem 0;">$0 <span style="font-size:0.9rem;font-weight:500;color:var(--muted);">/ month</span></p>
-          <p>For engineering validation, XML debugging, and low-volume B2B sellers.</p>
-          <ul>
-            <li><strong>25 validations / compilations</strong> per month</li>
-            <li>Create a key with <code>POST /api/v1/keys</code></li>
-            <li>Full 41-rule EN 16931, XRechnung 3.0 &amp; Peppol verifier</li>
-            <li>Factur-X / ZUGFeRD PDF/A-3, UBL 2.1 &amp; CII XML downloads</li>
-            <li>Free <code>explain_schematron_error</code> lookups (0 quota units)</li>
-          </ul>
-          <a class="cta-btn" href="/">
-            <span class="cta-title">Start Free in Live Workbench</span>
-            <span class="cta-desc">No credit card or registration required</span>
-          </a>
-        </div>
-
-        <div class="feature-box" style="border:2px solid var(--accent);background:#ffffff;">
-
-          <h3>ClearInvoice EU Pro</h3>
-          <p style="font-size:1.75rem;font-weight:800;margin:0.25rem 0;">$49 <span style="font-size:0.9rem;font-weight:500;color:var(--muted);">/ month</span></p>
-          <p>For SaaS platforms, Shopify B2B merchants, agencies, and AI accounting workflows.</p>
-          <ul>
-            <li><strong>10,000 validations / compilations</strong> per month</li>
-            <li>3-turn Workers AI + deterministic Stripe/Shopify/ERP mapper</li>
-            <li>Hybrid ZUGFeRD / Factur-X PDF/A-3 + XRechnung 3.0 + Peppol UBL</li>
-            <li>Streamable HTTP MCP server (<code>/mcp</code>) with dedicated Bearer key</li>
-            <li>4-business-hour priority compliance engineering support</li>
-          </ul>
-          <div><a class="cta-btn cta-primary" href="${escapeHtml(polarUrl)}">
-            <span class="cta-title">Subscribe to ClearInvoice EU Pro — $49/mo</span>
-            <span class="cta-desc">Polar activates your subscription after payment</span>
-          </a>${priceFeedbackForm}</div>
-        </div>
-
-        <div class="feature-box">
-          <h3>Enterprise Platform</h3>
-          <p style="font-size:1.75rem;font-weight:800;margin:0.25rem 0;">Custom <span style="font-size:0.9rem;font-weight:500;color:var(--muted);">volume</span></p>
-          <p>For multi-tenant ERPs, marketplaces, and high-throughput billing engines.</p>
-          <ul>
-            <li><strong>100,000+</strong> monthly e-invoice compilations</li>
-            <li>Dedicated SQLite Durable Object throughput &amp; token budgets</li>
-            <li>Custom Schematron profile rules &amp; DPA review</li>
-            <li>Direct Slack / email escalation with PiStack engineers</li>
-          </ul>
-          <a class="cta-btn cta-dark" href="mailto:${escapeHtml(
-            supportEmail
-          )}?subject=ClearInvoice%20EU%20Enterprise%20Quota">
-            <span class="cta-title">Contact Engineering for Enterprise</span>
-            <span class="cta-desc">Email ${escapeHtml(supportEmail)} with monthly volume</span>
-          </a>
-        </div>
-      </div>
+      <p class="lead">Unlimited free EN 16931 validation and previews, plus 3 free lifetime exports. <a href="/">Check an invoice</a></p>
+      <h2>Choose how you export</h2>
+      <p>Preparing for Germany’s January 1, 2027 B2B e-invoicing mandate? Buy a one-time pack for XRechnung XML or ZUGFeRD PDF, or subscribe for monthly exports.</p>
+      ${renderPlans("en")}
     </article>
   `;
 
   return renderSeoShell({
     lang: "en",
     path: "/pricing", includeBeacon,
-    title: "Pricing — ClearInvoice EU ($0 Free Sandbox & $49/mo Pro EN 16931 / XRechnung / Factur-X API)",
-    description:
-      "Simple metered pricing for ClearInvoice EU: 25 free EN 16931 validations/compilations per month without registration, or $49/mo for 10,000 XRechnung 3.0, ZUGFeRD/Factur-X PDF/A-3, and Peppol compilations.",
+    title: "Pricing — ClearInvoice EU | $19 invoice pack, $19/mo Starter and $49/mo Pro",
+    description: "Check EN 16931 invoices for free. Get 3 lifetime exports, buy 25 more for $19 or subscribe for recurring XRechnung and ZUGFeRD exports.",
     softwareName: "ClearInvoice EU",
-    featureList: [
-      "25 free monthly EN 16931 validations and compilations without signup",
-      "Pro tier ($49/mo) with 10,000 monthly XRechnung, Factur-X PDF/A-3, and Peppol compilations",
-      "HMAC-verified Polar.sh webhook upgrade in isolated SQLite Durable Object ledger",
-      "x402 machine-readable HTTP 402 upgrade payloads for autonomous MCP agents",
-    ],
+    featureList: ["Unlimited free validation and previews", "3 free lifetime exports", "25 non-expiring exports for $19"],
     faqs: [
       {
-        question: "How is my workspace upgraded after checkout on Polar.sh?",
-        answer:
-          "Pass your workspace_id (e.g. ws_...) in checkout metadata or upgrade via the HTTP 402 x402 checkout link returned by the API. Polar.sh sends an HMAC-SHA256 signed webhook to /api/webhooks/polar that immediately expands your workspace quota to 10,000 compilations/month.",
+        question: "Do I need a subscription to export invoices?",
+        answer: "No. Use your 3 free exports first. When you need more, a $19 pack adds 25 exports. You can buy another pack at any time.",
       },
       {
-        question: "Do explain_schematron_error or GET /api/v1/quota consume monthly quota?",
-        answer:
-          "No. Rule explanations (/api/v1/explain and MCP explain_schematron_error) and quota inspections (/api/v1/quota) consume 0 quota units.",
+        question: "Which German businesses should prepare for January 1, 2027?",
+        answer: "The domestic B2B issuance requirement generally starts in 2027 for businesses with more than €800,000 in prior-year turnover and in 2028 otherwise. Exemptions and transitional rules apply.",
       },
     ],
-    polarCheckoutUrl: polarUrl,
-    supportEmail,
+    polarCheckoutUrl: PRO_URL,
+    supportEmail: env.SUPPORT_EMAIL || "hello@pistacks.com",
     bodyHtml,
+    inlineScript: canceled ? canceledScript : undefined,
   });
 }
 
@@ -1265,7 +1260,7 @@ export function renderDiagnosticPage(path: keyof typeof diagnostics, env: Env): 
         </div>
         <div id="diagnosis" class="live-output" role="status" hidden></div>
       </form>
-      <p>${explain ? "Rule lookups use no quota." : "Each validation uses one free check."} <a href="/">Open the invoice workbench</a></p>
+      <p>${explain ? "Rule lookups use no quota." : "Validation is free."} <a href="/">Open the invoice generator</a></p>
     </article>`;
 
   const inlineScript = `
@@ -1398,7 +1393,7 @@ export function renderWhiteLabelPage(origin: string): string {
         <p><code>map_and_compile_einvoice</code><br>POST /api/v1/map → POST /api/v1/compile</p>
       </aside>
       <div class="scope">
-        <p>As a technical subcontractor, ClearInvoice EU maps upstream invoice data, generates XML and PDF/A-3b files, and runs deterministic EN 16931 structural checks. We verify sample outputs with KoSIT, Mustang-CLI and veraPDF.</p>
+        <p>As a technical subcontractor, ClearInvoice EU maps upstream invoice data, generates XML and PDF/A-3b files, and runs EN 16931 structural checks. We verify sample outputs with KoSIT, Mustang-CLI and veraPDF.</p>
         <p>ClearInvoice EU is not a French Plateforme Agréée (PA, formerly PDP) and is not a certified Peppol Access Point. This is not legal or tax advice. Public demo samples use fictitious company identifiers for reproducibility.</p>
       </div>
     </section>
@@ -1538,7 +1533,7 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
         ${pack ? setupCheckLink(pack) : ""}
         ${pack && ["exact-online", "freshbooks", "woocommerce"].includes(pack.slug)
           ? `<p>${escapeHtml(pack.adapterNotes.slice(0, 2).join(" "))}</p>` : ""}
-        <p>These samples use fictitious companies and identifiers. Validation covers deterministic structural and schema checks.</p>
+        <p>These samples use fictitious companies and identifiers. Validation covers structural and schema checks.</p>
         <p>ClearInvoice EU is a technical subcontractor. We are neither a French PA nor a certified Peppol Access Point. These checks cover file validation only. We provide no legal or tax advice.</p>
         <strong>${pack ? "Gross total · " + grossTotal(pack) : samplePacks.length + " vendors · 4 files per pack"}</strong>
       </div>

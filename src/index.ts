@@ -28,6 +28,7 @@ import {
 import {
   BillingLedgerDO,
   QuotaCheckResult,
+  EntitlementPayload,
   deriveAnonymousWorkspaceId,
   generateWorkspaceId,
   sha256Hex,
@@ -129,7 +130,7 @@ function htmlResponse(html: string, status = 200): Response {
   });
 }
 
-// Keep anonymous web checks separate on shared networks. Stateless clients retain IP metering.
+// Purchases belong to a private browser or authenticated workspace. Free anonymous usage shares an IP allowance.
 function browserId(request: Request) {
   return request.headers.get("Cookie")?.match(/(?:^|;\s*)ci_browser=([a-f0-9]{32})(?:;|$)/)?.[1];
 }
@@ -184,7 +185,13 @@ async function resolveTenantAndStub(request: Request, env: Env): Promise<{
     request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
     "anonymous-sandbox";
   const browser = browserId(request);
-  const workspaceId = await deriveAnonymousWorkspaceId(browser ? "browser:" + browser : clientIp);
+  if (browser) {
+    const workspaceId = await deriveAnonymousWorkspaceId("browser:" + browser);
+    const stub = env.BILLING_LEDGER.getByName(workspaceId);
+    const quota = await stub.getQuotaSnapshot(workspaceId);
+    if (quota.plan !== "free" || quota.packRemaining) return { workspaceId, keyFormatInvalid: false, stub };
+  }
+  const workspaceId = await deriveAnonymousWorkspaceId(clientIp);
   return {
     workspaceId,
     keyFormatInvalid: false,
@@ -218,13 +225,15 @@ const BUILTIN_SAMPLE_JSON_CANONICAL = new Set<string>([
   canonicalJsonValue(SAMPLE_CLOCKIFY_GERMAN_AGENCY_INVOICE),
 ]);
 const BUILTIN_SAMPLE_XML_TRIMMED = SAMPLE_BROKEN_XRECHNUNG_XML.trim();
-const BUILTIN_SAMPLE_INVOICE_PAIRS: ReadonlyArray<readonly [string, string]> = [
-  ["FA-2026-0842", "Atelier Cloud Lumiere SAS"],
-  ["#B2B-2026-419", "RheinWerk Industrietechnik GmbH"],
-  ["B2B-2026-419", "RheinWerk Industrietechnik GmbH"],
-  ["XR-2026-BROKEN-07", "Spreebogen Digital Solutions GmbH"],
-  ["CLK-2026-0148", "Nordstern Digitalberatung GmbH"],
-];
+async function isSampleExport(invoice: EN16931Invoice) {
+  const sources = [SAMPLE_STRIPE_INVOICE_JSON, SAMPLE_SHOPIFY_B2B_ORDER_JSON,
+    SAMPLE_CLOCKIFY_GERMAN_AGENCY_INVOICE, SAMPLE_BROKEN_XRECHNUNG_XML];
+  for (const source of sources) {
+    const sample = await mapMessyInputToEn16931(source, { profile: invoice.profile, allowAi: false });
+    if (canonicalJsonValue(sample.invoice) === canonicalJsonValue(invoice)) return true;
+  }
+  return false;
+}
 
 function isVerifiedBuiltinSample(
   pathname: string,
@@ -257,12 +266,7 @@ function isVerifiedBuiltinSample(
   if (typeof candidate === "string") {
     return candidate.trim() === BUILTIN_SAMPLE_XML_TRIMMED;
   }
-  if (!candidate || typeof candidate !== "object") return false;
-  const invNum = String(candidate.invoiceNumber ?? candidate.id ?? "").trim();
-  const sellerName = String(candidate.seller?.name ?? "").trim();
-  return BUILTIN_SAMPLE_INVOICE_PAIRS.some(
-    ([id, seller]) => invNum === id && sellerName === seller
-  );
+  return false;
 }
 
 export default {
@@ -312,6 +316,7 @@ async function activateLicense(request: Request, env: Env, explicit: boolean, wo
   const headers = new Headers({ "Cache-Control": "no-store" });
   if (!tenant.rawApiKey) {
     const session = await stub.provisionApiKey(workspaceId, "Polar browser session");
+    if (!session) throw new Error("Session provisioning failed");
     headers.set("Set-Cookie", "ci_workspace=" + session.apiKey + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000");
   }
   return Response.json({ ok: true, workspaceId, plan: quota.plan, quota }, { headers });
@@ -345,8 +350,19 @@ const routes = {
     }
 
     try {
-      if (pathname === "/api/price-feedback") return priceFeedback(request);
-      if (["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo", "/billing/wise"].includes(pathname)) {
+      if (pathname === "/api/price-feedback") return priceFeedback(request, env);
+      if (["/checkout/pack19", "/checkout/starter", "/checkout/pro", "/api/checkout/pro"].includes(pathname)) {
+        const browser = browserId(request) ?? crypto.randomUUID().replaceAll("-", "");
+        const raw = extractRawApiKey(request);
+        const workspace = (raw && parseApiKeyWorkspace(raw)?.workspaceId)
+          || await deriveAnonymousWorkspaceId("browser:" + browser);
+        const response = checkout(request, env, ctx, workspace);
+        if (!browserId(request) && !raw && request.method === "GET" && response.status === 307) {
+          response.headers.append("Set-Cookie", `ci_browser=${browser}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${url.protocol === "https:" ? "; Secure" : ""}`);
+        }
+        return response;
+      }
+      if (["/api/checkout/dodo", "/billing/wise"].includes(pathname)) {
         return checkout(request, env, ctx);
       }
       // 1. Public Web Workbench & Compliance/SEO Pages
@@ -396,7 +412,9 @@ const routes = {
         return htmlResponse(renderWhiteLabelPage(url.origin));
       }
       if (method === "GET" && pathname === "/pricing") {
-        return htmlResponse(renderPricingPage(env, url.origin === CLEARINVOICE_CANONICAL_ORIGIN));
+        const page = htmlResponse(renderPricingPage(env, url.origin === CLEARINVOICE_CANONICAL_ORIGIN, url.searchParams.get("checkout") === "canceled"));
+        page.headers.set("Cache-Control", "private, no-store");
+        return page;
       }
       if (method === "GET" && pathname === "/docs") {
         return htmlResponse(renderDocsPage(url.origin));
@@ -625,21 +643,21 @@ const routes = {
             workspaceId: tenant.workspaceId, rawApiKey: tenant.rawApiKey, operation: "billing:provision", units: 0,
           })).authenticated) requestedWs = tenant.workspaceId;
         }
-        const stub = env.BILLING_LEDGER.getByName(requestedWs);
-        if (body.workspaceId && !request.headers.has("X-Polar-License-Key") &&
-            (await stub.getQuotaSnapshot(requestedWs)).plan !== "free") {
+        if (!body.workspaceId && !extractRawApiKey(request) && !request.headers.has("X-Polar-License-Key") && browserId(request)) {
           const tenant = await resolveTenantAndStub(request, env);
-          if (!tenant.rawApiKey || tenant.keyFormatInvalid || tenant.workspaceId !== requestedWs ||
-              !(await stub.verifyAndConsume({
-                workspaceId: requestedWs, rawApiKey: tenant.rawApiKey, operation: "billing:provision", units: 0,
-              })).authenticated) {
-            return withCors(Response.json({ error: "WORKSPACE_KEY_REQUIRED" }, { status: 401 }));
-          }
+          const balance = await tenant.stub.getQuotaSnapshot(tenant.workspaceId);
+          if (balance.packRemaining || balance.plan !== "free") requestedWs = tenant.workspaceId;
         }
-        const created = await stub.provisionApiKey(
-          requestedWs,
-          body.label?.trim() || "Sandbox API Key"
-        );
+        const stub = env.BILLING_LEDGER.getByName(requestedWs);
+        let newOnly = !!body.workspaceId && !request.headers.has("X-Polar-License-Key");
+        if (newOnly && extractRawApiKey(request)) {
+          const tenant = await resolveTenantAndStub(request, env);
+          if (!tenant.keyFormatInvalid && tenant.workspaceId === requestedWs && (await stub.verifyAndConsume({
+            workspaceId: requestedWs, rawApiKey: tenant.rawApiKey, operation: "billing:provision", units: 0,
+          })).authenticated) newOnly = false;
+        }
+        const created = await stub.provisionApiKey(requestedWs, body.label?.trim() || "Sandbox API Key", newOnly);
+        if (!created) return withCors(Response.json({ error: "WORKSPACE_KEY_REQUIRED" }, { status: 401 }));
 
         console.log(
           JSON.stringify({
@@ -794,7 +812,10 @@ const routes = {
           if (parsedBody.type === "order.paid") await recordPayment("polar:setup:" + setup.slug);
           return Response.json({ ok: true, mode: "setup" });
         }
-        if (provider === "polar" && productId != null && productId !== POLAR_PRODUCT_ID) {
+        const tier = productId === POLAR_PRODUCT_ID ? "pro"
+          : productId && productId === env.POLAR_PACK_PRODUCT_ID ? "pack19"
+          : productId && productId === env.POLAR_STARTER_PRODUCT_ID ? "starter" : null;
+        if (provider === "polar" && productId != null && !tier) {
           return Response.json({ ok: true, ignored: "other_product" });
         }
         if (provider === "polar" && productId == null) {
@@ -804,7 +825,11 @@ const routes = {
             "subscription.canceled", "order.refunded"].includes(parsedBody.type)) {
           return Response.json({ ok: true, ignored: "unrelated_event" });
         }
-        let entitlement;
+        if (provider === "polar" && (tier === "pack19" && !eventType.startsWith("order.") ||
+            typeof data.id !== "string" || !data.id.trim())) {
+          return Response.json({ ok: true, ignored: "unrelated_event" });
+        }
+        let entitlement: Omit<EntitlementPayload, "provider"> | null;
         try {
           entitlement = parseWebhookEntitlement(provider, parsedBody, fallbackId);
         } catch (err) {
@@ -818,13 +843,28 @@ const routes = {
         }
 
         if (!entitlement) {
-          await recordPayment("polar:pro");
+          await recordPayment("polar:" + tier);
           return Response.json({ ok: true, mode: "license_key_activation" });
+        }
+        if (provider === "polar") {
+          const timestamp = Date.parse(parsedBody.timestamp ?? data.modified_at ?? data.created_at);
+          const subject = eventType.startsWith("order.") ? data.subscription_id || data.id : data.id;
+          if (typeof subject !== "string" || !subject.trim()) return Response.json({ ok: false }, { status: 422 });
+          const binding = env.BILLING_LEDGER.getByName("polar:" + (tier === "pack19" ? "order:" : "sub:") + subject);
+          entitlement.workspaceId = await binding.purchaseWorkspace(entitlement.workspaceId);
+          entitlement = {
+            ...entitlement,
+            eventId: fallbackId,
+            subscriptionId: subject,
+            occurredAt: Number.isFinite(timestamp) ? timestamp : 0,
+            ...(tier === "pack19" ? { packOrder: data.id } : {}),
+            ...(tier === "starter" && entitlement.plan !== "free" ? { plan: "starter" as const } : {}),
+          };
         }
         const stub = env.BILLING_LEDGER.getByName(entitlement.workspaceId);
         const [activated] = await Promise.all([
           stub.activateEntitlement({ ...entitlement, provider }),
-          entitlement.plan !== "free" && recordPayment(`${provider}:${entitlement.plan}`),
+          entitlement.plan !== "free" && recordPayment(`${provider}:${tier ?? entitlement.plan}`),
         ]);
 
         console.log(
@@ -930,7 +970,7 @@ const routes = {
             workspaceId: tenant.workspaceId,
             rawApiKey: tenant.rawApiKey,
             operation: `rest:${pathname}`,
-            units: 1,
+            units: 0,
           });
         }
 
@@ -1382,11 +1422,28 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
             );
           }
 
+          if (parsedBody?.preview === true) {
+            if (format !== "ubl" && format !== "cii") return withCors(Response.json({ error: "XML_ONLY" }, { status: 400 }));
+            const xml = format === "ubl" ? compileUblXml(inv) : compileCiiXml(inv);
+            return withCors(new Response(xml.slice(0, Math.min(1500, Math.floor(xml.length / 2))) + "\n…", {
+              headers: { ...quotaHeaders, "X-Invoice-Valid": String(validation.valid), "Content-Type": "text/plain; charset=utf-8" },
+            }));
+          }
           const compileHeaders = { ...quotaHeaders, "X-Invoice-Valid": String(validation.valid) };
+          const debitExport = async () => {
+            if (body?.isSample === true && await isSampleExport(inv)) return;
+            check = await tenant.stub.verifyAndConsume({
+              workspaceId: tenant.workspaceId, rawApiKey: tenant.rawApiKey, operation: "rest:/api/v1/compile", units: 1,
+            });
+            if (!check.allowed) return withCors(buildPaymentRequiredResponse(check.snapshot, env));
+            compileHeaders["X-Quota-Remaining"] = quotaHeaders["X-Quota-Remaining"] = String(check.snapshot.quotaRemaining);
+          };
           const safeId = (inv.invoiceNumber || "invoice").replace(/[^A-Za-z0-9_-]+/g, "_");
 
           if (format === "ubl") {
             const ublXml = compileUblXml(inv);
+            const denied = await debitExport();
+            if (denied) return denied;
             recordRun(validation.valid, { validation, ublXml });
             return withCors(
               new Response(ublXml, {
@@ -1402,6 +1459,8 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
 
           if (format === "cii") {
             const ciiXml = compileCiiXml(inv);
+            const denied = await debitExport();
+            if (denied) return denied;
             recordRun(validation.valid, { validation, ciiXml });
             return withCors(
               new Response(ciiXml, {
@@ -1417,6 +1476,8 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
 
           if (format === "facturx-pdf") {
             const pdfOut = await compileFacturXPdf(inv);
+            const denied = await debitExport();
+            if (denied) return denied;
             recordRun(validation.valid, { validation, ciiXml: pdfOut.ciiXml });
             return withCors(
               new Response(pdfOut.pdfBytes, {
@@ -1433,6 +1494,8 @@ function applyRecalculateTotals(inv: EN16931Invoice): EN16931Invoice {
           if (format === "all") {
             const ublXml = compileUblXml(inv);
             const pdfOut = await compileFacturXPdf(inv);
+            const denied = await debitExport();
+            if (denied) return denied;
             recordRun(validation.valid, { validation, ublXml, ciiXml: pdfOut.ciiXml });
             return withCors(
               Response.json(

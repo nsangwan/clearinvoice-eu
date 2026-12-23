@@ -1,4 +1,4 @@
-import { DODO_URL, PRO_URL, WISE_URL } from "../checkout";
+import { offers, DODO_URL, PRO_URL, WISE_URL } from "../checkout";
 import { BillingPlan, WorkspaceQuotaSnapshot } from "./ledger-do";
 
 function hexToBytes(hex: string): Uint8Array | null {
@@ -149,9 +149,9 @@ export function parseWebhookEntitlement(
     body.metadata ??
     {};
 
-  if (provider === "polar" && !metadata.workspace_id && !metadata.workspaceId) return null;
+  if (provider === "polar" && !metadata.workspace_id && !metadata.workspaceId && !metadata.reference_id) return null;
   const workspaceId = String(
-    metadata.workspace_id ??
+    metadata.reference_id ?? metadata.workspace_id ??
       metadata.workspaceId ??
       data.customer_external_id ??
       data.external_customer_id ??
@@ -179,7 +179,7 @@ export function parseWebhookEntitlement(
       eventId,
       eventType,
       plan: "free",
-      quotaLimit: 25,
+      quotaLimit: 3,
       aiTokenCap: 150000,
       subscriptionId: String(data.subscription_id ?? data.id ?? ""),
     };
@@ -208,18 +208,22 @@ export function buildPaymentRequiredResponse(
   const polarCheckout = PRO_URL + query;
   const dodoCheckout = DODO_URL + query;
 
+  const links = offers(query);
   const payload = {
     error: "PAYMENT_REQUIRED",
     code: "FREE_QUOTA_EXHAUSTED",
-    message: `Workspace '${snapshot.workspaceId}' has used all ${snapshot.quotaLimit} free EN 16931 validations/compilations for ${snapshot.periodMonth}. Upgrade to ClearInvoice EU Pro (10,000 invoices/month) to continue immediately.`,
+    message: "No exports left. Validation and preview remain free. Buy 25 exports for $19, Starter for $19/mo or Pro for $49/mo.",
+    repairHint: { ...links, checkoutUrl: polarCheckout },
     quota: snapshot,
-    _meta: { upgrade: { checkoutUrl: polarCheckout, wiseUrl: WISE_URL } },
+    _meta: { upgrade: { ...links, checkoutUrl: polarCheckout, wiseUrl: WISE_URL } },
     x402: {
       x402Version: 1,
       scheme: "subscription-checkout",
       currency: "USD",
-      activation: "Send the purchased key in X-Polar-License-Key with your existing bearer key.",
+      activation: "Use your workspace checkout link. Return to the same browser or continue with your existing bearer key.",
       plans: [
+        { id: "pack19", priceUsd: 19, includedInvoices: 25, checkoutUrls: { polar: links.packUrl } },
+        { id: "starter", priceUsdMonthly: 19, includedInvoicesMonthly: 100, checkoutUrls: { polar: links.starterUrl } },
         {
           id: "pro-monthly",
           name: "ClearInvoice EU Pro",

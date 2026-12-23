@@ -615,7 +615,7 @@ it("keeps redirects functional without counting speculative, automated or unacti
     ]) {
       const res = await worker.fetch(new Request(PRO_URL, { headers: { ...navigation, ...override } }), env, ctx);
       expect(res.status).toBe(307);
-      expect(res.headers.has("Set-Cookie")).toBe(false);
+      expect(res.headers.get("Set-Cookie") ?? "").not.toContain("__Host-clearinvoice_checkout");
     }
     expect(mock).not.toHaveBeenCalled();
   } finally { mock.mockRestore(); }
@@ -633,7 +633,7 @@ it("shares a fixed 30-second window across Wise and provider aliases", async () 
         headers: { ...navigation, Cookie: "other=1; " + cookie!.split(";")[0] },
       }), env, ctx);
       expect(res.status).toBe(path === "/billing/wise" ? 200 : 307);
-      expect(res.headers.has("Set-Cookie")).toBe(false);
+      expect(res.headers.get("Set-Cookie") ?? "").not.toContain("__Host-clearinvoice_checkout");
     }
     expect(mock).toHaveBeenCalledTimes(1);
     expect(new Headers(mock.mock.calls[0][1]?.headers).has("Referer")).toBe(false);
@@ -659,7 +659,7 @@ it.each(["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo"])("tracks on
     const dodo = path.endsWith("dodo");
     const target = new URL(response.headers.get("Location")!);
     expect(target.origin).toBe(dodo ? "https://checkout.dodopayments.com" : "https://buy.polar.sh");
-    expect([...target.searchParams]).toEqual([[dodo ? "metadata_workspace_id" : "metadata[workspace_id]", "ws_quota402aa"]]);
+    expect([...target.searchParams]).toEqual([[dodo ? "metadata_workspace_id" : "reference_id", "ws_quota402aa"]]);
     expect(mock).toHaveBeenCalledTimes(1);
     const [url, init] = mock.mock.calls[0];
     expect(url).toBe("https://ops.pistacks.com/v1/ingest");

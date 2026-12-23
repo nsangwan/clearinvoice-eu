@@ -141,3 +141,16 @@ it("renders collapsed price feedback without upgrade tracking on expand or submi
   expect(feedbackScript.match(/fetch\(/g)).toHaveLength(1);
   expect(feedbackScript).toContain("fetch(form.action,");
 });
+
+it.each(["Too expensive", "Need one-time pack", "Missing format"])("reports a canceled checkout reason: %s", async reason => {
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true }));
+  expect((await post("/api/price-feedback", { reason })).status).toBe(200);
+  const [url, init] = mock.mock.calls[0];
+  expect(url).toBe(base + "price-feedback");
+  expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer " + token);
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    plan: "checkout-canceled", note: reason, email: "anonymous@checkout.invalid",
+  });
+  expect((await post("/api/price-feedback", { reason: "other" })).status).toBe(400);
+  expect(mock).toHaveBeenCalledTimes(1);
+});

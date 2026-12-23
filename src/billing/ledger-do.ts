@@ -2,7 +2,7 @@ import { sendPaidEvent, type PaidEvent } from "../opsTelemetry";
 import type { SetupIntake } from "../setup";
 import { DurableObject } from "cloudflare:workers";
 
-export type BillingPlan = "free" | "pro" | "enterprise";
+export type BillingPlan = "free" | "starter" | "pro" | "enterprise";
 
 export interface WorkspaceQuotaSnapshot {
   workspaceId: string;
@@ -10,6 +10,7 @@ export interface WorkspaceQuotaSnapshot {
   periodMonth: string;
   quotaLimit: number;
   quotaUsed: number;
+  packRemaining?: number;
   quotaRemaining: number;
   aiTokenCap: number;
   aiTokensUsed: number;
@@ -45,6 +46,8 @@ export interface EntitlementPayload {
   quotaLimit: number;
   aiTokenCap: number;
   subscriptionId?: string;
+  occurredAt?: number;
+  packOrder?: string;
   license?: { subscriptionStatus: "active"; providerEventId: string; expiresAt: string | null };
 }
 
@@ -144,6 +147,16 @@ export class BillingLedgerDO extends DurableObject<Env> {
           created_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS packs (
+          order_id TEXT PRIMARY KEY,
+          remaining INTEGER NOT NULL CHECK (remaining BETWEEN 0 AND 25)
+        );
+        CREATE TABLE IF NOT EXISTS subscriptions (
+          subscription_id TEXT PRIMARY KEY,
+          plan TEXT NOT NULL,
+          changed REAL NOT NULL,
+          terminal INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS webhook_events (
           event_id TEXT PRIMARY KEY,
           provider TEXT NOT NULL,
@@ -152,6 +165,14 @@ export class BillingLedgerDO extends DurableObject<Env> {
         );
       `);
     });
+  }
+
+  // Resolve retries and refunds to the original workspace even if metadata changes.
+  async purchaseWorkspace(workspaceId: string): Promise<string> {
+    const bound = this.ctx.storage.kv.get<string>("workspace");
+    if (bound) return bound;
+    this.ctx.storage.kv.put("workspace", workspaceId);
+    return workspaceId;
   }
 
   // Existing provider ledgers hold claims made before per-order delivery.
@@ -222,7 +243,7 @@ export class BillingLedgerDO extends DurableObject<Env> {
 
   private defaultFreeQuota(): number {
     const parsed = Number(this.env.FREE_TIER_QUOTA);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 25;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 3;
   }
 
   private defaultAiCap(): number {
@@ -266,6 +287,7 @@ export class BillingLedgerDO extends DurableObject<Env> {
         periodMonth: month,
         quotaLimit: freeLimit,
         quotaUsed: 0,
+        packRemaining: 0,
         quotaRemaining: freeLimit,
         aiTokenCap: aiCap,
         aiTokensUsed: 0,
@@ -299,13 +321,23 @@ export class BillingLedgerDO extends DurableObject<Env> {
       row.period_month = month;
     }
 
+    // Legacy quota_used includes checks and resets monthly. Track free exports separately.
+    const packRemaining = this.ctx.storage.sql.exec<{ credits: number }>(
+      "SELECT COALESCE(SUM(remaining), 0) credits FROM packs"
+    ).one().credits;
+    if (row.plan === "free") {
+      // Anonymous browser balances contain only paid credits. Free requests use the IP ledger.
+      row.quota_limit = this.ctx.storage.kv.get("browserPurchase") ? 0 : this.defaultFreeQuota();
+      row.quota_used = this.ctx.storage.kv.get<number>("freeExports") ?? 0;
+    }
     return {
+      packRemaining,
       workspaceId: row.workspace_id,
       plan: row.plan,
       periodMonth: row.period_month,
       quotaLimit: row.quota_limit,
       quotaUsed: row.quota_used,
-      quotaRemaining: Math.max(0, row.quota_limit - row.quota_used),
+      quotaRemaining: Math.max(0, row.quota_limit - row.quota_used) + packRemaining,
       aiTokenCap: row.ai_token_cap,
       aiTokensUsed: row.ai_tokens_used,
       aiTokensRemaining: Math.max(0, row.ai_token_cap - row.ai_tokens_used),
@@ -317,13 +349,16 @@ export class BillingLedgerDO extends DurableObject<Env> {
   /**
    * Self-serve instant API key provisioning for a workspace.
    */
-  async provisionApiKey(workspaceId: string, label = "Default Sandbox Key"): Promise<ProvisionedApiKeyResult> {
-    const snapshot = this.ensureWorkspaceState(workspaceId);
+  async provisionApiKey(workspaceId: string, label = "Default Sandbox Key", newOnly = false): Promise<ProvisionedApiKeyResult | null> {
     const secretBytes = new Uint8Array(20);
     crypto.getRandomValues(secretBytes);
     const secretHex = bytesToHex(secretBytes);
     const apiKey = `ci_live_${workspaceId}_${secretHex}`;
     const keyHash = await sha256Hex(apiKey);
+    // Caller-chosen IDs cannot add a key to an existing workspace by guessing its name.
+    const snapshot = this.ensureWorkspaceState(workspaceId);
+    if (newOnly && (snapshot.plan !== "free" || snapshot.packRemaining ||
+        this.ctx.storage.sql.exec("SELECT 1 FROM api_keys LIMIT 1").toArray().length)) return null;
     const keyId = `key_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const keyPrefix = `ci_live_${workspaceId}_${secretHex.slice(0, 6)}...`;
     const createdAt = new Date().toISOString();
@@ -354,7 +389,7 @@ export class BillingLedgerDO extends DurableObject<Env> {
   }
 
   /**
-   * Validates optional API key, enforces monthly request quota, and atomically meters usage.
+   * Validates optional API key, enforces export quota, and atomically meters usage.
    */
   async verifyAndConsume(params: {
     workspaceId: string;
@@ -362,7 +397,7 @@ export class BillingLedgerDO extends DurableObject<Env> {
     operation: string;
     units: number;
   }): Promise<QuotaCheckResult> {
-    const snapshot = this.ensureWorkspaceState(params.workspaceId);
+
 
     if (params.rawApiKey) {
       const candidateHash = await sha256Hex(params.rawApiKey.trim());
@@ -385,39 +420,32 @@ export class BillingLedgerDO extends DurableObject<Env> {
           allowed: false,
           allowAi: false,
           reason: "INVALID_API_KEY",
-          snapshot,
+          snapshot: this.ensureWorkspaceState(params.workspaceId),
         };
       }
     }
 
+    // All asynchronous authentication is complete. Re-read and debit without yielding.
+    const snapshot = this.ensureWorkspaceState(params.workspaceId);
     const units = Math.max(0, Math.floor(params.units));
-    if (units > 0 && snapshot.quotaUsed + units > snapshot.quotaLimit) {
-      return {
-        authenticated: true,
-        allowed: false,
-        allowAi: false,
-        reason: "QUOTA_EXCEEDED",
-        snapshot,
-      };
+    if (units > snapshot.quotaRemaining) {
+      return { authenticated: true, allowed: false, allowAi: false, reason: "QUOTA_EXCEEDED", snapshot };
     }
-
-    const now = new Date().toISOString();
     if (units > 0) {
-      this.ctx.storage.sql.exec(
-        `UPDATE workspace_state
-         SET quota_used = quota_used + ?, updated_at = ?
-         WHERE workspace_id = ?`,
-        units,
-        now,
-        params.workspaceId
-      );
-      this.ctx.storage.sql.exec(
-        `INSERT INTO usage_events (operation, units, ai_tokens, created_at)
-         VALUES (?, ?, 0, ?)`,
-        params.operation,
-        units,
-        now
-      );
+      const { sql, kv } = this.ctx.storage;
+      const now = new Date().toISOString();
+      const base = Math.min(units, Math.max(0, snapshot.quotaLimit - snapshot.quotaUsed));
+      this.ctx.storage.transactionSync(() => {
+        if (snapshot.plan === "free") kv.put("freeExports", snapshot.quotaUsed + base);
+        else sql.exec("UPDATE workspace_state SET quota_used = quota_used + ?, updated_at = ? WHERE workspace_id = ?",
+          base, now, params.workspaceId);
+        for (let i = base; i < units; i++) {
+          sql.exec(`UPDATE packs SET remaining = remaining - 1 WHERE rowid =
+            (SELECT rowid FROM packs WHERE remaining > 0 ORDER BY rowid LIMIT 1) RETURNING remaining`).one();
+        }
+        sql.exec("INSERT INTO usage_events (operation, units, ai_tokens, created_at) VALUES (?, ?, 0, ?)",
+          params.operation, units, now);
+      });
     }
 
     const updated = this.ensureWorkspaceState(params.workspaceId);
@@ -456,7 +484,17 @@ export class BillingLedgerDO extends DurableObject<Env> {
     alreadyProcessed: boolean;
     snapshot: WorkspaceQuotaSnapshot;
   }> {
+    if (payload.workspaceId.startsWith("ws_anon_")) this.ctx.storage.kv.put("browserPurchase", true);
     const current = this.ensureWorkspaceState(payload.workspaceId);
+    const sql = this.ctx.storage.sql;
+    if (payload.packOrder) {
+      // A refund is a permanent tombstone, including when delivered before payment.
+      const result = payload.eventType === "order.refunded"
+        ? sql.exec(`INSERT INTO packs VALUES (?, 0) ON CONFLICT(order_id)
+            DO UPDATE SET remaining = 0 WHERE remaining > 0`, payload.packOrder)
+        : sql.exec("INSERT OR IGNORE INTO packs VALUES (?, 25)", payload.packOrder);
+      return { alreadyProcessed: !result.rowsWritten, snapshot: this.ensureWorkspaceState(payload.workspaceId) };
+    }
     const existing = this.ctx.storage.sql
       .exec<{ event_id: string }>(
         "SELECT event_id FROM webhook_events WHERE event_id = ?",
@@ -484,6 +522,29 @@ export class BillingLedgerDO extends DurableObject<Env> {
       now
     );
 
+    if (payload.provider === "polar" && payload.subscriptionId && !payload.license) {
+      const terminal = ["subscription.revoked", "order.refunded"].includes(payload.eventType);
+      const changed = payload.occurredAt ?? 0;
+      sql.exec(`INSERT INTO subscriptions VALUES (?, ?, ?, ?)
+        ON CONFLICT(subscription_id) DO UPDATE SET
+          plan = excluded.plan, changed = excluded.changed, terminal = excluded.terminal
+        WHERE terminal = 0 AND (excluded.terminal = 1 OR excluded.changed > changed
+          OR (excluded.changed = changed AND excluded.plan = 'free'))`,
+        payload.subscriptionId, payload.plan, changed, Number(terminal));
+      if (current.plan === "enterprise" || (current.plan === "pro" &&
+          current.externalSubscriptionId !== payload.subscriptionId &&
+          (!current.externalSubscriptionId || !sql.exec("SELECT 1 FROM subscriptions WHERE subscription_id = ?",
+            current.externalSubscriptionId).toArray().length))) {
+        return { alreadyProcessed: false, snapshot: current };
+      }
+      const best = sql.exec<{ plan: BillingPlan; subscription_id: string }>(
+        "SELECT * FROM subscriptions WHERE plan != 'free' ORDER BY plan = 'pro' DESC, changed DESC LIMIT 1"
+      ).toArray()[0];
+      const plan = best?.plan ?? "free";
+      payload = { ...payload, plan, subscriptionId: best?.subscription_id,
+        quotaLimit: plan === "pro" ? 10000 : plan === "starter" ? 100 : this.defaultFreeQuota(),
+        aiTokenCap: plan === "pro" ? 2000000 : this.defaultAiCap() };
+    }
     if (payload.license) this.ctx.storage.kv.put("license", payload.license);
     else this.ctx.storage.kv.delete("license");
     this.ctx.storage.sql.exec(

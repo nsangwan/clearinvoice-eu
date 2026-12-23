@@ -11,6 +11,22 @@ import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } fr
 import { escapeHtml } from "./html";
 
 export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): string {
+  const exportOffers = (context: "quota-exhausted-inline" | "post-run-result") => `
+    <div class="export-offers">
+      <div data-plan="pack19">
+        <a href="/checkout/pack19" data-checkout="pack19">Buy 25 exports · $19 one time</a>
+        ${priceFeedbackForm}
+      </div>
+      <div data-plan="starter">
+        <a href="/checkout/starter" data-checkout="starter">Starter · 100 exports · $19/mo</a>
+        ${priceFeedbackForm}
+      </div>
+      <div data-plan="pro">
+        <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="${context}">Pro · 10,000 API or MCP exports · $49/mo</a>
+        ${priceFeedbackForm}
+      </div>
+    </div>`;
+
   const prices = packages.map(p => "$" + p.usd);
   const localPreview = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname);
   const initialSamplesJson = JSON.stringify({
@@ -191,7 +207,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     #input-pane-heading { font-size:clamp(1.4rem,4vw,2rem); }
     #input-pane-heading + p { font-size:.96rem; }
     .workbench summary { cursor:pointer; color:var(--accent); font-weight:600; padding:.65rem 0; }
-    .workbench details { margin-block:.5rem; }
+    .workbench details:not(.price-feedback) { margin-block:.5rem; }
     .workbench .quota { display:block; text-align:center; margin:.6rem 0; }
     .workbench .upload-action {
       border:2px dashed var(--accent); background:var(--accent-soft); padding:1.5rem .75rem;
@@ -402,6 +418,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     .result-offer a, .pane-header a { color:var(--accent); font-weight:600; text-underline-offset:3px; }
     .result-offer a:hover, .pane-header a:hover { color:var(--accent-hover); }
     .offer-links { display:flex; flex-wrap:wrap; gap:.4rem 1rem; }
+    .export-offers { display:grid; gap:.65rem; width:100%; margin-top:.75rem; }
+    .export-offers a { display:block; }
+    .export-offers [data-plan=pack19] a { padding:.65rem .85rem; background:var(--accent); color:white; border-radius:.5rem; text-decoration:none; }
+    .export-offers [data-plan=pack19] a:hover { background:var(--accent-hover); }
     #action-error-banner strong { color:var(--err); }
     #action-error-cta:not([hidden]) { display:flex; flex-wrap:wrap; gap:.75rem; align-items:center; }
     .pane-header .compact-setup { margin-top:.65rem; font-variant-numeric:tabular-nums; }
@@ -818,7 +838,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     <a class="brand" href="/"><img src="/icon.svg" width="30" height="30" alt=""><span class="brand-title">ClearInvoice EU</span></a>
     <nav class="topbar-actions" aria-label="Main">
       <a class="nav-btn" href="/setup">Setup packages</a>
-      <a class="nav-btn" href="/pricing">API pricing</a>
+      <a class="nav-btn" href="/pricing">Pricing</a>
       <a class="nav-btn" href="/docs">Docs</a>
       <button type="button" id="open-api-modal-btn" class="nav-btn">API key</button>
     </nav>
@@ -845,8 +865,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <strong>Choose file</strong>
           <small>XML, JSON, CSV or PDF with embedded invoice XML (up to 5 MB)</small>
         </label>
-        <span id="quota-indicator" class="quota" role="status">25 free checks per month</span>
-        <p id="sample-heading">Samples use no free checks</p>
+        <span id="quota-indicator" class="quota" role="status">Unlimited free checks and previews · 3 free lifetime exports</span>
+        <p id="checkout-success" role="status" hidden>Back from checkout. Your export balance updates after payment. <a href="/">Refresh balance</a></p>
+        <span class="quota"><a href="/pricing">25 exports for $19 once · Starter from $19/mo</a></span>
+        <p id="sample-heading">Sample downloads are free</p>
         <div class="sample-grid" role="group" aria-labelledby="sample-heading">
           <button type="button" class="btn" id="sample-broken-xml-btn">
             <span class="btn-title">Try a sample invoice</span>
@@ -932,7 +954,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       <div id="verification-banner" class="verification-banner" role="region" aria-label="EN 16931 validation status">
         <div>
           <span id="badge-headline" class="badge-headline">Checking invoice…</span>
-          <span id="badge-sub" class="badge-sub">Samples use no free checks.</span>
+          <span id="badge-sub" class="badge-sub">Sample downloads are free.</span>
         </div>
         <button type="button" id="quick-repair-btn" class="btn" hidden>
           <span class="btn-title">Recalculate totals and check codes</span>
@@ -944,8 +966,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <strong id="action-error-title">Request could not be completed</strong>
         <p id="action-error-msg"></p>
         <div id="action-error-cta" hidden>
-          <a id="action-error-upgrade" href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="quota-exhausted-inline">Upgrade to ClearInvoice EU Pro ($49/mo) →</a>
-          ${priceFeedbackForm}
+          ${exportOffers("quota-exhausted-inline")}
           <button type="button" class="chip-btn" id="action-error-activate-btn">Activate Polar License Key</button>
         </div>
       </aside>
@@ -1130,7 +1151,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
               <span class="btn-desc">Renders live D16B CrossIndustryInvoice XML below</span>
             </button>
           </div>
-          <pre id="xml-preview-box" class="xml-preview"><code>Select UBL or CII to inspect the XML. You can preview a draft even if the invoice has errors.</code></pre>
+          <pre id="xml-preview-box" class="xml-preview"><code>Choose UBL or CII to preview part of the XML for free, even if the invoice has errors.</code></pre>
         </div>
       </div>
 
@@ -1184,11 +1205,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
       </div>
       <aside class="result-offer" id="post-run-pro" hidden aria-labelledby="pro-title">
-        <strong id="pro-title">ClearInvoice EU Pro ($49/mo)</strong>
+        <strong id="pro-title">Need more exports?</strong>
         <div id="pro-next"></div>
-        <p>Process batches as ZIP files or run up to 10,000 checks and conversions each month through REST or MCP.</p>
-        <a id="post-run-polar-cta" href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="post-run-result">Upgrade to Pro · $49/mo →</a> · <a href="/billing/wise">Pay by Wise invoice</a>
-        ${priceFeedbackForm}
+        <p>Prepare for Germany’s January 1, 2027 B2B e-invoicing mandate with a 25-Invoice Compliance Pack. Credits never expire and there’s no automatic renewal.</p>
+        ${exportOffers("post-run-result")}
+        <a href="/billing/wise">Pay by Wise invoice</a>
         <details id="wise-invoice-box">
           <summary id="wise-invoice-trigger">Pay by Wise B2B invoice (EUR, GBP, USD, CAD)</summary>
           <form id="wise-lead-form" class="wise-form-grid" action="/api/v1/lead" method="POST">
@@ -1238,9 +1259,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <div id="pass-offer" hidden>
           <div class="offer-links">
             <a id="pass-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Compare setup packages</a>
-            <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
+            <div>
+              <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
+              ${priceFeedbackForm}
+            </div>
           </div>
-          ${priceFeedbackForm}
         </div>
       </aside>
 
@@ -1255,7 +1278,6 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
   <details id="billing">
     <summary>Activate Polar License Key</summary>
-    <p id="checkout-success" role="status" hidden><strong>Checkout complete.</strong> Paste the CLEU-… key from your Polar receipt or customer portal below to unlock Pro.</p>
     <form id="license-form" method="post">
       <label for="license-key">ClearInvoice EU Pro license key</label>
       <input id="license-key" type="password" placeholder="CLEU-…" autocomplete="off" spellcheck="false" required aria-describedby="license-status">
@@ -1288,7 +1310,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
   <dialog id="api-key-dialog" closedby="any" aria-labelledby="api-key-dialog-title">
     <div class="dialog-body">
       <h1 id="api-key-dialog-title">Create an API key</h1>
-      <p>Connect your billing system, Claude Desktop or Cursor. Your key includes 25 free checks or conversions per month.</p>
+      <p>Connect your billing system, Claude Desktop or Cursor. Validation and previews are free. Each download uses one export.</p>
 
       <form id="create-key-form" action="/api/v1/keys" method="POST">
         <div class="field">
@@ -1318,7 +1340,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     <form method="dialog" class="dialog-footer">
       <button type="submit" class="btn">
         <span class="btn-title">Close API Key &amp; MCP Dialog</span>
-        <span class="btn-desc">Returns focus to the EN 16931 Workbench (or press Esc)</span>
+        <span class="btn-desc">Returns focus to the invoice editor (or press Esc)</span>
       </button>
     </form>
   </dialog>
@@ -1349,9 +1371,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     const billing = document.getElementById("billing");
     const confirmation = document.getElementById("checkout-success");
     if (new URLSearchParams(location.search).get("checkout") === "success") {
-      billing.open = true;
       confirmation.hidden = false;
-      announce("Checkout complete. Paste your Polar license key below to activate Pro.");
+      announce(confirmation.textContent);
     }
     fetch("/api/v1/config")
       .then(res => res.ok ? res.json() : null)
@@ -1429,8 +1450,16 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     function updateQuotaBadge(quota) {
       if (!quota) return;
       quotaUpdated = true;
+      if (currentApiKey && /^ws_[a-z0-9]{8,24}$/.test(quota.workspaceId)) {
+        for (const link of document.querySelectorAll("a[data-checkout]")) {
+          const target = new URL(link.href);
+          target.searchParams.set("workspace_id", quota.workspaceId);
+          link.href = target.href;
+        }
+      }
       const el = document.getElementById("quota-indicator");
-      el.textContent = quota.quotaRemaining + " of " + quota.quotaLimit + " checks left this month";
+      el.textContent = "Unlimited free checks and previews · " + quota.quotaRemaining +
+        (quota.plan === "free" && !quota.packRemaining ? " of 3 free lifetime exports left" : " exports left");
     }
 
     function getSelectedProfile() {
@@ -1592,8 +1621,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     function showPro(valid, subject) {
       if (currentIsSample) return;
       document.getElementById("pro-next").textContent = valid
-        ? subject + " passed. Run the same checks on your next batch."
-        : "Fix the flagged fields in " + subject + " before sending. Check every invoice in your next batch.";
+        ? subject + " passed."
+        : "Fix the flagged fields in " + subject + " before sending.";
       document.getElementById("post-run-pro").hidden = false;
     }
 
@@ -1690,22 +1719,23 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     function showActionError(data, fallbackMsg, status = 0) {
       const isQuota = status === 402 || (data && data.error === "QUOTA_EXCEEDED");
       const msg = isQuota
-        ? "Upgrade or activate a license to check more invoices this month. Samples are still free."
+        ? "Checks and previews are still free. Buy a pack or subscribe to download this invoice."
         : (data && data.message) || fallbackMsg;
       if (data && data.quota) updateQuotaBadge(data.quota);
       if (actionErrorTitle) {
         actionErrorTitle.textContent = isQuota
-          ? "You’ve used your 25 free checks this month"
+          ? "You’ve used all your exports"
           : "Request could not be completed";
       }
       if (actionErrorMsg) actionErrorMsg.textContent = msg;
       if (actionErrorCta) actionErrorCta.hidden = !isQuota;
+      if (isQuota) document.getElementById("post-run-pro").hidden = true;
       if (actionErrorBanner) actionErrorBanner.hidden = false;
       if (!currentValidation) {
         const banner = document.getElementById("verification-banner");
         if (banner) banner.className = "verification-banner is-invalid";
         document.getElementById("badge-headline").textContent = isQuota
-          ? "Monthly check limit reached"
+          ? "Export limit reached"
           : "Verification paused";
         document.getElementById("badge-sub").textContent = msg;
       }
@@ -2256,6 +2286,19 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     async function compileArtifact(format, download = true) {
       const edited = download ? currentInvoice : syncFormEditsIntoInvoice();
       if (!edited) return;
+      if (download && exportInProgress) return;
+      if (download) exportInProgress = true;
+      try {
+        await requestArtifact(edited, format, download);
+      } catch {
+        showActionError(null, "Couldn’t load the file. Check your connection and try again.");
+      } finally {
+        if (download) exportInProgress = false;
+      }
+    }
+
+    let exportInProgress = false;
+    async function requestArtifact(edited, format, download) {
       const res = await fetch("/api/v1/compile", {
         method: "POST",
         headers: authHeaders(),
@@ -2263,6 +2306,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           isSample: currentIsSample, invoice: edited,
           profile: getSelectedProfile(),
           format,
+          preview: !download,
           allowInvalidDraft: !download,
         }),
       });

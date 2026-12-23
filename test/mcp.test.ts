@@ -12,14 +12,16 @@ import type { OpsEventPayload } from "../src/opsTelemetry";
 async function call(name: string, args: object, headers: Record<string, string> = {}) {
   const events: OpsEventPayload[] = [];
   let meterCalls = 0;
+  let meterUnits = 0;
   const request = new Request("https://clearinvoice.example/mcp", {
     method: "POST", headers,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   });
   const response = await handleMcpPostJsonRpc(request, {
     env,
-    meterOperation: async () => {
+    meterOperation: async (_operation, units) => {
       meterCalls++;
+      meterUnits += units;
       return {
         authenticated: true, allowed: true, allowAi: false,
         snapshot: {
@@ -35,7 +37,7 @@ async function call(name: string, args: object, headers: Record<string, string> 
   });
   const { result, error } = await response.json() as any;
   const stages = events.flatMap(event => event.kind === "funnel" ? [event.stage] : []);
-  return { result, error, meterCalls, data: result?.structuredContent, events, stages };
+  return { result, error, meterCalls, meterUnits, data: result?.structuredContent, events, stages };
 }
 
 const validate = "validate_en16931_invoice";
@@ -165,7 +167,7 @@ describe("hosted MCP installation", () => {
     const { result } = await (await rpc("tools/list")).json() as any;
     expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([validate, map, lookup.name]);
     expect(result.tools[1].description).toContain('"invoice_id":"0007"');
-    expect(await verifyLookup()).toMatchObject({ quotaLimit: 25 });
+    expect(await verifyLookup()).toMatchObject({ quotaLimit: 3 });
   });
 
   it("accepts a provisioned bearer and rejects a wrong secret for the same workspace", async () => {
@@ -508,6 +510,8 @@ describe("MCP friction hardening & defensive normalization", () => {
     const disc = (await getRes.json()) as any;
     expect(disc.serverCard).toBe("https://clearinvoice.pistacks.com/.well-known/mcp/server-card.json");
     expect(disc.upgrade).toEqual({
+      packUrl: "https://clearinvoice.pistacks.com/checkout/pack19",
+      starterUrl: "https://clearinvoice.pistacks.com/checkout/starter",
       plan: "ClearInvoice EU Pro ($49/mo)",
       checkoutUrl: PRO_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
@@ -792,7 +796,7 @@ describe.each([[validate, "invoice"], [map, "input"]])("%s probe filtering", (na
     for (const sample of [await call(name, { ...args, isSample: true }),
       await call(name, args, { "X-PiStack-Sample": "1" })]) {
       expect(sample.events).toEqual([expect.objectContaining({ stage: "sample_run" })]);
-      expect(sample.meterCalls).toBe(1);
+      expect(sample.meterUnits).toBe(name === map ? 1 : 0);
     }
   });
 });

@@ -18,7 +18,7 @@ A buyer may reject an invoice for a one-cent VAT difference (`BR-CO-15`, `BR-CO-
    - Verifies `BR-01`..`BR-27` mandatory fields & code lists, `BR-CO-09`..`BR-CO-26` arithmetic with half-up rounding to two decimal places, `BR-S-01`..`BR-S-10` standard-rated VAT invariants, **ISO 13616 Mod-97 IBAN checksums** across 75+ countries, and **KoSIT XRechnung 3.0 `BR-DE-*` + `Leitweg-ID` Mod-97** rules.
    - Compiles **Factur-X 1.0.07 Hybrid PDF/A-3** (visual A4 invoice with embedded `factur-x.xml` Associated File & uncompressed XMP `<fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>` metadata), **Peppol / XRechnung OASIS UBL 2.1 XML**, and **UN/CEFACT CII D16B XML**.
 3. **Per-Tenant SQLite Durable Object Metering & Streamable HTTP MCP (`src/billing/`, `src/mcp/`):**
-   - Isolated per-workspace SQLite `BillingLedgerDO` enforcing 25 free validations/compilations per month, hard monthly AI token margin guardrails, Web Crypto HMAC-SHA256 verified **Polar.sh** & **Dodo Payments** entitlement webhooks, and structured `HTTP 402` (`x402`) upgrade responses.
+   - Isolated per-workspace SQLite `BillingLedgerDO` enforcing 3 lifetime free exports with unlimited validation, hard monthly AI token margin guardrails, Web Crypto HMAC-SHA256 verified **Polar.sh** & **Dodo Payments** entitlement webhooks, and structured `HTTP 402` (`x402`) upgrade responses.
    - Native Streamable HTTP / JSON-RPC 2.0 MCP server at `/mcp` exposing `validate_en16931_invoice`, `map_and_compile_einvoice`, and `explain_schematron_error`.
 
 ---
@@ -42,13 +42,13 @@ Use `npm run dev` for previews. Running `wrangler dev` directly can infer the pr
 | --- | --- | --- |
 | `/` | `GET` | Interactive Split-Pane EN 16931 Compliance Workbench |
 | `/docs` | `GET` | Developer REST v1 & MCP Integration Reference |
-| `/api/v1/keys` | `POST` | Self-serve instant Sandbox Bearer API key generator (`25/mo` free) |
+| `/api/v1/keys` | `POST` | Self-serve instant Sandbox Bearer API key generator (3 free lifetime exports) |
 | `/api/v1/map` | `POST` | Messy Stripe/Shopify/ERP/CSV/text → Verified EN 16931 JSON (3-turn verifier) |
 | `/api/v1/steer` | `POST` | Plain-English conversational mutations + immediate deterministic re-validation |
 | `/api/v1/validate` | `POST` | Deterministic EN 16931 / Factur-X / XRechnung / Peppol verifier (JSON or UBL/CII XML) |
 | `/api/v1/compile` | `POST` | Compiles `facturx-pdf` (PDF/A-3 + embedded XML), `ubl` (UBL 2.1), `cii` (CII D16B), or `all` |
 | `/mcp` | `GET` / `POST` | Streamable HTTP / JSON-RPC 2.0 MCP Server for Claude, Cursor & enterprise agents |
-| `/api/webhooks/polar` | `POST` | HMAC-SHA256 verified Polar.sh subscription entitlement webhook |
+| `/api/webhooks/polar` | `POST` | HMAC-SHA256 verified Polar.sh order and subscription entitlement webhook |
 | `/api/webhooks/dodo` | `POST` | HMAC-SHA256 verified Dodo Payments subscription entitlement webhook |
 
 ## MCP client configuration

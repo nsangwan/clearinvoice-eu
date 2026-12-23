@@ -1,6 +1,13 @@
 import registry from "../server.json";
 import { emitOps, OPS_APP } from "./opsTelemetry";
 
+export function offers(query = "") {
+  return {
+    packUrl: registry.websiteUrl + "/checkout/pack19" + query,
+    starterUrl: registry.websiteUrl + "/checkout/starter" + query,
+  };
+}
+
 export const PRO_URL = registry.websiteUrl + "/checkout/pro";
 export const DODO_URL = registry.websiteUrl + "/api/checkout/dodo";
 export const WISE_URL = registry.websiteUrl + "/billing/wise";
@@ -65,7 +72,7 @@ function trackNavigation(request: Request, ctx: ExecutionContext, route: string)
   return { "Set-Cookie": checkoutCookie + "=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax" };
 }
 
-export function checkout(request: Request, env: Env, ctx: ExecutionContext): Response {
+export function checkout(request: Request, env: Env, ctx: ExecutionContext, defaultWorkspace?: string): Response {
   const url = new URL(request.url);
   const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -76,14 +83,19 @@ export function checkout(request: Request, env: Env, ctx: ExecutionContext): Res
     const dodo = url.pathname === "/api/checkout/dodo";
     const base = dodo
       ? (/^https:\/\/checkout\.dodopayments\.com\/buy\/[\w-]+$/.test(env.DODO_CHECKOUT_URL) ? env.DODO_CHECKOUT_URL : null)
-      : validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+      : validatePolarCheckoutUrl(url.pathname === "/checkout/pack19" ? env.POLAR_PACK_CHECKOUT_URL
+        : url.pathname === "/checkout/starter" ? env.POLAR_STARTER_CHECKOUT_URL : env.POLAR_CHECKOUT_URL);
     if (base) {
       const target = new URL(base);
-      const workspace = url.searchParams.get("workspace_id");
+      const requested = url.searchParams.get("workspace_id");
+      const workspace = requested && (dodo || /^ws_[a-z0-9]{8,24}$/.test(requested)) ? requested : defaultWorkspace;
       if (workspace && /^ws_(?:anon_)?[a-z0-9]{8,24}$/.test(workspace)) {
-        target.searchParams.set(dodo ? "metadata_workspace_id" : "metadata[workspace_id]", workspace);
+        target.searchParams.set(dodo ? "metadata_workspace_id" : "reference_id", workspace);
       }
       return new Response(null, { status: 307, headers: { ...headers, ...trackNavigation(request, ctx, url.pathname), Location: target.href } });
+    }
+    if (url.pathname === "/checkout/pack19" || url.pathname === "/checkout/starter") {
+      return new Response(head ? null : "Checkout unavailable. Please try again later.", { status: 503, headers });
     }
     if (/\bapplication\/json\b/i.test(request.headers.get("Accept") || "")) {
       return new Response(head ? null : JSON.stringify({ error: "CHECKOUT_UNAVAILABLE", wiseUrl: WISE_URL }), {

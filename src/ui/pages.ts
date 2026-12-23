@@ -45,7 +45,7 @@ function renderShell(params: {
     {
       href: "/pricing",
       label: "Pricing ($49/mo Pro)",
-      sub: "25 free/mo & 10,000 Pro quota",
+      sub: "3 free exports · paid plans from $19",
     },
     {
       href: "/docs",
@@ -261,12 +261,12 @@ export function renderDocsPage(origin: string): string {
     <article class="card">
       <span class="pill">REST v1 + Streamable HTTP MCP 2025-03-26</span>
       <h1>ClearInvoice EU Developer &amp; Agent API Reference</h1>
-      <p>ClearInvoice EU separates fuzzy schema mapping from statutory compliance: Cloudflare Workers AI (plus deterministic ERP heuristics) maps arbitrary Stripe, Shopify, CSV, or ERP payloads into canonical EN 16931 JSON, and a <strong>TypeScript validator</strong> verifies <code>BR-CO-*</code> arithmetic, ISO 13616 Mod-97 IBAN checksums, and German KoSIT <code>Leitweg-ID</code> routing before emitting OASIS UBL 2.1 XML, UN/CEFACT CII XML, and Factur-X 1.0.07 PDF/A-3.</p>
+      <p>ClearInvoice EU separates fuzzy schema mapping from statutory compliance: Cloudflare Workers AI (plus ERP heuristics) maps arbitrary Stripe, Shopify, CSV, or ERP payloads into canonical EN 16931 JSON, and a <strong>TypeScript validator</strong> verifies <code>BR-CO-*</code> arithmetic, ISO 13616 Mod-97 IBAN checksums, and German KoSIT <code>Leitweg-ID</code> routing before emitting OASIS UBL 2.1 XML, UN/CEFACT CII XML, and Factur-X 1.0.07 PDF/A-3.</p>
 
       ${setupCheckLink()}
 
       <h2>1. Provision a Self-Serve Sandbox API Key</h2>
-      <p>Provision a free workspace key (25 validations/compilations per month, isolated in your own SQLite Durable Object ledger):</p>
+      <p>Provision a free workspace key (3 lifetime exports and unlimited validation):</p>
       <pre><code>curl -X POST ${escapeHtml(origin)}/api/v1/keys \\
   -H "Content-Type: application/json" \\
   -d '{"label":"ERP Staging Pipeline"}'</code></pre>
@@ -295,7 +295,7 @@ export function renderDocsPage(origin: string): string {
   }'</code></pre>
 
       <h2>3. Compile Factur-X PDF/A-3, Peppol UBL 2.1 XML &amp; XRechnung CII XML</h2>
-      <p><code>POST /api/v1/compile</code> accepts a canonical <code>invoice</code> object and <code>format</code> (<code>"facturx-pdf"</code>, <code>"ubl"</code>, <code>"cii"</code>, or <code>"all"</code>). Compilation fails closed with HTTP 422 if deterministic EN 16931 rules fail unless <code>allowInvalidDraft: true</code> is explicitly passed.</p>
+      <p><code>POST /api/v1/compile</code> accepts a canonical <code>invoice</code> object and <code>format</code> (<code>"facturx-pdf"</code>, <code>"ubl"</code>, <code>"cii"</code>, or <code>"all"</code>). Compilation fails closed with HTTP 422 if EN 16931 rules fail unless <code>allowInvalidDraft: true</code> is explicitly passed.</p>
       <pre><code>curl -X POST ${escapeHtml(origin)}/api/v1/compile \\
   -H "Authorization: Bearer ci_live_&lt;workspace&gt;_&lt;secret&gt;" \\
   -H "Content-Type: application/json" \\
@@ -424,12 +424,12 @@ export function renderTermsPage(): string {
       <p>These Terms of Service govern access to ClearInvoice EU's web workbench, REST v1 endpoints, and Model Context Protocol (MCP) server.</p>
 
       <h2>1. Service Scope &amp; Technical Compliance Verification</h2>
-      <p>ClearInvoice EU provides deterministic syntactic and semantic verification against published CEN EN 16931-1, FNFE-MPE Factur-X 1.0.07, KoSIT XRechnung 3.0, and OpenPeppol BIS Billing 3.0 specifications. ClearInvoice EU provides technical tools. It does not act as a chartered tax advisor, accredited French Plateforme de Dématérialisation Partenaire (PDP), or legal representative. You remain responsible for the factual accuracy of tax rates, exemption grounds, and beneficiary bank accounts on issued invoices.</p>
+      <p>ClearInvoice EU provides syntactic and semantic verification against published CEN EN 16931-1, FNFE-MPE Factur-X 1.0.07, KoSIT XRechnung 3.0, and OpenPeppol BIS Billing 3.0 specifications. ClearInvoice EU provides technical tools. It does not act as a chartered tax advisor, accredited French Plateforme de Dématérialisation Partenaire (PDP), or legal representative. You remain responsible for the factual accuracy of tax rates, exemption grounds, and beneficiary bank accounts on issued invoices.</p>
 
       <h2>2. Metered Quotas, Margin Guardrails &amp; Subscriptions</h2>
       <ul>
-        <li><strong>Free Sandbox Tier:</strong> Includes 25 validations or compilations per workspace per calendar month at no charge.</li>
-        <li><strong>Paid Tiers (Pro &amp; Enterprise):</strong> Billed monthly via Polar.sh or Dodo Payments as Merchant of Record. Once a workspace reaches its monthly quota, API endpoints return a structured <code>HTTP 402 Payment Required</code> response containing upgrade URLs.</li>
+        <li><strong>Free Sandbox Tier:</strong> Includes unlimited validation and 3 lifetime exports per workspace. Anonymous free exports are shared by IP address.</li>
+        <li><strong>Paid exports:</strong> The $19 pack includes 25 non-expiring exports. Starter and Pro subscriptions are billed monthly via Polar.sh or Dodo Payments as Merchant of Record. Once a workspace reaches its monthly quota, API endpoints return a structured <code>HTTP 402 Payment Required</code> response containing upgrade URLs.</li>
         <li><strong>Fair Use &amp; Security:</strong> Automated credential stuffing, scraping, or attempts to bypass workspace metering are prohibited and result in key revocation.</li>
       </ul>
 

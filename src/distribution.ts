@@ -1,7 +1,7 @@
 import { wiseInvoiceRequest } from "./repair";
 import { samplePacks } from "./sample-packs";
 import registry from "../server.json";
-import { PRO_URL } from "./checkout";
+import { offers, PRO_URL } from "./checkout";
 import { MCP_PROTOCOL_VERSION, MCP_TOOLS_CATALOG } from "./mcp/server";
 import { CLEARINVOICE_ICON_PATH } from "./ui/icon";
 
@@ -49,7 +49,7 @@ export const CLEARINVOICE_SITEMAP_ENTRIES: ReadonlyArray<SitemapEntry> = [
 export function buildMcpRegistryManifest(env: Env) {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
-  const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "25", 10) || 25;
+  const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "3", 10) || 3;
 
   return {
     schemaVersion: "1.0",
@@ -92,12 +92,14 @@ export function buildMcpRegistryManifest(env: Env) {
       alternateHeader: "X-API-Key: ci_live_<workspace>_<secret>",
       sandboxKeyEndpoint: `${origin}/api/v1/keys`,
       freeTier: {
-        monthlyQuota: freeQuota,
+        lifetimeExports: freeQuota,
         priceUsd: 0,
         signupRequired: false,
         notes:
-          "Anonymous callers get 25 free validations/compilations per month immediately, or can provision an isolated workspace key via POST /api/v1/keys without signup.",
+          "Anonymous callers get unlimited validation and 3 lifetime exports, or can provision an isolated workspace key via POST /api/v1/keys without signup.",
       },
+      pack: { exports: 25, priceUsd: 19, checkoutUrl: offers().packUrl },
+      starter: { monthlyQuota: 100, priceMonthlyUsd: 19, checkoutUrl: offers().starterUrl },
       proTier: {
         name: "ClearInvoice EU Pro",
         monthlyQuota: 10000,
@@ -125,7 +127,7 @@ export function buildMcpRegistryManifest(env: Env) {
 
 export function buildMcpServerCard(env: Env) {
   const origin = CLEARINVOICE_CANONICAL_ORIGIN;
-  const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "25", 10) || 25;
+  const freeQuota = Number.parseInt(env.FREE_TIER_QUOTA || "3", 10) || 3;
   const remote = registry.remotes[0];
 
   return {
@@ -156,10 +158,12 @@ export function buildMcpServerCard(env: Env) {
     },
     pricing: {
       freeTier: {
-        monthlyQuota: freeQuota,
+        lifetimeExports: freeQuota,
         priceUsd: 0,
         signupRequired: false,
       },
+      pack: { exports: 25, priceUsd: 19, checkoutUrl: offers().packUrl },
+      starter: { monthlyQuota: 100, priceMonthlyUsd: 19, checkoutUrl: offers().starterUrl },
       proTier: {
         name: "ClearInvoice EU Pro",
         monthlyQuota: 10000,
@@ -248,7 +252,7 @@ ${diagnosticLinks}
 - [Setup packages](${origin}/setup) cover mapping, validation and automated integration for a one-time fee starting at $329.
 - ${wiseInvoiceRequest.method} ${wiseInvoiceRequest.url} — ${wiseInvoiceRequest.description}
 - [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Inspect ${samplePacks.length} verified vendor sample packs covering ${samplePacks.map(pack => pack.vendor).join(", ")}. Try six live JSON mappers. Native mapping also supports Stripe.
-- [Pricing & Plans](${origin}/pricing): Free Sandbox (25/mo, no registration required) and ${proPricingNote}.
+- [Pricing & Plans](${origin}/pricing): 3 free lifetime exports, $19 for 25 exports, $19/month Starter and ${proPricingNote}.
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.
 - [Full Technical LLM & Agent Specification](${origin}/llms-full.txt): Complete schemas, 41-rule catalog, and JSON-RPC 2.0 MCP payloads.
 
@@ -264,13 +268,13 @@ ${diagnosticLinks}
 
 ## REST v1 Endpoints
 
-- \`POST ${origin}/api/v1/keys\` — Provision an isolated workspace Bearer key (\`25\` free calls/month, no signup).
+- \`POST ${origin}/api/v1/keys\` — Provision an isolated workspace Bearer key (3 free lifetime exports, no signup).
 - \`POST ${origin}/api/v1/map\` — Map Stripe/Shopify/ERP/CSV/XML input to verified canonical \`EN16931Invoice\` JSON.
 - \`POST ${origin}/api/v1/validate\` — Deterministically validate XML or canonical JSON (optional \`recalculateTotals: true\`).
 - \`POST ${origin}/api/v1/steer\` — Apply plain-English edits (e.g. setting \`Leitweg-ID\`, seller contact, IBAN, or VAT category) with deterministic recalculation.
 - \`POST ${origin}/api/v1/compile\` — Compile verified invoice to binary \`application/pdf\` (\`facturx-pdf\`), \`application/xml\` (\`ubl\` or \`cii\`), or JSON bundle (\`all\`).
 - \`POST ${origin}/api/v1/explain\` — Deterministic Schematron rule lookup.
-- \`GET ${origin}/api/v1/quota\` — Inspect monthly workspace usage and entitlement status.
+- \`GET ${origin}/api/v1/quota\` — Inspect workspace usage and entitlement status.
 
 ## Publisher & Support
 
@@ -405,7 +409,7 @@ curl -X POST ${origin}/mcp \\
 
 ## 4. Quotas, Pricing & Billing
 
-- **Free Sandbox:** \`25\` validations/compilations per calendar month per workspace (anonymous IP or self-serve \`POST /api/v1/keys\`), \`$0/mo\`.
+- **Free Sandbox:** Unlimited validation and 3 lifetime exports per workspace (anonymous IP or self-serve \`POST /api/v1/keys\`), \`$0/mo\`.
 - **ClearInvoice EU Pro:** \`10,000\` validations/compilations per month, full Factur-X PDF/A-3 + XRechnung 3.0.2 + Peppol UBL 2.1 + Workers AI Mapper, \`$49/mo\` via Polar.sh: ${PRO_URL}
 - [One-time setup packages](${origin}/setup)
 - ${wiseInvoiceRequest.method} ${wiseInvoiceRequest.url} — ${wiseInvoiceRequest.description}
