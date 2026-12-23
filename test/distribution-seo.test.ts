@@ -72,7 +72,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
   it.each(["/", "/support", "/pricing"])("links to the publisher from %s", async (path) => {
     const res = await exports.default.fetch(CLEARINVOICE_CANONICAL_ORIGIN + path);
     const html = await res.text();
-    expect(html).toContain('href="https://pistacks.com"');
+    expect(html).toContain('href="https://hub.pistacks.com"');
     if (path === "/support") expect(html).toContain("mailto:hello@pistacks.com");
   });
 
@@ -248,7 +248,7 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
       expect(manifest.name).toBe("clearinvoice-eu");
       expect(manifest.publisher).toMatchObject({
         name: "PiStack",
-        url: "https://pistacks.com",
+        url: "https://hub.pistacks.com",
         supportEmail: "hello@pistacks.com",
       });
       expect(manifest.version).toBe("1.0.3");
