@@ -37,7 +37,7 @@ describe("Clockify Marketplace Add-on manifest & icon", () => {
     expect(manifest.name.length).toBeLessThanOrEqual(50);
     expect(manifest.description).toContain("EN 16931 XRechnung 3.0.2 XML");
     expect(manifest.baseUrl).toBe("https://clearinvoice.pistacks.com");
-    expect(manifest.minimalSubscriptionPlan).toBe("FREE");
+    expect(manifest.minimalSubscriptionPlan).toBe("STANDARD");
     expect(manifest.iconPath).toBe("/clockify/icon.svg");
     expect(manifest.scopes).toEqual(["INVOICE_READ", "CLIENT_READ", "WORKSPACE_READ"]);
     expect(new Set(manifest.scopes).size).toBe(manifest.scopes.length);

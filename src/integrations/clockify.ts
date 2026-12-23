@@ -50,7 +50,7 @@ export function buildClockifyManifest(): ClockifyManifest {
     name: CLOCKIFY_ADDON_NAME,
     description: CLOCKIFY_ADDON_DESCRIPTION,
     baseUrl: CLEARINVOICE_CANONICAL_ORIGIN,
-    minimalSubscriptionPlan: "FREE",
+    minimalSubscriptionPlan: "STANDARD",
     iconPath: "/clockify/icon.svg",
     scopes: ["INVOICE_READ", "CLIENT_READ", "WORKSPACE_READ"],
     components: [
