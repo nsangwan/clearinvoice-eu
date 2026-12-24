@@ -53,36 +53,41 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
   <meta property="og:url" content="${CLEARINVOICE_CANONICAL_ORIGIN}/">
   <style>
     :root {
-      --bg: #f4f6fa;
+      --bg: #f6f4ed;
       --surface: #ffffff;
-      --surface-alt: #f8fafc;
-      --ink: #0b192c;
-      --ink-secondary: #344054;
-      --muted: #475467;
-      --border: #cfd7e3;
-      --border-strong: #98a2b3;
-      --accent: #1456c2;
-      --accent-hover: #0e4299;
-      --accent-soft: #eef4ff;
-      --ok: #067647;
-      --ok-bg: #ecfdf3;
-      --ok-border: #abefc6;
+      --surface-alt: #fbfaf6;
+      --surface-muted: #efeae0;
+      --ink: #131a24;
+      --ink-secondary: #2e3846;
+      --muted: #4b5563;
+      --border: #d8d1c2;
+      --border-strong: #b7ae9b;
+      --accent: #0f2942;
+      --accent-hover: #091b2d;
+      --accent-soft: #e7eef5;
+      --brass: #8a6518;
+      --brass-bg: #faf2df;
+      --ok: #165b33;
+      --ok-bg: #eaf5ee;
+      --ok-border: #96cfa9;
       --err: #b42318;
-      --err-bg: #fef3f2;
-      --err-border: #fecdca;
-      --warn: #b54708;
-      --warn-bg: #fffaeb;
-      --warn-border: #fedf89;
-      --code-bg: #0f172a;
-      --code-ink: #e2e8f0;
+      --err-bg: #fef2f2;
+      --err-border: #f2b8b3;
+      --warn: #8a6518;
+      --warn-bg: #faf2df;
+      --warn-border: #dec792;
+      --code-bg: #091b2d;
+      --code-ink: #f6f4ed;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--ink);
-      line-height: 1.5;
+      line-height: 1.55;
       -webkit-font-smoothing: antialiased;
     }
     .visually-hidden {
@@ -96,63 +101,67 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       border: 0 !important;
       white-space: nowrap !important;
     }
-    /* Top Institutional Header */
+    /* Top Prussian-Navy Statutory Header */
     .topbar {
-      background: var(--surface);
-      border-block-end: 1px solid var(--border);
-      padding: 0.75rem 1.25rem;
+      background: var(--accent);
+      border-block-end: 3px solid var(--brass);
+      padding: 0.7rem 1.5rem;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 0.85rem;
+      color: #f6f4ed;
     }
     .brand {
       display: flex;
       align-items: center;
       gap: 0.75rem;
       text-decoration: none;
-      color: var(--ink);
+      color: #ffffff;
     }
-    .brand-title { font-weight: 700; font-size: 1.05rem; display: block; line-height: 1.2; }
+    .brand-copy { display: flex; flex-direction: column; gap: 1px; }
+    .brand-title { font-family: var(--serif); font-weight: 700; font-size: 1.2rem; display: block; line-height: 1.15; color: #ffffff; }
+    .brand-sub { font-family: var(--mono); font-size: 0.67rem; letter-spacing: 0.05em; text-transform: uppercase; color: #d6c59e; }
     .topbar-actions {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.6rem;
+      gap: 0.5rem;
     }
-    .quota { font-size:.85rem; color:var(--muted); font-variant-numeric:tabular-nums; }
-    #open-api-modal-btn { font-family:inherit; background:none; border:0; cursor:pointer; }
+    .quota { font-family: var(--mono); font-size:.78rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+    #open-api-modal-btn { font-family:inherit; background:rgba(255,255,255,0.09); border:1px solid rgba(214,197,158,0.45); cursor:pointer; color:#ffffff; }
     @media (width < 680px) {
       .topbar { gap:.25rem; padding:.65rem 1rem; }
-      .topbar-actions { gap:0; }
+      .topbar-actions { gap:0.2rem; }
       .topbar-actions .nav-btn { padding-inline:.45rem; }
+      .brand-sub { display: none; }
     }
     .nav-btn {
       text-decoration: none;
-      font-size: 0.82rem;
+      font-size: 0.83rem;
       font-weight: 600;
-      color: var(--ink-secondary);
-      padding: 0.5rem 0.75rem;
-      border-radius: 0.5rem;
-      min-block-size: 44px;
+      color: #e6e2d6;
+      padding: 0.45rem 0.75rem;
+      border-radius: 0.3rem;
+      min-block-size: 40px;
       display: inline-flex;
       align-items: center;
     }
-    .nav-btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .nav-btn:hover { background: rgba(255,255,255,0.14); color: #ffffff; }
     /* Actionable descriptive buttons */
     .btn {
       appearance: none;
       border: 1px solid var(--border-strong);
-      background: var(--surface);
+      background: var(--surface-alt);
       color: var(--ink);
-      border-radius: 0.55rem;
-      padding: 0.6rem 0.9rem;
+      border-radius: 0.35rem;
+      padding: 0.6rem 0.85rem;
       font: inherit;
       cursor: pointer;
       text-align: start;
       min-block-size: 48px;
-      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+      transition: background 0.14s ease, border-color 0.14s ease;
       display: inline-flex;
       flex-direction: column;
       justify-content: center;
@@ -160,22 +169,21 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
     .btn:hover:not(:disabled) {
       border-color: var(--accent);
-      background: var(--accent-soft);
+      background: var(--surface-muted);
     }
-    .btn:active:not(:disabled) { transform: translateY(1px); }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
-      outline: 3px solid var(--accent);
+      outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
-    .btn-title { font-weight: 700; font-size: 0.86rem; line-height: 1.25; }
+    .btn-title { font-weight: 700; font-size: 0.85rem; line-height: 1.25; }
     .btn-desc { font-size: 0.74rem; color: var(--muted); font-weight: 400; line-height: 1.3; }
     .btn-primary {
       background: var(--accent);
       border-color: var(--accent);
       color: #ffffff;
     }
-    .btn-primary .btn-desc { color: #dbe8ff; }
+    .btn-primary .btn-desc { color: #d6e2f0; }
     .btn-primary:hover:not(:disabled) {
       background: var(--accent-hover);
       border-color: var(--accent-hover);
@@ -187,72 +195,196 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     }
     .btn-dark .btn-desc { color: #cbd5e1; }
     .btn-dark:hover:not(:disabled) {
-      background: #172a45;
-      border-color: #172a45;
+      background: var(--accent);
+      border-color: var(--accent);
     }
-
 
     .workbench {
-      max-inline-size: 54rem;
+      max-inline-size: 73rem;
       margin: 0 auto;
-      padding: 2rem 1.25rem;
+      padding: 1.75rem 1.25rem;
       display: grid;
       grid-template-columns: minmax(0, 1fr);
-      gap: 1rem;
-    }
-    .pane { min-width:0; overflow-wrap:anywhere; }
-    .steps { display:flex; justify-content:space-between; gap:.5rem; padding:0; margin:1.25rem 0 0; list-style:none; }
-    .steps li { display:flex; align-items:center; gap:.4rem; font-size:.85rem; font-weight:600; }
-    .steps b { background:var(--accent-soft); color:var(--accent); border-radius:50%; padding:.2rem .62rem; }
-    #input-pane-heading { font-size:clamp(1.4rem,4vw,2rem); }
-    #input-pane-heading + p { font-size:.96rem; }
-    .workbench summary { cursor:pointer; color:var(--accent); font-weight:600; padding:.65rem 0; }
-    .workbench details:not(.price-feedback) { margin-block:.5rem; }
-    .workbench .quota { display:block; text-align:center; margin:.6rem 0; }
-    .workbench .upload-action {
-      border:2px dashed var(--accent); background:var(--accent-soft); padding:1.5rem .75rem;
-      color:var(--accent); gap:.6rem;
-    }
-    .workbench .upload-action:is(:hover,.dropzone-active) { background:#dceaff; }
-    .upload-action strong { padding:.55rem 1rem; border-radius:.55rem; background:var(--accent); color:white; }
-    .upload-action small { font-weight:400; color:var(--muted); }
-    @media (width < 520px) {
-      .steps li { flex:1; flex-direction:column; text-align:center; font-size:.78rem; }
+      gap: 1.25rem;
     }
     .pane {
+      min-width: 0;
+      overflow-wrap: anywhere;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 0.8rem;
-      padding: 1.25rem;
+      border-block-start: 4px solid var(--accent);
+      border-radius: 0.45rem;
+      padding: 1.5rem;
+      box-shadow: 0 2px 6px rgba(15, 41, 66, 0.05);
+    }
+    .hero-dossier-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.94fr);
+      gap: 1.6rem;
+      align-items: start;
+    }
+    @media (width < 940px) {
+      .hero-dossier-grid { grid-template-columns: 1fr; }
+    }
+    .eyebrow {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--brass);
+      margin: 0 0 0.45rem;
     }
     .pane-header {
       margin-block-end: 1rem;
-      padding-block-end: 0.75rem;
+      padding-block-end: 0.85rem;
       border-block-end: 1px solid var(--border);
     }
     .pane-header h1, .pane-header h2 {
-      margin: 0 0 0.25rem;
-      font-size: 1.12rem;
-      line-height: 1.3;
+      font-family: var(--serif);
+      margin: 0 0 0.45rem;
+      line-height: 1.16;
+      letter-spacing: -0.02em;
+      color: var(--ink);
     }
-    #output-pane-heading { scroll-margin-block-start:1rem; }
+    #input-pane-heading { font-size: clamp(1.65rem, 2.7vw, 2.15rem); }
+    #output-pane-heading { font-size: 1.35rem; scroll-margin-block-start: 1rem; }
     .pane-header p {
       margin: 0;
-      font-size: 0.83rem;
+      font-size: 0.93rem;
+      line-height: 1.55;
       color: var(--muted);
     }
-
-    .upload-action {
+    .steps { display:flex; justify-content:space-between; gap:.5rem; padding:0; margin:0.9rem 0 0; list-style:none; }
+    .steps li { display:flex; align-items:center; gap:.4rem; font-family:var(--mono); font-size:.76rem; text-transform:uppercase; letter-spacing:0.04em; font-weight:700; color:var(--ink-secondary); }
+    .steps b { background:var(--accent); color:#ffffff; border-radius:50%; padding:.12rem .5rem; font-size:0.72rem; }
+    @media (width < 520px) {
+      .steps li { flex:1; flex-direction:column; text-align:center; font-size:.7rem; }
+    }
+    .workbench summary { cursor:pointer; color:var(--accent); font-weight:600; padding:.55rem 0; }
+    .workbench details:not(.price-feedback) { margin-block:.4rem; }
+    .workbench .quota { display:block; margin:.45rem 0; }
+    .workbench .upload-action {
       inline-size: 100%;
+      flex-direction: row;
+      flex-wrap: wrap;
       align-items: center;
-      text-align: center;
+      justify-content: space-between;
+      text-align: start;
+      border: 1.5px dashed var(--border-strong);
+      border-inline-start: 4px solid var(--brass);
+      background: var(--surface-alt);
+      padding: 0.85rem 1rem;
+      color: var(--ink);
+      gap: 0.65rem;
       font-weight: 700;
     }
+    .workbench .upload-action:is(:hover,.dropzone-active) { background: var(--accent-soft); border-color: var(--accent); }
+    .upload-copy { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; }
+    .upload-action strong { padding:.48rem .9rem; border-radius:.3rem; background:var(--accent); color:#ffffff; font-size:0.83rem; white-space:nowrap; }
+    .upload-action small { font-weight:400; color:var(--muted); font-size:0.76rem; }
     #file-upload-input:focus-visible + .upload-action {
-      outline: 3px solid var(--accent);
+      outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
-    #sample-heading { margin: 1rem 0 0.5rem; font-size: 0.875rem; font-weight: 600; }
+    #sample-heading { margin: 0.85rem 0 0.45rem; font-family: var(--mono); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--brass); font-weight: 700; }
+    /* Statutory Schematron Rejection Specimen */
+    .specimen {
+      background: var(--surface-alt);
+      border: 1px solid var(--border-strong);
+      border-radius: 0.4rem;
+      overflow: hidden;
+      box-shadow: 0 4px 14px rgba(15, 41, 66, 0.07);
+    }
+    .specimen-bar {
+      background: var(--accent);
+      color: #f6f4ed;
+      padding: 0.55rem 0.85rem;
+      border-block-end: 2px solid var(--brass);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+    }
+    .specimen-stamp {
+      background: var(--err);
+      color: #ffffff;
+      padding: 0.12rem 0.45rem;
+      border-radius: 3px;
+    }
+    .specimen-rows {
+      padding: 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    .spec-item {
+      padding: 0.55rem 0.7rem;
+      border-radius: 4px;
+      border: 1px solid var(--err-border);
+      border-inline-start: 3px solid var(--err);
+      background: var(--err-bg);
+    }
+    .spec-item-brass {
+      border-color: var(--warn-border);
+      border-inline-start-color: var(--brass);
+      background: var(--brass-bg);
+    }
+    .spec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-block-end: 0.2rem;
+    }
+    .spec-rule {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .spec-badge {
+      font-family: var(--mono);
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 0.1rem 0.4rem;
+      border-radius: 3px;
+      background: #fde2e0;
+      color: var(--err);
+    }
+    .spec-item-brass .spec-badge {
+      background: #f3e3bc;
+      color: #6f4f10;
+    }
+    .spec-item p {
+      margin: 0;
+      font-size: 0.76rem;
+      line-height: 1.42;
+      color: var(--ink-secondary);
+    }
+    .spec-item code {
+      font-family: var(--mono);
+      font-size: 0.92em;
+    }
+    .specimen-foot {
+      background: var(--surface-muted);
+      border-block-start: 1px solid var(--border);
+      padding: 0.48rem 0.85rem;
+      display: flex;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      font-family: var(--mono);
+      font-size: 0.69rem;
+      color: var(--muted);
+    }
 
     .sample-grid {
       display: grid;
@@ -835,7 +967,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
   <div id="live-announcer" aria-live="polite" class="visually-hidden"></div>
 
   <header class="topbar">
-    <a class="brand" href="/"><img src="/icon.svg" width="30" height="30" alt=""><span class="brand-title">ClearInvoice EU</span></a>
+    <a class="brand" href="/"><img src="/icon.svg" width="32" height="32" alt=""><span class="brand-copy"><span class="brand-title">ClearInvoice EU</span><span class="brand-sub">CEN EN 16931 · KoSIT XRechnung 3.0 · Factur-X PDF/A-3</span></span></a>
     <nav class="topbar-actions" aria-label="Main">
       <a class="nav-btn" href="/setup">Setup packages</a>
       <a class="nav-btn" href="/pricing">Pricing</a>
@@ -845,44 +977,47 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
   </header>
 
   <main class="workbench">
-    <!-- LEFT PANE: Messy Input Loader, Dropzone & Conversational Steering -->
     <section class="pane" aria-labelledby="input-pane-heading">
-      <div class="pane-header">
-        <h1 id="input-pane-heading">Check an EU e-invoice</h1>
-        <p>Check VAT, totals and required details against EN 16931 for XRechnung, ZUGFeRD / Factur-X and Peppol.</p>
-        <ol class="steps" aria-label="How it works">
-          <li><b>1</b> Upload invoice</li>
-          <li><b>2</b> Review &amp; fix</li>
-          <li><b>3</b> Export XML</li>
-        </ol>
-      </div>
+      <div class="hero-dossier-grid">
+        <div>
+          <div class="pane-header">
+            <p class="eyebrow">41 EN 16931 &amp; National Schematron Rules · ZRE · Chorus Pro · Peppol</p>
+            <h1 id="input-pane-heading">Catch Schematron rejections before ZRE, Chorus Pro, or Peppol bounces your invoice.</h1>
+            <p>A 4-cent VAT rounding drift, a mistyped SEPA IBAN digit, or an omitted seller contact phone triggers an automated portal rejection under Germany’s Jan 1, 2027 and France’s Sept 2026 B2B mandates. Check any XML, Factur-X PDF, JSON, or CSV free before sending.</p>
+            <ol class="steps" aria-label="How it works">
+              <li><b>1</b> Upload invoice</li>
+              <li><b>2</b> Review &amp; fix</li>
+              <li><b>3</b> Export XML / PDF</li>
+            </ol>
+          </div>
 
-      <form id="mapper-form" action="/api/v1/map" method="POST" aria-labelledby="input-pane-heading">
-        <input type="file" id="file-upload-input" name="payload_file" accept=".pdf,.json,.xml,.csv,.txt" class="visually-hidden">
-        <label for="file-upload-input" class="btn upload-action">
-          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
-          <span id="file-name">Drop your invoice here</span>
-          <strong>Choose file</strong>
-          <small>XML, JSON, CSV or PDF with embedded invoice XML (up to 5 MB)</small>
-        </label>
-        <span id="quota-indicator" class="quota" role="status">Unlimited free checks and previews · 3 free lifetime exports</span>
-        <p id="checkout-success" role="status" hidden>Back from checkout. Your export balance updates after payment. <a href="/">Refresh balance</a></p>
-        <span class="quota"><a href="/pricing">25 exports for $19 once · Starter from $19/mo</a></span>
-        <p id="sample-heading">Sample downloads are free</p>
-        <div class="sample-grid" role="group" aria-labelledby="sample-heading">
-          <button type="button" class="btn" id="sample-broken-xml-btn">
-            <span class="btn-title">Try a sample invoice</span>
-            <span class="btn-desc">Find a €0.04 VAT error in an XRechnung</span>
-          </button>
-          <button type="button" class="btn" id="sample-stripe-btn">
-            <span class="btn-title">Stripe invoice</span>
-            <span class="btn-desc">Services billed by the hour</span>
-          </button>
-          <button type="button" class="btn" id="sample-shopify-btn">
-            <span class="btn-title">Shopify order</span>
-            <span class="btn-desc">Cross-border sale with shipping</span>
-          </button>
-        </div>
+          <form id="mapper-form" action="/api/v1/map" method="POST" aria-labelledby="input-pane-heading">
+            <input type="file" id="file-upload-input" name="payload_file" accept=".pdf,.json,.xml,.csv,.txt" class="visually-hidden">
+            <label for="file-upload-input" class="btn upload-action">
+              <span class="upload-copy">
+                <span id="file-name">Drop your invoice here</span>
+                <small>XML, JSON, CSV or PDF/A-3 with embedded invoice XML (up to 5 MB)</small>
+              </span>
+              <strong>Choose file</strong>
+            </label>
+            <span id="quota-indicator" class="quota" role="status">Unlimited free checks and previews · 3 free lifetime exports</span>
+            <p id="checkout-success" role="status" hidden>Back from checkout. Your export balance updates after payment. <a href="/">Refresh balance</a></p>
+            <span class="quota"><a href="/pricing">25 exports for $19 once · Starter from $19/mo</a></span>
+            <p id="sample-heading">Sample downloads are free</p>
+            <div class="sample-grid" role="group" aria-labelledby="sample-heading">
+              <button type="button" class="btn" id="sample-broken-xml-btn">
+                <span class="btn-title">Try a sample invoice</span>
+                <span class="btn-desc">Find a €0.04 VAT error in an XRechnung</span>
+              </button>
+              <button type="button" class="btn" id="sample-stripe-btn">
+                <span class="btn-title">Stripe invoice</span>
+                <span class="btn-desc">Services billed by the hour</span>
+              </button>
+              <button type="button" class="btn" id="sample-shopify-btn">
+                <span class="btn-title">Shopify order</span>
+                <span class="btn-desc">Cross-border sale with shipping</span>
+              </button>
+            </div>
         <details id="advanced">
           <summary>Advanced JSON / Manual fields</summary>
         <div class="field">
@@ -943,6 +1078,42 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
         </details>
       </form>
+        </div>
+
+        <aside class="specimen" aria-label="KoSIT XRechnung 3.0 Schematron Rejection Specimen">
+          <div class="specimen-bar">
+            <span>SPECIMEN · XR-2026-BROKEN-07 (HAMBURG FINANZBEHÖRDE)</span>
+            <span class="specimen-stamp">3 SCHEMATRON REJECTIONS</span>
+          </div>
+          <div class="specimen-rows">
+            <div class="spec-item">
+              <div class="spec-head">
+                <span class="spec-rule">BR-CO-15 / BR-S-09 · VAT &amp; Gross Summation</span>
+                <span class="spec-badge">€0.04 / €0.09 DRIFT</span>
+              </div>
+              <p><code>€1,000.00</code> @ 19% declared <code>€190.04</code> VAT and <code>€1,190.09</code> due instead of <code>€190.00</code> / <code>€1,190.00</code>.</p>
+            </div>
+            <div class="spec-item">
+              <div class="spec-head">
+                <span class="spec-rule">BR-IBAN-MOD97 · Payee SEPA Account (BT-84)</span>
+                <span class="spec-badge">MOD-97 FAIL</span>
+              </div>
+              <p><code>DE99 3704 0044 0532 0130 00</code> fails ISO 13616 checksum — valid digits are <code>DE89…</code>.</p>
+            </div>
+            <div class="spec-item spec-item-brass">
+              <div class="spec-head">
+                <span class="spec-rule">BR-DE-6 · Seller Contact Phone (BT-42)</span>
+                <span class="spec-badge">KOSIT MANDATORY</span>
+              </div>
+              <p>Core EN 16931 passes, but German KoSIT XRechnung 3.0 rejects <code>&lt;cac:Contact&gt;</code> blocks omitting <code>&lt;cbc:Telephone&gt;</code>.</p>
+            </div>
+          </div>
+          <div class="specimen-foot">
+            <span>Leitweg-ID <code>04011000-1234512345-06</code></span>
+            <span>UBL 2.1 · CII D16B · PDF/A-3b</span>
+          </div>
+        </aside>
+      </div>
     </section>
 
     <section class="pane" id="review" aria-labelledby="output-pane-heading" hidden>

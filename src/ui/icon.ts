@@ -1,13 +1,13 @@
 // Brand icon served at /icon.svg and referenced from server.json (MCP Registry `icons`).
-// Colors match the workbench palette in src/ui/pages.ts (--accent #1456c2, --ok #067647).
+// Colors match the Prussian-navy & statutory-brass System III dossier palette (--navy #0f2942, --brass #c8a24a).
 export const CLEARINVOICE_ICON_PATH = "/icon.svg";
 
 export const CLEARINVOICE_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="ClearInvoice EU">
-  <rect width="512" height="512" rx="112" fill="#1456c2"/>
-  <path d="M152 96h156l84 84v220a24 24 0 0 1-24 24H152a24 24 0 0 1-24-24V120a24 24 0 0 1 24-24z" fill="#ffffff"/>
-  <path d="M308 96v60a24 24 0 0 0 24 24h60z" fill="#c7d9f7"/>
-  <rect x="168" y="176" width="104" height="18" rx="9" fill="#c7d9f7"/>
-  <rect x="168" y="216" width="176" height="18" rx="9" fill="#c7d9f7"/>
-  <circle cx="256" cy="330" r="62" fill="#067647"/>
-  <path d="M226 330l22 22 40-44" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="12" y="12" width="488" height="488" rx="96" fill="#0f2942" stroke="#c8a24a" stroke-width="24"/>
+  <path d="M156 98h148l84 84v216a20 20 0 0 1-20 20H156a20 20 0 0 1-20-20V118a20 20 0 0 1 20-20z" fill="#fbfaf6"/>
+  <path d="M304 98v64a20 20 0 0 0 20 20h64z" fill="#dfd7c5"/>
+  <rect x="172" y="178" width="104" height="18" rx="6" fill="#0f2942" fill-opacity="0.25"/>
+  <rect x="172" y="216" width="168" height="18" rx="6" fill="#0f2942" fill-opacity="0.25"/>
+  <circle cx="256" cy="328" r="58" fill="#165b33"/>
+  <path d="M228 328l20 20 38-42" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
