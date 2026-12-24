@@ -1,4 +1,4 @@
-import { PRO_URL } from "./checkout";
+import { offers, PRO_URL } from "./checkout";
 export { validatePolarCheckoutUrl } from "./checkout";
 import { z } from "zod";
 import { sha256Hex } from "./billing/ledger-do";
@@ -73,10 +73,13 @@ function jsonFail(status: number, error: string, extraHeaders: Record<string, st
 }
 
 export function buildPublicConfig(env: Env) {
+  const { packUrl, starterUrl } = offers();
   const pro = PRO_URL;
   return {
     ok: true,
     checkout: {
+      pack19: packUrl,
+      starter: starterUrl,
       pro,
     },
     currencies: [...BILLING_CURRENCIES],

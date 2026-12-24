@@ -349,15 +349,24 @@ export function renderClockifySidebarPage(origin: string): string {
     .gaps-list li { margin-block-end: 0.3rem; }
     .upgrade-bar {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
+      flex-direction: column;
       gap: 0.75rem;
       padding: 0.9rem 1.1rem;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       margin-block-end: 1rem;
+    }
+    .upgrade-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 0.6rem;
+    }
+    .upgrade-primary {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
     }
     .upgrade-copy strong {
       display: block;
@@ -531,11 +540,16 @@ export function renderClockifySidebarPage(origin: string): string {
 
       <aside class="upgrade-bar" aria-label="Plan and setup options">
         <div class="upgrade-copy">
-          <strong>Need unlimited Clockify e-invoices?</strong>
-          <span>Upgrade to ClearInvoice EU Pro ($49/mo) or book a managed EUR/USD setup via Wise.</span>
+          <strong>Start with 3 free exports, then pick your plan</strong>
+          <span>Get a $19 one-time pack for 25 exports, Starter ($19/mo for 100), Pro ($49/mo for 10,000), or Wise EUR/USD setup.</span>
         </div>
-        <div class="actions">
-          <div><a id="pro-checkout-link" class="btn btn-primary" href="/pricing" target="_blank" rel="noopener noreferrer">Upgrade to Pro ($49/mo)</a>${priceFeedbackForm}</div>
+        <div class="upgrade-actions">
+          <div class="upgrade-primary">
+            <a id="pack19-checkout-link" class="btn btn-primary" href="/checkout/pack19" target="_blank" rel="noopener noreferrer">Buy 25-Invoice Pack ($19 one-time)</a>
+            ${priceFeedbackForm}
+          </div>
+          <a id="starter-checkout-link" class="btn btn-secondary" href="/checkout/starter" target="_blank" rel="noopener noreferrer">Starter ($19/mo)</a>
+          <a id="pro-checkout-link" class="btn btn-secondary" href="/checkout/pro" target="_blank" rel="noopener noreferrer">Pro ($49/mo)</a>
           <a class="btn btn-secondary" href="/setup" target="_blank" rel="noopener noreferrer">Wise EUR/USD Setup</a>
         </div>
       </aside>
@@ -601,6 +615,8 @@ export function renderClockifySidebarPage(origin: string): string {
     var validationBox = document.getElementById("validation-box");
     var validationTitle = document.getElementById("validation-title");
     var validationGaps = document.getElementById("validation-gaps");
+    var pack19Link = document.getElementById("pack19-checkout-link");
+    var starterLink = document.getElementById("starter-checkout-link");
     var proLink = document.getElementById("pro-checkout-link");
 
     var activePayload = null;
@@ -618,7 +634,14 @@ export function renderClockifySidebarPage(origin: string): string {
     fetch("/api/v1/config")
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (cfg) {
-        if (cfg && cfg.checkout && typeof cfg.checkout.pro === "string" && cfg.checkout.pro) {
+        if (!cfg || !cfg.checkout) return;
+        if (pack19Link && typeof cfg.checkout.pack19 === "string" && cfg.checkout.pack19) {
+          pack19Link.href = cfg.checkout.pack19;
+        }
+        if (starterLink && typeof cfg.checkout.starter === "string" && cfg.checkout.starter) {
+          starterLink.href = cfg.checkout.starter;
+        }
+        if (proLink && typeof cfg.checkout.pro === "string" && cfg.checkout.pro) {
           proLink.href = cfg.checkout.pro;
         }
       })

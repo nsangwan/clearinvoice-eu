@@ -442,6 +442,10 @@ describe("Clockify embedded sidebar UI & sample pipeline", () => {
     expect(html).toContain("opt-buyer-email");
     expect(html).toContain("/api/v1/clockify/invoices");
     expect(html).toContain("/api/v1/config");
+    expect(html).toContain("/checkout/pack19");
+    expect(html).toContain("/checkout/starter");
+    expect(html).toContain("/checkout/pro");
+    expect(html).toContain("Need a lower price? Tell us what's fair.");
     expect(html).toContain("/setup");
   });
 

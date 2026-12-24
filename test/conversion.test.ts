@@ -179,6 +179,8 @@ describe("GET /api/v1/config", () => {
     expect(body).toEqual({
       ok: true,
       checkout: {
+        pack19: `${origin}/checkout/pack19`,
+        starter: `${origin}/checkout/starter`,
         pro: PRO_URL,
       },
       currencies: ["EUR", "GBP", "USD", "CAD"],
