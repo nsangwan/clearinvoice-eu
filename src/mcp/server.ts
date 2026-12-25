@@ -1,6 +1,6 @@
 import { repairHint, SETUP_URL, wiseInvoiceRequest } from "../repair";
 import { invoiceNumberOf, normalizeInvoiceAliases, safeJsonParse, sanitizePlainValue } from "../engine/normalize";
-import { offers, DODO_URL, PRO_URL, WISE_URL } from "../checkout";
+import { offers, DODO_URL, WISE_URL } from "../checkout";
 import { validationExample } from "./example";
 import registry from "../../server.json";
 import {
@@ -142,16 +142,16 @@ const activation = "For Pro, send your Polar license key in the X-Polar-License-
 const recovery = "For license or order recovery, email hello@pistacks.com with your Polar order ID and workspace ID. Never email keys.";
 
 function upgradeDetails(query = "") {
-  const { packUrl, starterUrl } = offers(query);
-  const checkoutUrl = PRO_URL + query;
+  const links = offers(query);
+  const { packUrl, starterUrl, proUrl } = links;
   const pricing = [
     `$19 One-Time 25-Invoice Compliance Pack (25 non-expiring exports) ${packUrl}`,
     `Starter $19/mo (100 exports per month) ${starterUrl}`,
-    `Pro $49/mo (10,000 exports per month) ${checkoutUrl}`,
+    `Pro $49/mo (10,000 exports per month) ${proUrl}`,
     `Wise B2B invoice ${WISE_URL}`,
   ].join(" | ");
   return {
-    lifetimeFreeExports: 3, pricing, packUrl, starterUrl, checkoutUrl,
+    lifetimeFreeExports: 3, pricing, ...links,
     wiseUrl: WISE_URL, wiseInvoiceRequest, setupUrl: SETUP_URL, activation, recovery,
   };
 }
@@ -198,8 +198,7 @@ export function handleMcpGetDiscovery(origin: string, env?: Env): Response {
     _meta: upgradeMeta,
     upgrade: {
       ...offers(),
-      plan: "ClearInvoice EU Pro ($49/mo)",
-      checkoutUrl: PRO_URL,
+      plan: "$19 One-Time 25-Invoice Compliance Pack",
       setupUrl: SETUP_URL,
     },
     tools: MCP_TOOLS_CATALOG,
@@ -245,8 +244,7 @@ function isToolPayload(value: unknown): boolean {
     : value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length > 0;
 }
 
-function buildProUpgrade(check: QuotaCheckResult, env: Env, metered = true) {
-  if (check.snapshot.plan !== "free") return undefined;
+function buildProUpgrade(check: QuotaCheckResult, proUrl: string, metered: boolean) {
   return {
     plan: "ClearInvoice EU Pro ($49/mo)",
     ...(metered ? { remainingFreeQuota: check.snapshot.quotaRemaining } : {}),
@@ -255,18 +253,9 @@ function buildProUpgrade(check: QuotaCheckResult, env: Env, metered = true) {
       "Batch Stripe/Shopify/CSV to XRechnung 3.0 & Factur-X PDF/A-3",
       "Dedicated bearer API key for hosted Streamable HTTP MCP (https://clearinvoice.pistacks.com/mcp)",
     ],
-    checkoutUrl: PRO_URL,
+    checkoutUrl: proUrl,
     setupUrl: SETUP_URL,
   };
-}
-
-function formatProUpgradeSummary(proUpgrade: NonNullable<ReturnType<typeof buildProUpgrade>>): string {
-  const links = [
-    proUpgrade.checkoutUrl,
-    `Wise invoice: ${WISE_URL}`,
-    `B2B Wise EUR/USD setup: ${proUpgrade.setupUrl}`,
-  ].filter(Boolean);
-  return `${proUpgrade.plan} · 10,000 exports/month · ${links.join(" · ")}`;
 }
 
 function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: Env): Response {
@@ -294,19 +283,20 @@ function quotaExhaustedResponse(rpcId: unknown, check: QuotaCheckResult, env: En
   );
 }
 
-function toolResult(out: object, check: QuotaCheckResult, env: Env, metered = true) {
-  const proUpgrade = buildProUpgrade(check, env, metered);
-  const payload = proUpgrade
-    ? { ...out, proUpgrade: formatProUpgradeSummary(proUpgrade) }
-    : out;
+function toolResult(out: object, check: QuotaCheckResult, metered = true) {
+  if (check.snapshot.plan !== "free") {
+    return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }], structuredContent: out, isError: false };
+  }
+  const upgrade = {
+    ...upgradeDetails("?workspace_id=" + encodeURIComponent(check.snapshot.workspaceId)),
+    remainingFreeQuota: check.snapshot.quotaRemaining,
+  };
+  const proUpgrade = buildProUpgrade(check, upgrade.proUrl, metered);
+  const payload = { ...out, upgrade: upgrade.pricing, proUpgrade: `${proUpgrade.plan} · ${upgrade.proUrl} · ${SETUP_URL}` };
   return {
     content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
-    ...(proUpgrade && { _meta: { upgrade: {
-      ...proUpgrade,
-      ...upgradeDetails("?workspace_id=" + encodeURIComponent(check.snapshot.workspaceId)),
-      remainingFreeQuota: check.snapshot.quotaRemaining,
-    } } }),
-    structuredContent: proUpgrade ? { ...out, proUpgrade } : out,
+    _meta: { upgrade },
+    structuredContent: { ...out, upgrade, proUpgrade },
     isError: false,
   };
 }
@@ -457,7 +447,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
-        result: toolResult(explanation, check, deps.env, false),
+        result: toolResult(explanation, check, false),
       });
     }
 
@@ -539,7 +529,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
-        result: toolResult(out, check, deps.env),
+        result: toolResult(out, check),
       });
     }
 
@@ -647,7 +637,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
-        result: toolResult(out, check, deps.env),
+        result: toolResult(out, check),
       });
     }
 

@@ -13,6 +13,8 @@ import {
   SAMPLE_STRIPE_INVOICE_JSON,
 } from "../src/ai";
 
+const PACK_URL = "https://clearinvoice.pistacks.com/checkout/pack19";
+
 async function paymentObject(order: string) {
   return env.BILLING_LEDGER.getByName("clearinvoice-eu:polar:" + await sha256Hex("order:" + order));
 }
@@ -196,10 +198,12 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       x402Version: 1, currency: "USD", plans: [{ priceUsd: 19, includedInvoices: 25 }, { priceUsdMonthly: 19 }, { priceUsdMonthly: 49, includedInvoicesMonthly: 10000 }],
     });
     const query = "?workspace_id=ws_quota402aa";
+    expect(gated.headers.get("X-Upgrade-Checkout-Polar")).toBe(PACK_URL + query);
+    expect(gatedJson.repairHint).toMatchObject({ checkoutUrl: PACK_URL + query, proUrl: PRO_URL + query });
     expect(gatedJson.x402.plans[2].checkoutUrls).toEqual({
       polar: PRO_URL + query, dodo: DODO_URL + query, wise: WISE_URL,
     });
-    expect(gatedJson._meta.upgrade).toMatchObject({ checkoutUrl: PRO_URL + query, wiseUrl: WISE_URL });
+    expect(gatedJson._meta.upgrade).toMatchObject({ checkoutUrl: PACK_URL + query, wiseUrl: WISE_URL });
 
     // Test webhook signature rejection first
     const testEnv: Env = {
@@ -407,7 +411,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
     });
     const listJson = (await listRes.json()) as any;
     for (const rpc of [initJson, listJson]) {
-      expect(rpc.result._meta.upgrade).toMatchObject({ checkoutUrl: PRO_URL, wiseUrl: "https://clearinvoice.pistacks.com/billing/wise" });
+      expect(rpc.result._meta.upgrade).toMatchObject({ checkoutUrl: PACK_URL, wiseUrl: "https://clearinvoice.pistacks.com/billing/wise" });
     }
     expect(listJson.result.tools.map((t: any) => t.name)).toEqual([
       "validate_en16931_invoice",
@@ -516,7 +520,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       const query = new URL(upgrade.checkoutUrl).search;
       expect(query).toMatch(/^\?workspace_id=ws_/);
       expect(upgrade).toMatchObject({
-        checkoutUrl: PRO_URL + query, lifetimeFreeExports: 3,
+        checkoutUrl: PACK_URL + query, lifetimeFreeExports: 3,
         packUrl: "https://clearinvoice.pistacks.com/checkout/pack19" + query,
         starterUrl: "https://clearinvoice.pistacks.com/checkout/starter" + query,
         pricing: expect.stringContaining("$19 One-Time 25-Invoice Compliance Pack"),
@@ -526,7 +530,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       });
       expect(proUpgrade).toEqual({
         plan: "ClearInvoice EU Pro ($49/mo)",
-        checkoutUrl: PRO_URL,
+        checkoutUrl: PRO_URL + query,
         setupUrl: "https://clearinvoice.pistacks.com/setup",
         deliverables: [
           "10,000 exports per month",
@@ -539,7 +543,8 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       expect(payload.proUpgrade).toContain(proUpgrade.plan);
       expect(payload.proUpgrade).toContain(PRO_URL);
       expect(payload.proUpgrade).toContain("https://clearinvoice.pistacks.com/setup");
-      expect({ ...payload, proUpgrade }).toEqual(result.structuredContent);
+      expect(payload.upgrade).toEqual(upgrade.pricing);
+      expect({ ...payload, upgrade, proUpgrade }).toEqual(result.structuredContent);
     }
   });
 
@@ -1022,7 +1027,8 @@ describe("Implementation sales and funnel integrity", () => {
     expect(html).toContain('href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_sample_to_setup"');
     expect(html).toContain('if (currentIsSample) {\n        document.getElementById("sample-offer").hidden = false;');
     const upgrades = html.match(/<a [^>]*data-checkout="pro"[^>]*>/g) ?? [];
-    expect(upgrades).toHaveLength(3);
+    expect(upgrades).toHaveLength(2);
+    expect(html.match(/data-checkout="pack19"/g)).toHaveLength(3);
     for (const link of upgrades) expect(link).toContain(`href="${PRO_URL}"`);
     expect(html).toContain(`document.querySelectorAll('[data-ops-stage="lead_intent"]')`);
     expect(html).toContain("if (count > 0)");

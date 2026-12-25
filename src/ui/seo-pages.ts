@@ -1,5 +1,6 @@
 import { canceledBanner, canceledScript, privacyNotice, priceFeedbackForm, feedbackScript, feedbackStyles } from "./price-feedback";
 import { PRO_URL } from "../checkout";
+
 import { samplePacks } from "../sample-packs";
 import validationResults from "./validation-results.json";
 import vendorSamples from "./vendor-samples.json";
@@ -11,6 +12,12 @@ import {
 } from "../ai/samples";
 import { CLEARINVOICE_CANONICAL_ORIGIN, PISTACK_ORIGIN } from "../distribution";
 import { escapeHtml, setupCheckLink } from "./html";
+
+const exportCheckout = `<div data-plan="pack19">
+  <a class="cta-btn" href="/checkout/pack19">Buy 25 exports · $19 one time</a>
+  <p><a href="/pricing">Compare Starter ($19/mo) and Pro ($49/mo)</a></p>
+  ${priceFeedbackForm}
+</div>`;
 
 function safeJsonScript(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
@@ -543,12 +550,13 @@ export function renderSeoShell(opts: SeoShellOptions): string {
     <div>${privacyNotice}</div>
   </footer>
   ${feedbackScript}
-  ${pricing || lang === "de" ? `<script>
+  ${opts.bodyHtml.includes('href="/checkout/') ? `<script>
     (async () => {
       let key;
       try { key = localStorage.getItem("clearinvoice_api_key"); } catch { return; }
       if (!key) return;
-      const links = document.querySelectorAll(".plan a.cta-btn");
+      const links = document.querySelectorAll('[data-plan] a[href^="/checkout/"]');
+      if (!links.length) return;
       for (const link of links) {
         link.removeAttribute("href");
         link.setAttribute("aria-disabled", "true");
@@ -559,14 +567,14 @@ export function renderSeoShell(opts: SeoShellOptions): string {
         const { quota } = await response.json();
         if (!/^ws_[a-z0-9]{8,24}$/.test(quota.workspaceId)) throw new Error();
         for (const link of links) {
-          link.href = "/checkout/" + link.closest(".plan").dataset.plan + "?workspace_id=" + quota.workspaceId;
+          link.href = "/checkout/" + link.closest("[data-plan]").dataset.plan + "?workspace_id=" + quota.workspaceId;
           link.removeAttribute("aria-disabled");
         }
       } catch {
         const notice = document.createElement("p");
         notice.setAttribute("role", "alert");
         notice.textContent = "${lang === "de" ? "API-Schlüssel konnte nicht geprüft werden. Bitte laden Sie die Seite neu oder kontaktieren Sie den Support." : "Couldn’t verify your API key for checkout. Reload the page or contact support."}";
-        document.querySelector(".plans").before(notice);
+        links[0].before(notice);
       }
     })();
   </script>` : ""}
@@ -576,7 +584,7 @@ export function renderSeoShell(opts: SeoShellOptions): string {
 </html>`;
 }
 
-export function renderStripeToXrechnungPage(env: Env): string {
+export function renderStripeToXrechnungPage(env: Env, includeBeacon = true): string {
   const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const sampleJson = safeJsonScript(SAMPLE_STRIPE_INVOICE_JSON);
@@ -596,10 +604,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
           <span class="cta-title">Convert the Stripe sample to XRechnung</span>
           <span class="cta-desc">Calls POST /api/v1/map + /api/v1/compile right now and shows verified BR-DE-* rule status</span>
         </button>
-        <div><a class="cta-btn" href="${escapeHtml(polarUrl)}">
-          <span class="cta-title">Automate Production Stripe Webhooks — Pro $49/mo</span>
-          <span class="cta-desc">10,000 monthly Stripe-to-XRechnung &amp; Factur-X PDF/A-3 compilations via REST v1 or MCP</span>
-        </a>${priceFeedbackForm}</div>
+        ${exportCheckout}
       </div>
 
       <div id="inline-stripe-result" class="live-output" hidden aria-live="polite"></div>
@@ -690,6 +695,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
   `;
 
   return renderSeoShell({
+    includeBeacon,
     lang: "en",
     path: "/stripe-to-xrechnung",
     title: "Stripe to XRechnung 3.0 Converter (Jan 2027 German B2B E-Invoicing API & MCP) — ClearInvoice EU",
@@ -727,7 +733,7 @@ export function renderStripeToXrechnungPage(env: Env): string {
   });
 }
 
-export function renderShopifyToZugferdPage(env: Env): string {
+export function renderShopifyToZugferdPage(env: Env, includeBeacon = true): string {
   const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const sampleJson = safeJsonScript(SAMPLE_SHOPIFY_B2B_ORDER_JSON);
@@ -747,10 +753,7 @@ export function renderShopifyToZugferdPage(env: Env): string {
           <span class="cta-title">Check a sample Shopify order</span>
           <span class="cta-desc">Maps Shopify line_items &amp; tax_lines and verifies Factur-X EN 16931 compliance in 1 click</span>
         </button>
-        <div><a class="cta-btn" href="${escapeHtml(polarUrl)}">
-          <span class="cta-title">Connect Your Shopify B2B Store — Pro $49/mo</span>
-          <span class="cta-desc">10,000 monthly ZUGFeRD / Factur-X PDF/A-3 compilations via REST API or MCP</span>
-        </a>${priceFeedbackForm}</div>
+        ${exportCheckout}
       </div>
 
       <div id="inline-shopify-result" class="live-output" hidden aria-live="polite"></div>
@@ -820,6 +823,7 @@ curl -X POST ${CLEARINVOICE_CANONICAL_ORIGIN}/api/v1/compile \\
   `;
 
   return renderSeoShell({
+    includeBeacon,
     lang: "en",
     path: "/shopify-to-zugferd",
     title: "Shopify to ZUGFeRD & Factur-X PDF/A-3 Converter (Embedded factur-x.xml) — ClearInvoice EU",
@@ -856,7 +860,7 @@ curl -X POST ${CLEARINVOICE_CANONICAL_ORIGIN}/api/v1/compile \\
   });
 }
 
-export function renderFacturXValidatorPage(env: Env): string {
+export function renderFacturXValidatorPage(env: Env, includeBeacon = true): string {
   const polarUrl = PRO_URL;
   const supportEmail = env.SUPPORT_EMAIL || "hello@pistacks.com";
   const brokenXmlJson = safeJsonScript(SAMPLE_BROKEN_XRECHNUNG_XML);
@@ -876,10 +880,7 @@ export function renderFacturXValidatorPage(env: Env): string {
           <span class="cta-title">Run Live 41-Rule Diagnostic on Failing XML Sample</span>
           <span class="cta-desc">Executes POST /api/v1/validate in real time and lists exact BR-* &amp; BT-* fixes below</span>
         </button>
-        <div><a class="cta-btn" href="${escapeHtml(polarUrl)}">
-          <span class="cta-title">Gate CI/CD &amp; ERP Releases — Pro $49/mo</span>
-          <span class="cta-desc">10,000 monthly API &amp; MCP validations for automated pre-dispatch checks</span>
-        </a>${priceFeedbackForm}</div>
+        ${exportCheckout}
       </div>
 
       <div id="inline-validator-result" class="live-output" hidden aria-live="polite"></div>
@@ -962,6 +963,7 @@ export function renderFacturXValidatorPage(env: Env): string {
   `;
 
   return renderSeoShell({
+    includeBeacon,
     lang: "en",
     path: "/factur-x-validator",
     title: "Free Factur-X, XRechnung 3.0 & Peppol UBL 2.1 Validator (41 EN 16931 Rules) — ClearInvoice EU",
@@ -1558,7 +1560,7 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
       <h2>Generate these formats from your billing data</h2>
       <div class="plans">
         <a class="cta-btn" href="/white-label">Explore the white-label API →</a>
-        <div><a class="cta-btn cta-primary" href="${escapeHtml(PRO_URL)}">Get Pro on Polar · $49/mo →</a>${priceFeedbackForm}</div>
+        ${exportCheckout}
       </div>
     </section>`;
   return renderSeoShell({

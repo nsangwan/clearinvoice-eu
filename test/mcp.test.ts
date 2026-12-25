@@ -9,6 +9,8 @@ import { handleMcpPostJsonRpc, MCP_TOOLS_CATALOG } from "../src/mcp/server";
 import { compileUblXml } from "../src/engine";
 import type { OpsEventPayload } from "../src/opsTelemetry";
 
+const PACK_URL = "https://clearinvoice.pistacks.com/checkout/pack19";
+
 async function call(name: string, args: object, headers: Record<string, string> = {}) {
   const events: OpsEventPayload[] = [];
   let meterCalls = 0;
@@ -177,7 +179,7 @@ describe("hosted MCP installation", () => {
       lifetimeFreeExports: 3,
       packUrl: "https://clearinvoice.pistacks.com/checkout/pack19",
       starterUrl: "https://clearinvoice.pistacks.com/checkout/starter",
-      checkoutUrl: "https://clearinvoice.pistacks.com/checkout/pro",
+      checkoutUrl: PACK_URL, proUrl: PRO_URL,
       wiseUrl: "https://clearinvoice.pistacks.com/billing/wise",
       activation: expect.stringContaining("X-Polar-License-Key"),
       recovery: expect.stringContaining("hello@pistacks.com with your Polar order ID and workspace ID"),
@@ -190,7 +192,7 @@ describe("hosted MCP installation", () => {
       expect(tool.description).toContain(upgrade.pricing);
       expect(tool.description).toContain(`$19 One-Time 25-Invoice Compliance Pack (25 non-expiring exports) ${upgrade.packUrl}`);
       expect(tool.description).toContain(`Starter $19/mo (100 exports per month) ${upgrade.starterUrl}`);
-      expect(tool.description).toContain(`Pro $49/mo (10,000 exports per month) ${upgrade.checkoutUrl}`);
+      expect(tool.description).toContain(`Pro $49/mo (10,000 exports per month) ${upgrade.proUrl}`);
       expect(tool.description).toContain(`Wise B2B invoice ${upgrade.wiseUrl}`);
       expect(tool.description).toContain(upgrade.activation);
       expect(tool.description).toContain(upgrade.recovery);
@@ -539,17 +541,17 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(disc.upgrade).toEqual({
       packUrl: "https://clearinvoice.pistacks.com/checkout/pack19",
       starterUrl: "https://clearinvoice.pistacks.com/checkout/starter",
-      plan: "ClearInvoice EU Pro ($49/mo)",
-      checkoutUrl: PRO_URL,
+      plan: "$19 One-Time 25-Invoice Compliance Pack",
+      proUrl: PRO_URL, checkoutUrl: PACK_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
     // 2) Parse errors carry checkout guidance in the repair hint
     const parseErr = await call(validate, { invoice: "not-json-or-xml" });
     expect(parseErr.error.code).toBe(-32602);
-    expect(parseErr.error.data._meta.upgrade).toMatchObject({ checkoutUrl: PRO_URL, wiseUrl: WISE_URL });
+    expect(parseErr.error.data._meta.upgrade).toMatchObject({ checkoutUrl: PACK_URL, wiseUrl: WISE_URL });
     expect(parseErr.error.data.repairHint).toMatchObject({
-      checkoutUrl: PRO_URL,
+      checkoutUrl: PACK_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
@@ -584,8 +586,8 @@ describe("MCP friction hardening & defensive normalization", () => {
       expect(body.error.message).toContain("https://clearinvoice.pistacks.com/setup");
       expect(body.error.data).toMatchObject({
         httpStatus: 402,
-        polarCheckoutUrl: PRO_URL + "?workspace_id=ws_exhausted",
-        _meta: { upgrade: { checkoutUrl: PRO_URL + "?workspace_id=ws_exhausted", wiseUrl: WISE_URL } },
+        polarCheckoutUrl: PACK_URL + "?workspace_id=ws_exhausted",
+        _meta: { upgrade: { checkoutUrl: PACK_URL + "?workspace_id=ws_exhausted", wiseUrl: WISE_URL } },
         setupUrl: "https://clearinvoice.pistacks.com/setup",
       });
     }
@@ -607,7 +609,7 @@ describe("MCP friction hardening & defensive normalization", () => {
       recordAiTokens: async () => {},
     });
     const noPolarBody = (await resNoPolar.json()) as any;
-    expect(noPolarBody.result.structuredContent.proUpgrade).toHaveProperty("checkoutUrl", PRO_URL);
+    expect(noPolarBody.result.structuredContent.proUpgrade).toHaveProperty("checkoutUrl", noPolarBody.result._meta.upgrade.proUrl);
     expect(noPolarBody.result.structuredContent.proUpgrade.setupUrl).toBe("https://clearinvoice.pistacks.com/setup");
     expect(noPolarBody.result.content[0].text).not.toContain("undefined");
     expect(noPolarBody.result.content[0].text).toContain("https://clearinvoice.pistacks.com/setup");
@@ -713,7 +715,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(valFail.error.code).toBe(-32602);
     expect(valFail.error.data.repairHint.minimalValidExample).toBeDefined();
     expect(valFail.error.data.repairHint).toMatchObject({
-      checkoutUrl: PRO_URL,
+      checkoutUrl: PACK_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
@@ -726,7 +728,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(mapFail.error.code).toBe(-32602);
     expect(mapFail.error.data.repairHint.minimalValidExample).toBeDefined();
     expect(mapFail.error.data.repairHint).toMatchObject({
-      checkoutUrl: PRO_URL,
+      checkoutUrl: PACK_URL,
       setupUrl: "https://clearinvoice.pistacks.com/setup",
     });
 
@@ -745,7 +747,7 @@ describe.each([[validate, "invoice"], [map, "input"]])("%s repair guidance", (na
     const { error, events, meterCalls } = await call(name, args);
     expect(error.code).toBe(-32602);
     expect(error.data.repairHint).toMatchObject({
-      checkoutUrl: PRO_URL, setupUrl: "https://clearinvoice.pistacks.com/setup",
+      checkoutUrl: PACK_URL, setupUrl: "https://clearinvoice.pistacks.com/setup",
       recommendedAction: expect.stringContaining(key + ".seller.name"),
     });
     expect(error.data.repairHint.recommendedAction).toContain(key + ".invoiceNumber");

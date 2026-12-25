@@ -5,6 +5,7 @@ import worker from "../src/index";
 import { SAMPLE_BROKEN_XRECHNUNG_XML } from "../src/ai/samples";
 import { validatePolarCheckoutUrl } from "../src/conversion";
 
+const PACK_URL = "https://clearinvoice.pistacks.com/checkout/pack19";
 const origin = "https://clearinvoice.pistacks.com";
 const ctx = { waitUntil() {} } as unknown as ExecutionContext;
 
@@ -568,7 +569,7 @@ it("preserves strict XML totals and explains BR-CO-15 using the declared VAT", a
   expect(validation.valid).toBe(false);
   expect(invoice.totals.taxInclusiveAmount).toBe(1190.09);
   expect(repairHint).toMatchObject({
-    checkoutUrl: PRO_URL, setupUrl: origin + "/setup",
+    checkoutUrl: PACK_URL, setupUrl: origin + "/setup",
     wiseInvoiceRequest: { method: "POST", url: origin + "/api/v1/lead" },
     recommendedAction: expect.stringContaining("1190.04 with current VAT"),
   });
@@ -591,7 +592,7 @@ it.each([{}, { invoice: { lines: [] } }])("guides missing invoice identities on 
   expect(res.status).toBe("invoice" in body ? 200 : 400);
   const { repairHint } = await res.json() as any;
   expect(repairHint).toMatchObject({
-    checkoutUrl: PRO_URL, setupUrl: origin + "/setup",
+    checkoutUrl: PACK_URL, setupUrl: origin + "/setup",
     wiseInvoiceRequest: { method: "POST", url: origin + "/api/v1/lead" },
     recommendedAction: expect.stringContaining("invoice.invoiceNumber (BT-1)"),
   });
@@ -643,13 +644,13 @@ it("shares a fixed 30-second window across Wise and provider aliases", async () 
   } finally { mock.mockRestore(); }
 });
 
-it.each(["/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo"])("tracks one checkout GET on %s", async path => {
+it.each(["/checkout/pack19", "/checkout/starter", "/checkout/pro", "/api/checkout/pro", "/api/checkout/dodo"])("tracks one checkout GET on %s", async path => {
   const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   try {
     const get = (method: string, purpose = "") => worker.fetch(new Request(
       origin + path + "?workspace_id=ws_quota402aa&redirect=https://evil.example&plan=enterprise",
       { method, headers: { ...navigation, "Sec-Purpose": purpose } }
-    ), env, ctx);
+    ), { ...env, POLAR_PACK_CHECKOUT_URL: "https://buy.polar.sh/pack", POLAR_STARTER_CHECKOUT_URL: "https://buy.polar.sh/starter" }, ctx);
     expect((await get("POST")).status).toBe(405);
     expect((await get("HEAD")).status).toBe(307);
     expect((await get("GET", "prefetch")).status).toBe(307);
@@ -712,7 +713,7 @@ describe("map seller VAT and payment account", () => {
     expect(result.repairHint.recommendedAction).toContain("Mod-97");
     expect(result.repairHint.recommendedAction).toContain("repeated prefix");
     expect(JSON.stringify(result.repairHint)).not.toContain("37040044");
-    expect(result.repairHint).toMatchObject({ checkoutUrl: origin + "/checkout/pro", wiseUrl: origin + "/billing/wise" });
+    expect(result.repairHint).toMatchObject({ checkoutUrl: PACK_URL, wiseUrl: origin + "/billing/wise" });
   });
 
   it("requires seller identification and never uses the buyer VAT ID", async () => {

@@ -1260,7 +1260,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <div class="offer-links">
             <a id="pass-setup" href="/setup" data-ops-stage="lead_intent" data-ops-context="workbench_own_data_pass_to_setup">Compare setup packages</a>
             <div>
-              <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="workbench_own_data_pass_to_api">Self-service API ($49/month)</a>
+              <a href="/checkout/pack19" data-checkout="pack19">Buy 25 exports · $19 one time</a>
               ${priceFeedbackForm}
             </div>
           </div>

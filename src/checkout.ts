@@ -2,9 +2,12 @@ import registry from "../server.json";
 import { emitOps, OPS_APP } from "./opsTelemetry";
 
 export function offers(query = "") {
+  const packUrl = registry.websiteUrl + "/checkout/pack19" + query;
   return {
-    packUrl: registry.websiteUrl + "/checkout/pack19" + query,
+    checkoutUrl: packUrl,
+    packUrl,
     starterUrl: registry.websiteUrl + "/checkout/starter" + query,
+    proUrl: PRO_URL + query,
   };
 }
 
