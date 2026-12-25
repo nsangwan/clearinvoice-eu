@@ -301,6 +301,18 @@ function toolResult(out: object, check: QuotaCheckResult, metered = true) {
   };
 }
 
+// Mirror the Ops ingest allowlist. Never forward arbitrary client metadata.
+const opsClients = new Set([
+  "claude", "claude-ai", "claude-desktop", "claude-code", "claude-vscode",
+  "chatgpt", "codex", "codex-mcp-client", "cursor", "vscode", "cline", "windsurf",
+  "gemini-cli", "mcp-inspector", "inspector", "mcp-remote",
+]);
+
+function opsClientName(value: unknown): string {
+  const name = typeof value === "string" && value.length <= 64 ? value.trim().toLowerCase() : "";
+  return opsClients.has(name) ? name : "unknown";
+}
+
 export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Promise<Response> {
   let body: any;
   try {
@@ -330,7 +342,15 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     );
   }
 
+  // This transport is stateless. Only use metadata supplied on this request.
+  const client = body.params?.clientInfo ?? body.params?._meta?.clientInfo ?? body.clientInfo;
+  const reportCall = (toolName: string) => deps.onOpsEvent?.({
+    app: OPS_APP, kind: "funnel", stage: "mcp_call", route: "/mcp", context: toolName,
+    toolName, clientInfo: { name: opsClientName(client?.name) },
+  });
+
   if (method === "initialize") {
+    reportCall(method);
     return Response.json({
       jsonrpc: "2.0",
       id: rpcId,
@@ -355,10 +375,12 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
   }
 
   if (method === "ping") {
+    reportCall(method);
     return Response.json({ jsonrpc: "2.0", id: rpcId, result: {} });
   }
 
   if (method === "tools/list") {
+    reportCall(method);
     return Response.json({
       jsonrpc: "2.0",
       id: rpcId,
@@ -411,13 +433,15 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
     const recordRun = (output: Record<string, unknown>) => {
       if (!isSample) deps.onRun?.({ ...args, toolName }, output);
     };
-    const funnel = (stage: "mcp_call" | "sample_run" | "own_data_success") => deps.onOpsEvent?.({
+    const funnel = (stage: "sample_run" | "own_data_success") => deps.onOpsEvent?.({
       app: OPS_APP,
       kind: "funnel",
       stage,
       route: "/mcp",
       context: toolName,
     });
+
+    const reportToolRun = () => isSample ? funnel("sample_run") : reportCall(toolName);
 
     if (toolName === "explain_schematron_error") {
       const ruleOrError =
@@ -443,7 +467,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       if (!check.allowed) return quotaExhaustedResponse(rpcId, check, deps.env);
       const explanation = explainSchematronError(ruleOrError);
       recordRun(explanation);
-      funnel(isSample ? "sample_run" : "mcp_call");
+      reportToolRun();
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
@@ -496,7 +520,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         return quotaExhaustedResponse(rpcId, check, deps.env);
       }
 
-      funnel(isSample ? "sample_run" : "mcp_call");
+      reportToolRun();
       if (!isSample && !report.valid && report.errors.length > 0) {
         const first = report.errors[0];
         deps.onOpsEvent?.({
@@ -581,7 +605,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         mapped = await mapMessyInputToEn16931(rawInput, { profile, ai: deps.env.AI, allowAi: true });
       }
 
-      funnel(isSample ? "sample_run" : "mcp_call");
+      reportToolRun();
       if (mapped.aiTokensUsed > 0) {
         await deps.recordAiTokens(mapped.aiTokensUsed);
       }

@@ -872,6 +872,38 @@ describe("Implementation sales and funnel integrity", () => {
     } finally { mock.mockRestore(); }
   });
 
+  it("sends only allowlisted MCP attribution to Ops for discovery and every tool", async () => {
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      const send = (method: string, params: object) => post("/mcp", { jsonrpc: "2.0", id: 1, method, params });
+      const clientInfo = { name: " Codex-MCP-Client ", version: "private@example.org" };
+      const tools = [
+        { name: "validate_en16931_invoice", arguments: { invoice: broken.invoice } },
+        { name: "map_and_compile_einvoice", arguments: { input: SAMPLE_STRIPE_INVOICE_JSON, outputFormat: "ubl" } },
+        { name: "explain_schematron_error", arguments: { ruleOrError: "BR-02" } },
+      ];
+      const methods = ["initialize", "tools/list", "ping"];
+      for (const method of methods) await send(method, { clientInfo });
+      for (const tool of tools) await send("tools/call", { ...tool, _meta: { clientInfo } });
+
+      const untrusted = ["cursor private@example.org", "192.0.2.1", ["codex"], null, undefined];
+      for (const name of untrusted) await send("tools/call", { ...tools[2], clientInfo: { name } });
+
+      const calls = mock.mock.calls
+        .filter(([url]) => url === "https://ops.pistacks.com/v1/ingest")
+        .map(([, init]) => JSON.parse(String(init?.body)))
+        .filter(event => event.stage === "mcp_call");
+      const expected = (toolName: string, name: string) => ({
+        app: "clearinvoice-eu", kind: "funnel", stage: "mcp_call", route: "/mcp",
+        context: toolName, toolName, clientInfo: { name },
+      });
+      expect(calls).toEqual([
+        ...[...methods, ...tools.map(tool => tool.name)].map(name => expected(name, "codex-mcp-client")),
+        ...untrusted.map(() => expected(tools[2].name, "unknown")),
+      ]);
+    } finally { mock.mockRestore(); }
+  });
+
   it("does not count invalid or unauthorized MCP calls", async () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     try {

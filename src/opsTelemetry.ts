@@ -12,13 +12,15 @@ export type OpsEventPayload =
       message: string;
       stack?: string;
     }
-  | {
+  | ({
       app: string;
       kind: "funnel";
-      stage: "pageview" | "sample_run" | "own_data_success" | "real_run" | "mcp_call" | "lead_intent" | "upgrade_click";
       route: string;
       context?: string;
-    }
+    } & (
+      | { stage: "mcp_call"; toolName: string; clientInfo: { name: string } }
+      | { stage: "pageview" | "sample_run" | "own_data_success" | "real_run" | "lead_intent" | "upgrade_click" }
+    ))
   | {
       app: string;
       kind: "friction";

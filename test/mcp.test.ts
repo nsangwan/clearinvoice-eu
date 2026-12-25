@@ -11,13 +11,13 @@ import type { OpsEventPayload } from "../src/opsTelemetry";
 
 const PACK_URL = "https://clearinvoice.pistacks.com/checkout/pack19";
 
-async function call(name: string, args: object, headers: Record<string, string> = {}) {
+async function call(name: string, args: object, headers: Record<string, string> = {}, clientInfo?: object) {
   const events: OpsEventPayload[] = [];
   let meterCalls = 0;
   let meterUnits = 0;
   const request = new Request("https://clearinvoice.example/mcp", {
     method: "POST", headers,
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, clientInfo } }),
   });
   const response = await handleMcpPostJsonRpc(request, {
     env,
@@ -44,6 +44,19 @@ async function call(name: string, args: object, headers: Record<string, string> 
 
 const validate = "validate_en16931_invoice";
 const map = "map_and_compile_einvoice";
+
+it.each(MCP_TOOLS_CATALOG)("attributes $name without forwarding private client metadata", async ({ name }) => {
+  const args = name === validate ? { invoice: { invoiceNumber: "INV-1" } }
+    : name === map ? { input: SAMPLE_STRIPE_INVOICE_JSON, outputFormat: "ubl" }
+    : { ruleOrError: "BR-02" };
+  for (const [raw, expected] of [[" Claude-Code ", "claude-code"], ["claude-code/user@example.org", "unknown"]]) {
+    const { events } = await call(name, args, {}, { name: raw, version: "private" });
+    expect(events.filter(event => event.kind === "funnel" && event.stage === "mcp_call")).toEqual([{
+      app: "clearinvoice-eu", kind: "funnel", stage: "mcp_call", route: "/mcp",
+      context: name, toolName: name, clientInfo: { name: expected },
+    }]);
+  }
+});
 
 describe.each([[validate, "invoice"], [map, "input"]])("%s envelope", (name, key) => {
   it.each([undefined, null, false, 42, [], "  "])("rejects %j before metering or telemetry", async value => {
