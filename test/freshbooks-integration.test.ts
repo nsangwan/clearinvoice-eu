@@ -295,13 +295,13 @@ describe("FreshBooks OAuth2 CSRF state validation & unconfigured graceful degrad
     const pageRes = await exports.default.fetch(`${ORIGIN}/integrations/freshbooks`);
     expect(pageRes.status).toBe(200);
     const html = await pageRes.text();
-    expect(html).toContain("Connect FreshBooks to ClearInvoice EU");
+    expect(html).toContain("Check FreshBooks invoices for EU buyers");
     expect(html).toContain("https://www.freshbooks.com");
-    expect(html).toContain("pending App Store review");
+    expect(html).toContain("Direct sign-in is unavailable");
     expect(html).toContain("/samples/freshbooks");
     expect(html).toContain('href="/"');
     expect(html).toContain("mailto:nitin@pistacks.com");
-    expect(html).toContain("$329 / $649 / $1,089");
+
     expect(html).toContain("read-only access to your business profile and invoices");
     expect(html).not.toContain("FRESHBOOKS_CLIENT_ID");
     expect(html).not.toContain("FRESHBOOKS_CLIENT_SECRET");
@@ -319,7 +319,7 @@ describe("FreshBooks OAuth2 CSRF state validation & unconfigured graceful degrad
     );
     expect(noticePageRes.status).toBe(200);
     const noticeHtml = await noticePageRes.text();
-    expect(noticeHtml).toContain("pending FreshBooks App Store review");
+    expect(noticeHtml).toContain("FreshBooks sign-in is unavailable");
     expect(noticeHtml).not.toContain("Cloudflare");
     expect(noticeHtml).not.toContain("secrets");
 
@@ -337,6 +337,11 @@ describe("FreshBooks OAuth2 CSRF state validation & unconfigured graceful degrad
     });
     expect(readyHtml).toContain('href="/api/integrations/freshbooks/authorize"');
     expect(readyHtml).toContain("Connect FreshBooks account");
+    for (const page of [html, noticeHtml, readyHtml]) {
+      expect(page).toContain('href="/checkout/pack19">25-invoice pack · $19 one-time');
+      expect(page).toContain('href="/billing/wise"');
+      expect(page).not.toMatch(/workbench|deterministic|co-pilot|non-summing|evidence graph|discrepancy sheet|App Store review|\$49/i);
+    }
     expect(readyHtml).not.toContain("user:profile:read");
     expect(readyHtml).not.toContain("user:invoices:read");
   });

@@ -22,7 +22,7 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
   if (state.errorNotice) {
     const friendly =
       state.errorNotice === "not_configured"
-        ? "One-click FreshBooks sign-in is pending FreshBooks App Store review. Use the verified FreshBooks sample or upload a FreshBooks export in the workbench today, or email nitin@pistacks.com for early access."
+        ? "FreshBooks sign-in is unavailable. Try the sample or upload an invoice export."
         : state.errorNotice;
     bannerHtml = `<div class="notice notice-error" role="alert"><strong>Connection notice:</strong> ${escapeHtml(friendly)}</div>`;
   } else if (state.connectedNotice && session) {
@@ -31,20 +31,20 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
 
   const primaryActionHtml = !config.configured
     ? `<div class="setup-box" role="status">
-        <h2>One-click FreshBooks sign-in is pending App Store review</h2>
-        <p>Direct FreshBooks OAuth sign-in is currently under review by FreshBooks. You can validate and convert FreshBooks invoices to EN 16931, XRechnung 3.0, Peppol BIS 3.0, and Factur-X PDF/A-3 today using the workbench.</p>
+        <h2>Start with a FreshBooks export</h2>
+        <p>Direct sign-in is unavailable. Upload an invoice export or try the sample without connecting your account.</p>
         <div class="actions">
-          <a class="btn btn-primary" href="/samples/freshbooks">Open workbench with FreshBooks sample</a>
+          <a class="btn btn-primary" href="/samples/freshbooks">Try a FreshBooks sample</a>
           <a class="btn btn-secondary" href="/">Upload a FreshBooks invoice export</a>
         </div>
-        <p class="hint">Need direct FreshBooks OAuth early access or a managed FreshBooks to XRechnung/Factur-X setup ($329 / $649 / $1,089)? Email <a href="mailto:nitin@pistacks.com?subject=FreshBooks%20EU%20E-Invoicing%20Early%20Access">nitin@pistacks.com</a>.</p>
+        <p class="hint">For help with FreshBooks, email <a href="mailto:nitin@pistacks.com">nitin@pistacks.com</a>.</p>
       </div>`
     : !session
       ? `<div class="connect-box">
           <p>Sign in with your FreshBooks account to read your invoices and convert them to EN 16931 compliant EU e-invoices. ClearInvoice EU requests read-only access to your business profile and invoices.</p>
           <div class="actions">
             <a class="btn btn-primary" href="/api/integrations/freshbooks/authorize">Connect FreshBooks account</a>
-            <a class="btn btn-secondary" href="/samples/freshbooks">Open workbench with FreshBooks sample</a>
+            <a class="btn btn-secondary" href="/samples/freshbooks">Try a FreshBooks sample</a>
           </div>
           <p class="hint">ClearInvoice EU requests read-only access to your business profile and invoices. Your session is encrypted in your browser and cleared immediately when you disconnect.</p>
         </div>`
@@ -314,7 +314,7 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreshBooks EU E-Invoicing Integration — ClearInvoice EU</title>
-  <meta name="description" content="Connect your FreshBooks account to ClearInvoice EU to validate invoices against EN 16931 and export XRechnung 3.0 XML, Peppol BIS 3.0 UBL, and Factur-X PDF/A-3 files.">
+  <meta name="description" content="Check FreshBooks invoices against EN 16931 and export XRechnung 3.0 XML, Peppol BIS 3.0 UBL, and Factur-X PDF/A-3 files.">
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}">
   <style>
     :root {
@@ -516,7 +516,7 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
       </span>
     </a>
     <nav aria-label="Primary site navigation">
-      <a class="nav-link" href="/">Workbench</a>
+      <a class="nav-link" href="/">Invoice checker</a>
       <a class="nav-link" href="/samples/freshbooks">FreshBooks Sample</a>
       <a class="nav-link" href="/pricing">Pricing</a>
       <a class="nav-link" href="/docs">API Docs</a>
@@ -527,18 +527,22 @@ export function renderFreshBooksIntegrationPage(state: FreshBooksPageState): str
   <main>
     ${bannerHtml}
     <section class="card">
-      <h1>Connect FreshBooks to ClearInvoice EU</h1>
-      <p>Pull invoices directly from <a href="https://www.freshbooks.com" target="_blank" rel="noopener noreferrer">FreshBooks</a>, validate every line item and VAT breakdown against EN 16931 rules, and export compliant XRechnung 3.0 XML, Peppol BIS 3.0 UBL, or Factur-X PDF/A-3 files for European B2B and public-sector buyers.</p>
+      <h1>Check FreshBooks invoices for EU buyers</h1>
+      <p>Check line items and VAT totals from <a href="https://www.freshbooks.com" target="_blank" rel="noopener noreferrer">FreshBooks</a> against EN 16931 and export XRechnung XML, Peppol UBL or Factur-X PDF.</p>
       ${primaryActionHtml}
+      <div class="actions">
+        <a class="btn btn-primary" href="/checkout/pack19">25-invoice pack · $19 one-time</a>
+        <a class="btn btn-secondary" href="/billing/wise">Request a Wise B2B invoice</a>
+      </div>
     </section>
 
     ${workspaceHtml}
 
     <section class="card">
-      <h2>How the FreshBooks integration works</h2>
+      <h2>How direct sign-in works${config.configured ? "" : " when available"}</h2>
       <ol class="steps">
         <li>Authorize ClearInvoice EU through FreshBooks with read-only access to your business profile and invoices.</li>
-        <li>Select any invoice from your FreshBooks account. Line items, quantities, unit prices, mixed VAT rates, currency, PO numbers, and client billing details are mapped deterministically to EN 16931.</li>
+        <li>Select an invoice. ClearInvoice EU reads its line items, VAT rates, currency and billing details.</li>
         <li>Review any missing European e-invoicing fields (such as Seller VAT ID, SEPA IBAN, or German Leitweg-ID), supply them once, and download validated XRechnung UBL XML, Factur-X CII XML, or hybrid Factur-X PDF/A-3.</li>
       </ol>
       <p class="hint">FreshBooks is a cloud accounting and invoicing platform for small businesses and agencies. ClearInvoice EU is an independent integration built by <a href="${escapeHtml(PISTACK_ORIGIN)}" target="_blank" rel="noopener noreferrer">PiStack</a>.</p>

@@ -753,7 +753,7 @@ function errorResponse(err: unknown, isHttps?: boolean, refreshedCookie?: string
 }
 
 const PENDING_REVIEW_MESSAGE =
-  "One-click FreshBooks sign-in is pending FreshBooks App Store review. Upload a FreshBooks export in the EN 16931 workbench or email nitin@pistacks.com for early access.";
+  "FreshBooks sign-in is unavailable. Upload a FreshBooks export or email nitin@pistacks.com for help.";
 
 export async function handleFreshBooksStatus(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
