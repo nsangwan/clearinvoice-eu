@@ -1,4 +1,4 @@
-import { offers, PRO_URL, WISE_URL } from "../checkout";
+import { offers, WISE_URL } from "../checkout";
 
 export const POLAR_ORG_ID = "2ac2e0b7-0186-4cc8-bf1c-108d1e3171ab";
 export const POLAR_PRODUCT_ID = "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
@@ -7,7 +7,7 @@ export const POLAR_BENEFIT_ID = "5361d343-95ca-4fbe-adb0-b99692c26c51";
 export async function validatePolarLicense(key: string, env: Env) {
   const invalid = () => Response.json({
     ok: false, error: "INVALID_LICENSE_KEY",
-    _meta: { upgrade: { ...offers(), checkoutUrl: PRO_URL, wiseUrl: WISE_URL } },
+    _meta: { upgrade: { ...offers(), wiseUrl: WISE_URL } },
     message: "This license key is invalid, expired or revoked. Check your ClearInvoice EU key in Polar.",
   }, { status: 402 });
   if (!key) return invalid();

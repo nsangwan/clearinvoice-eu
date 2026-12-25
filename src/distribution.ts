@@ -252,7 +252,7 @@ ${diagnosticLinks}
 - [Setup packages](${origin}/setup) cover mapping, validation and automated integration for a one-time fee starting at $329.
 - ${wiseInvoiceRequest.method} ${wiseInvoiceRequest.url} — ${wiseInvoiceRequest.description}
 - [White-label engine licensing](${origin}/white-label) offers a free 50-invoice pilot and unlimited merchants for €2,000–€10,000/yr. Inspect ${samplePacks.length} verified vendor sample packs covering ${samplePacks.map(pack => pack.vendor).join(", ")}. Try six live JSON mappers. Native mapping also supports Stripe.
-- [Pricing & Plans](${origin}/pricing): 3 free lifetime exports, $19 for 25 exports, $19/month Starter and ${proPricingNote}.
+- [Pricing & Plans](${origin}/pricing): 3 free lifetime exports, [$19 for 25 exports](${offers().packUrl}), [$19/month Starter](${offers().starterUrl}) and ${proPricingNote}.
 - [Developer REST & MCP API Reference](${origin}/docs): Full endpoint schemas and cURL examples.
 - [Full Technical LLM & Agent Specification](${origin}/llms-full.txt): Complete schemas, 41-rule catalog, and JSON-RPC 2.0 MCP payloads.
 
@@ -410,9 +410,11 @@ curl -X POST ${origin}/mcp \\
 ## 4. Quotas, Pricing & Billing
 
 - **Free Sandbox:** Unlimited validation and 3 lifetime exports per workspace (anonymous IP or self-serve \`POST /api/v1/keys\`), \`$0/mo\`.
+- **25-Invoice Pack:** $19 once for 25 exports: ${offers().packUrl}
+- **Starter:** $19/month for 100 exports per month: ${offers().starterUrl}
 - **ClearInvoice EU Pro:** \`10,000\` validations/compilations per month, full Factur-X PDF/A-3 + XRechnung 3.0.2 + Peppol UBL 2.1 + Workers AI Mapper, \`$49/mo\` via Polar.sh: ${PRO_URL}
 - [One-time setup packages](${origin}/setup)
 - ${wiseInvoiceRequest.method} ${wiseInvoiceRequest.url} — ${wiseInvoiceRequest.description}
-- **HTTP 402 x402 Upgrade Contract:** When free quota is exhausted, REST and MCP endpoints return structured \`HTTP 402 Payment Required\` with workspace-tagged upgrade URLs; Polar webhook (\`POST /api/webhooks/polar\`) unlocks \`10,000/mo\` instantaneously inside \`BillingLedgerDO\`.
+- **HTTP 402 x402 Upgrade Contract:** When free quota is exhausted, REST and MCP endpoints return structured \`HTTP 402 Payment Required\` with workspace-tagged upgrade URLs; Polar webhook (\`POST /api/webhooks/polar\`) credits the purchased pack or activates the selected subscription.
 `;
 }

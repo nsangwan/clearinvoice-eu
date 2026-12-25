@@ -384,13 +384,13 @@ const routes = {
         return htmlResponse(renderDiagnosticPage(pathname, env));
       }
       if (method === "GET" && pathname === "/stripe-to-xrechnung") {
-        return htmlResponse(renderStripeToXrechnungPage(env));
+        return htmlResponse(renderStripeToXrechnungPage(env, url.origin === CLEARINVOICE_CANONICAL_ORIGIN));
       }
       if (method === "GET" && pathname === "/shopify-to-zugferd") {
-        return htmlResponse(renderShopifyToZugferdPage(env));
+        return htmlResponse(renderShopifyToZugferdPage(env, url.origin === CLEARINVOICE_CANONICAL_ORIGIN));
       }
       if (method === "GET" && pathname === "/factur-x-validator") {
-        return htmlResponse(renderFacturXValidatorPage(env));
+        return htmlResponse(renderFacturXValidatorPage(env, url.origin === CLEARINVOICE_CANONICAL_ORIGIN));
       }
       if (method === "GET" && pathname === "/de/e-rechnung-generator") {
         return htmlResponse(renderDeERechnungGeneratorPage(env));

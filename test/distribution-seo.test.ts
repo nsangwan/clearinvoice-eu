@@ -389,6 +389,16 @@ describe("Owned-Rail SEO Landing Pages, MCP Registry Discovery, llms.txt & Index
   });
 });
 
+it.each(["/stripe-to-xrechnung", "/shopify-to-zugferd", "/factur-x-validator", "/samples", "/samples/freshbooks"])(
+  "offers the pack with workspace verification on %s", async path => {
+    const html = await (await exports.default.fetch("https://clearinvoice.pistacks.com" + path)).text();
+    expect(html).toMatch(/data-plan="pack19">\s*<a class="cta-btn" href="\/checkout\/pack19"/);
+    expect(html).not.toContain(`href="${PRO_URL}"`);
+    expect(html).toContain('fetch("/api/v1/quota"');
+    expect(html).toContain('"?workspace_id=" + quota.workspaceId');
+  }
+);
+
 describe("Interactive diagnostics and post-run checkout", () => {
   it.each([
     ["/xrechnung-leitweg-id-validator", "04011000-1234512345-06", "XRECHNUNG"],

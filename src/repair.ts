@@ -1,5 +1,5 @@
 import type { ValidationIssue } from "./engine";
-import { offers, PRO_URL, WISE_URL } from "./checkout";
+import { offers, WISE_URL } from "./checkout";
 import registry from "../server.json";
 
 export const SETUP_URL = `${registry.websiteUrl}/setup`;
@@ -60,7 +60,7 @@ export function repairHint(
     missingOrInvalidFields,
     recommendedAction,
     ...(identity && minimalValidExample ? { minimalValidExample } : {}),
-    ...offers(), checkoutUrl: PRO_URL,
+    ...offers(),
     wiseUrl: WISE_URL,
     setupUrl: SETUP_URL,
     wiseInvoiceRequest,

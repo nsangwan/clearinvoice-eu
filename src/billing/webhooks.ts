@@ -1,4 +1,4 @@
-import { offers, DODO_URL, PRO_URL, WISE_URL } from "../checkout";
+import { offers, DODO_URL, WISE_URL } from "../checkout";
 import { BillingPlan, WorkspaceQuotaSnapshot } from "./ledger-do";
 
 function hexToBytes(hex: string): Uint8Array | null {
@@ -205,7 +205,6 @@ export function buildPaymentRequiredResponse(
   env: Env
 ): Response {
   const query = "?workspace_id=" + encodeURIComponent(snapshot.workspaceId);
-  const polarCheckout = PRO_URL + query;
   const dodoCheckout = DODO_URL + query;
 
   const links = offers(query);
@@ -213,9 +212,9 @@ export function buildPaymentRequiredResponse(
     error: "PAYMENT_REQUIRED",
     code: "FREE_QUOTA_EXHAUSTED",
     message: "No exports left. Validation and preview remain free. Buy 25 exports for $19, Starter for $19/mo or Pro for $49/mo.",
-    repairHint: { ...links, checkoutUrl: polarCheckout },
+    repairHint: links,
     quota: snapshot,
-    _meta: { upgrade: { ...links, checkoutUrl: polarCheckout, wiseUrl: WISE_URL } },
+    _meta: { upgrade: { ...links, wiseUrl: WISE_URL } },
     x402: {
       x402Version: 1,
       scheme: "subscription-checkout",
@@ -230,7 +229,7 @@ export function buildPaymentRequiredResponse(
           priceUsdMonthly: 49,
           includedInvoicesMonthly: 10000,
           checkoutUrls: {
-            polar: polarCheckout,
+            polar: links.proUrl,
             wise: WISE_URL,
             dodo: dodoCheckout,
           },
@@ -244,7 +243,7 @@ export function buildPaymentRequiredResponse(
     headers: {
       "X-Quota-Limit": String(snapshot.quotaLimit),
       "X-Quota-Remaining": "0",
-      "X-Upgrade-Checkout-Polar": polarCheckout,
+      "X-Upgrade-Checkout-Polar": links.checkoutUrl,
       "X-Upgrade-Checkout-Dodo": dodoCheckout,
     },
   });
