@@ -45,6 +45,19 @@ async function call(name: string, args: object, headers: Record<string, string> 
 const validate = "validate_en16931_invoice";
 const map = "map_and_compile_einvoice";
 
+it("carries supplied seller tax registration through MCP mapping and validation", async () => {
+  const input = { ...SAMPLE_STRIPE_INVOICE_JSON, account_tax_ids: [],
+    seller: { tax_registration_id: { value: "REG-32" } } };
+  const { data } = await call(map, { input, outputFormat: "cii" });
+  expect(data.invoice.seller.taxRegistrationId).toBe("REG-32");
+  expect(data.invoice.seller.vatId).toBeUndefined();
+  expect(data.artifacts.ciiXml).toContain('schemeID="FC">REG-32');
+  const seller = { ...data.invoice.seller, taxRegistrationId: undefined, "BT-32": "REG-32" };
+  const checked = await call(validate, { invoice: { ...data.invoice, seller } });
+  expect(checked.data.normalizedKeys).toContain("seller.taxRegistrationId");
+  expect(checked.data.report.errors.map((e: any) => e.ruleId)).not.toContain("BR-S-02");
+});
+
 it.each(MCP_TOOLS_CATALOG)("attributes $name without forwarding private client metadata", async ({ name }) => {
   const args = name === validate ? { invoice: { invoiceNumber: "INV-1" } }
     : name === map ? { input: SAMPLE_STRIPE_INVOICE_JSON, outputFormat: "ubl" }

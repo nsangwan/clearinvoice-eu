@@ -344,9 +344,10 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
 
   // This transport is stateless. Only use metadata supplied on this request.
   const client = body.params?.clientInfo ?? body.params?._meta?.clientInfo ?? body.clientInfo;
+  const clientInfo = { name: opsClientName(client?.name) };
   const reportCall = (toolName: string) => deps.onOpsEvent?.({
     app: OPS_APP, kind: "funnel", stage: "mcp_call", route: "/mcp", context: toolName,
-    toolName, clientInfo: { name: opsClientName(client?.name) },
+    toolName, clientInfo,
   });
 
   if (method === "initialize") {
@@ -359,6 +360,8 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
+          resources: { listChanged: false, subscribe: false },
+          prompts: { listChanged: false },
         },
         serverInfo: {
           name: "clearinvoice-eu-mcp",
@@ -377,6 +380,12 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
   if (method === "ping") {
     reportCall(method);
     return Response.json({ jsonrpc: "2.0", id: rpcId, result: {} });
+  }
+
+  if (method === "resources/list" || method === "prompts/list") {
+    reportCall(method);
+    const result = method === "resources/list" ? { resources: [] } : { prompts: [] };
+    return Response.json({ jsonrpc: "2.0", id: rpcId, result });
   }
 
   if (method === "tools/list") {
@@ -439,6 +448,7 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
       stage,
       route: "/mcp",
       context: toolName,
+      toolName, clientInfo,
     });
 
     const reportToolRun = () => isSample ? funnel("sample_run") : reportCall(toolName);
@@ -465,9 +475,9 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         );
       }
       if (!check.allowed) return quotaExhaustedResponse(rpcId, check, deps.env);
+      reportToolRun();
       const explanation = explainSchematronError(ruleOrError);
       recordRun(explanation);
-      reportToolRun();
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
@@ -601,11 +611,11 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         return quotaExhaustedResponse(rpcId, check, deps.env);
       }
 
+      reportToolRun();
       if (check.allowAi && deps.env.AI && (!mapped.validation.valid || mapped.sourceKind === "plain-text")) {
         mapped = await mapMessyInputToEn16931(rawInput, { profile, ai: deps.env.AI, allowAi: true });
       }
 
-      reportToolRun();
       if (mapped.aiTokensUsed > 0) {
         await deps.recordAiTokens(mapped.aiTokensUsed);
       }

@@ -29,9 +29,12 @@ export function repairHint(
     if (ruleId === "BR-IBAN-MOD97" || ruleId === "BR-61") {
       guidance.set(btCode, "Check " + root + ".payment.iban (BT-84) with the bank. Use one two-letter country prefix, two check digits and the domestic account number. Verify the country-specific length and Mod-97 checksum. Never guess check digits.");
     }
-    if (ruleId === "BR-CO-26" || (ruleId === "BR-CO-09" && btCode === "BT-31")) {
-      guidance.set(btCode, "Enter the registered " + root + ".seller.vatId (BT-31) with one two-letter country prefix (including EL or XI where applicable) followed by 2–13 letters or digits, e.g. DE123456789. Check for a missing or repeated prefix." +
-        (ruleId === "BR-CO-26" ? " If applicable, supply the seller’s legal registration ID (BT-30) or tax registration ID (BT-32)." : ""));
+    if (ruleId === "BR-CO-26") {
+      guidance.set(btCode, `Supply one actual seller identifier: VAT ID (BT-31, ${root}.seller.vatId with country prefix), legal registration ID (BT-30, ${root}.seller.legalRegistrationId), or tax registration ID (BT-32, ${root}.seller.taxRegistrationId).` +
+        (errors.some(e => e.ruleId === "BR-S-02") ? " Standard-rated items require BT-31 or BT-32." : ""));
+    }
+    if (ruleId === "BR-CO-09" && btCode === "BT-31") {
+      guidance.set(btCode, `Enter the registered ${root}.seller.vatId (BT-31) with one two-letter country prefix (including EL or XI where applicable) followed by 2–13 letters or digits. Check for a missing or repeated prefix.`);
     }
   }
   for (const message of guidance.values()) recommendedAction += " " + message;
@@ -61,6 +64,7 @@ export function repairHint(
     recommendedAction,
     ...(identity && minimalValidExample ? { minimalValidExample } : {}),
     ...offers(),
+    ...(errors.some(e => e.ruleId === "BR-CO-26") && { packLabel: "$19 One-Time 25-Invoice Pack" }),
     wiseUrl: WISE_URL,
     setupUrl: SETUP_URL,
     wiseInvoiceRequest,

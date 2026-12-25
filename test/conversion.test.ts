@@ -726,6 +726,51 @@ describe("map seller VAT and payment account", () => {
     expect(result.repairHint.wiseUrl).toBe(origin + "/billing/wise");
   });
 
+  it.each([
+    ["tax_registration_id", "taxRegistrationId"], ["taxId", "taxRegistrationId"],
+    ["tax_id", "taxRegistrationId"], ["BT-32", "taxRegistrationId"],
+    ["legal_registration_id", "legalRegistrationId"], ["registrationId", "legalRegistrationId"],
+    ["BT-30", "legalRegistrationId"],
+  ])("preserves seller.%s through map and validate without inventing VAT", async (alias, key) => {
+    const seller = { name: "Seller", country: "DE", [alias]: { value: { id: "REG-42" } } };
+    const result = await map({ data: { invoice: { ...input, seller } } });
+    const response = await worker.fetch(jsonReq("/api/v1/validate", {
+      invoice: { ...result.invoice, seller },
+    }), env, ctx);
+    for (const data of [result, await response.json() as any]) {
+      expect(data.invoice.seller[key]).toBe("REG-42");
+      expect(data.invoice.seller.vatId).toBeUndefined();
+      const rules = data.validation.errors.map((e: any) => e.ruleId);
+      expect(rules).not.toContain("BR-CO-26");
+      expect(rules.includes("BR-S-02")).toBe(key === "legalRegistrationId");
+    }
+  });
+
+  it("keeps untrusted wrappers and unrelated IDs out of seller fields on both routes", async () => {
+    const seller = { name: "Seller", country: "DE", legalRegistrationId: true,
+      taxRegistrationId: { value: { value: { value: { value: "too-deep" } } } },
+      ["__proto__"]: { taxId: "inherited" }, vat_id: ["invalid"] };
+    const result = await map({ ...input, seller, taxId: "unscoped" });
+    const response = await worker.fetch(jsonReq("/api/v1/validate", {
+      invoice: { ...result.invoice, seller },
+    }), env, ctx);
+    for (const [root, data] of Object.entries({ input: result, invoice: await response.json() as any })) {
+      expect(data.validation.errors.some((e: any) => e.ruleId === "BR-CO-26")).toBe(true);
+      expect(data.repairHint).toMatchObject({ packUrl: PACK_URL, wiseUrl: origin + "/billing/wise",
+        packLabel: "$19 One-Time 25-Invoice Pack" });
+      for (const field of ["vatId", "legalRegistrationId", "taxRegistrationId"]) {
+        expect(data.repairHint.recommendedAction).toContain(root + ".seller." + field);
+      }
+    }
+  });
+
+  it("accepts a seller BT-31 and flat BT-30/32", async () => {
+    const result = await map({ ...input, seller: { name: "Seller", "BT-31": input.seller.vat },
+      "BT-30": "REG-30", "BT-32": "REG-32" });
+    expect(result.invoice.seller).toMatchObject({ vatId: "DE136695976",
+      legalRegistrationId: "REG-30", taxRegistrationId: "REG-32" });
+  });
+
   it("preserves explicit transfers without an account", async () => {
     const result = await map({ ...input, payment: { meansCode: "30", iban: "---" } });
     expect(result.invoice.payment.meansCode).toBe("30");

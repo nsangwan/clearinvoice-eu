@@ -309,7 +309,7 @@ export function validateInvoice(
       fieldPath: "seller.vatId",
       message:
         "In order for the buyer to automatically identify a supplier, the Seller VAT identifier (BT-31), Seller legal registration identifier (BT-30), or Seller tax registration identifier (BT-32) shall be present.",
-      fixSuggestion: "Provide seller.vatId (for example 'FR40303265045' or 'DE123456789') or seller.legalRegistrationId.",
+      fixSuggestion: "Provide seller.vatId (BT-31), seller.legalRegistrationId (BT-30), or seller.taxRegistrationId (BT-32).",
     });
   }
 
@@ -698,7 +698,7 @@ export function validateInvoice(
         btCode: "BT-31",
         fieldPath: "seller.vatId",
         message: "An Invoice that contains a Standard-rated ('S') item shall contain the Seller VAT identifier (BT-31) or Seller tax registration identifier (BT-32).",
-        fixSuggestion: "Provide seller.vatId (for example 'FR40303265045' or 'DE123456789').",
+        fixSuggestion: "Provide seller.vatId (BT-31) or seller.taxRegistrationId (BT-32).",
       });
     }
 

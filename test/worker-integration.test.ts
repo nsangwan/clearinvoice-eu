@@ -882,7 +882,7 @@ describe("Implementation sales and funnel integrity", () => {
         { name: "map_and_compile_einvoice", arguments: { input: SAMPLE_STRIPE_INVOICE_JSON, outputFormat: "ubl" } },
         { name: "explain_schematron_error", arguments: { ruleOrError: "BR-02" } },
       ];
-      const methods = ["initialize", "tools/list", "ping"];
+      const methods = ["initialize", "tools/list", "resources/list", "prompts/list", "ping"];
       for (const method of methods) await send(method, { clientInfo });
       for (const tool of tools) await send("tools/call", { ...tool, _meta: { clientInfo } });
 

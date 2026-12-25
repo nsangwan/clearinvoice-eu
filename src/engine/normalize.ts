@@ -228,6 +228,42 @@ function toFiniteNumber(value: unknown): number | undefined {
   return text && Number.isFinite(Number(text)) ? Number(text) : undefined;
 }
 
+// Only read explicit seller fields and bounded ID wrappers. An invalid value
+// blocks lower-priority aliases, and a generic tax ID is never a VAT ID.
+export function sellerIdentifiers(source: Fields, party: unknown) {
+  const seller = isObject(party) ? party : {};
+  function read(fields: Fields, key: string): unknown {
+    return Object.hasOwn(fields, key) ? fields[key] : undefined;
+  }
+  function first(...values: unknown[]) {
+    for (let value of values) {
+      if (value == null || (typeof value === "string" && !value.trim())) continue;
+      for (let depth = 0; depth < 3 && isObject(value); depth++) {
+        value = read(value, "value") ?? read(value, "id") ?? read(value, "number");
+      }
+      return nonblank(value);
+    }
+  }
+  const local = (...names: string[]) => names.map(name => read(seller, name));
+  const flat = (...names: string[]) => names.map(name => read(source, name));
+  const tax = read(seller, "tax");
+  const vatId = first(
+    ...local("vatId", "vat_id", "vatNumber", "vat_number", "BT-31", "vat"),
+    ...(isObject(tax) ? [read(tax, "vatId"), read(tax, "vat_id")] : []),
+    ...flat("sellerVatId", "seller_vat_id", "seller_vat", "sellerVatNumber", "seller_vat_number", "seller.vatId", "seller.vat_id", "BT-31", "bt_31"));
+  const legalRegistrationId = first(
+    ...local("legalRegistrationId", "legal_registration_id", "registrationId", "registration_id", "BT-30", "siret", "siren"),
+    ...flat("sellerLegalRegistrationId", "seller_legal_registration_id", "seller_registration_id", "seller.legalRegistrationId", "BT-30", "bt_30"));
+  const taxRegistrationId = first(
+    ...local("taxRegistrationId", "tax_registration_id", "BT-32", "taxId", "tax_id"),
+    ...flat("sellerTaxRegistrationId", "seller_tax_registration_id", "sellerTaxId", "seller_tax_id", "seller.taxRegistrationId", "BT-32", "bt_32"));
+  return {
+    ...(vatId && { vatId }),
+    ...(legalRegistrationId && { legalRegistrationId }),
+    ...(taxRegistrationId && { taxRegistrationId }),
+  };
+}
+
 /** Validation accepts alternative spellings, never mapper defaults or inferred totals. */
 export function normalizeInvoiceAliases(raw: unknown) {
   const parsed = typeof raw === "string" ? safeJsonParse(raw) : sanitizePlainValue(raw);
@@ -286,23 +322,33 @@ export function normalizeInvoiceAliases(raw: unknown) {
       }
     }
 
-    const flatVat =
-      role === "seller"
-        ? nonblank(source.sellerVatId ?? source.seller_vat_id ?? source.seller_vat)
-        : nonblank(source.buyerVatId ?? source.buyer_vat_id ?? source.buyer_vat);
+    const ids = role === "seller" ? sellerIdentifiers(source, invoice[role]) : {};
+    const flatVat = role === "buyer" && nonblank(source.buyerVatId ?? source.buyer_vat_id ?? source.buyer_vat);
     const flatCountry =
       role === "seller"
         ? nonblank(source.sellerCountry ?? source.seller_country ?? source.seller_country_code ?? source.sellerCountryCode)
         : nonblank(source.buyerCountry ?? source.buyer_country ?? source.buyer_country_code ?? source.buyerCountryCode);
 
-    if (isObject(invoice[role]) || flatVat || flatCountry) {
+    if (isObject(invoice[role]) || flatVat || flatCountry || Object.keys(ids).length) {
       const roleObj: Fields = isObject(invoice[role]) ? { ...(invoice[role] as Fields) } : {};
-      alias(roleObj, "vatId", ["vat_id", "vat"], `${role}.`, (v) => nonblank(v)?.replace(/\s+/g, "").toUpperCase());
-      if (!nonblank(roleObj.vatId) && flatVat) {
-        roleObj.vatId = flatVat.replace(/\s+/g, "").toUpperCase();
-        keys.add(`${role}.vatId`);
+      if (role === "seller") {
+        for (const key of ["vatId", "legalRegistrationId", "taxRegistrationId"] as const) {
+          const value = ids[key];
+          if (!value) {
+            delete roleObj[key];
+          } else if (roleObj[key] !== value) {
+            roleObj[key] = key === "vatId" ? value.replace(/\s+/g, "").toUpperCase() : value;
+            keys.add("seller." + key);
+          }
+        }
+      } else {
+        alias(roleObj, "vatId", ["vat_id", "vat"], `${role}.`, (v) => nonblank(v)?.replace(/\s+/g, "").toUpperCase());
+        if (!nonblank(roleObj.vatId) && flatVat) {
+          roleObj.vatId = flatVat.replace(/\s+/g, "").toUpperCase();
+          keys.add(`${role}.vatId`);
+        }
+        alias(roleObj, "legalRegistrationId", ["legal_registration_id", "siret", "siren"], `${role}.`, nonblank);
       }
-      alias(roleObj, "legalRegistrationId", ["legal_registration_id", "siret", "siren"], `${role}.`, nonblank);
       alias(roleObj, "endpointId", ["endpoint_id"], `${role}.`, nonblank);
       alias(roleObj, "endpointScheme", ["endpoint_scheme"], `${role}.`, nonblank);
 

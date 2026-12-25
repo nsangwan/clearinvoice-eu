@@ -3,6 +3,7 @@ import {
   invoiceNumberOf,
   issueDateOf,
   safeJsonParse,
+  sellerIdentifiers,
   sanitizePlainValue,
   unixDate,
   unwrapInvoice,
@@ -126,12 +127,6 @@ function identifier(...values: unknown[]): string {
   return "";
 }
 
-function sellerVat(obj: Record<string, any>, seller: Record<string, any>): string {
-  return identifier(seller.vatId, seller.vat_id, seller.vatNumber, seller.vat_number,
-    seller.vat?.id, seller.vat?.number, seller.vat, seller.tax?.vatId, seller.tax?.vat_id,
-    obj.sellerVatId, obj.seller_vat_id, obj.seller_vat, obj.sellerVatNumber, obj.seller_vat_number);
-}
-
 function paymentIban(obj: Record<string, any>, seller: Record<string, any>): string {
   const payment = obj.payment;
   return identifier(payment?.iban, payment?.IBAN, payment?.bankAccount?.iban, payment?.bank_account?.iban,
@@ -166,7 +161,9 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     sellerVatId = typeof first === "string" ? first : first?.value;
   }
 
-  sellerVatId = identifier(sellerVatId, sellerVat(obj, obj.seller ?? obj.merchant ?? {}));
+  const { vatId, ...registrations } = sellerIdentifiers(obj, obj.seller ?? obj.merchant);
+  sellerVatId = identifier(sellerVatId, vatId);
+  const siret = identifier(obj.metadata?.seller_siret);
 
   let buyerVatId: string | undefined = obj.customer_vat_id ?? obj.metadata?.buyer_vat_id;
   if (!buyerVatId && Array.isArray(obj.customer_tax_ids) && obj.customer_tax_ids[0]) {
@@ -244,9 +241,10 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     seller: {
       name: firstNonBlank(obj.account_name, obj.seller_name, obj.merchant_name) ||
         partyName(obj, sellerKeys, "seller"),
+      ...registrations,
       ...(sellerVatId ? { vatId: sellerVatId } : {}),
-      ...(obj.metadata?.seller_siret
-        ? { legalRegistrationId: String(obj.metadata.seller_siret), legalRegistrationScheme: "0002" }
+      ...(siret && !registrations.legalRegistrationId
+        ? { legalRegistrationId: siret, legalRegistrationScheme: "0002" }
         : {}),
       ...(obj.seller_email || obj.account_email
         ? { endpointId: String(obj.seller_email ?? obj.account_email), endpointScheme: "EM" }
@@ -370,7 +368,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
   }
 
   const iban = identifier(sellerObj.iban, obj.payment_details?.iban, paymentIban(obj, sellerObj));
-  const vatId = sellerVat(obj, sellerObj);
+
   const noteAttrs: Record<string, string> = {};
   for (const attr of Array.isArray(obj.note_attributes) ? obj.note_attributes : []) {
     if (attr?.name) noteAttrs[String(attr.name).toLowerCase()] = String(attr.value ?? "");
@@ -404,10 +402,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     seller: {
       name: firstNonBlank(sellerObj.legal_name) ||
         partyName(obj, ["shop", "seller", "vendor_details", ...sellerKeys], "seller"),
-      ...(vatId ? { vatId } : {}),
-      ...(sellerObj.registration_id
-        ? { legalRegistrationId: String(sellerObj.registration_id) }
-        : {}),
+      ...sellerIdentifiers(obj, sellerObj),
       ...(sellerObj.email ? { endpointId: String(sellerObj.email), endpointScheme: "EM" } : {}),
       address: {
         ...(sellerObj.address1 ? { line1: String(sellerObj.address1) } : {}),
@@ -529,7 +524,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
   });
 
   const iban = paymentIban(obj, sellerSrc);
-  const vatId = sellerVat(obj, sellerSrc);
+  const ids = sellerIdentifiers(obj, sellerSrc);
   const meansCode = String(
     obj.payment?.meansCode ?? obj.payment?.means_code ?? obj.paymentMeansCode ?? (iban ? "58" : "48")
   ).trim();
@@ -561,22 +556,10 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
     seller: {
       name: partyName(obj, sellerKeys, "seller"),
       ...(sellerSrc.tradingName ? { tradingName: String(sellerSrc.tradingName) } : {}),
-      ...(sellerSrc.legalRegistrationId ?? sellerSrc.siret ?? sellerSrc.siren
-        ? {
-            legalRegistrationId: String(
-              sellerSrc.legalRegistrationId ?? sellerSrc.siret ?? sellerSrc.siren
-            ).trim(),
-            ...(sellerSrc.legalRegistrationScheme || sellerSrc.siret || sellerSrc.siren
-              ? {
-                  legalRegistrationScheme: String(
-                    sellerSrc.legalRegistrationScheme ?? "0002"
-                  ),
-                }
-              : {}),
-          }
+      ...ids,
+      ...(ids.legalRegistrationId && (sellerSrc.legalRegistrationScheme || sellerSrc.siret || sellerSrc.siren)
+        ? { legalRegistrationScheme: String(sellerSrc.legalRegistrationScheme ?? "0002") }
         : {}),
-      ...(vatId ? { vatId } : {}),
-      ...(sellerSrc.taxRegistrationId ? { taxRegistrationId: String(sellerSrc.taxRegistrationId) } : {}),
       ...(sellerSrc.endpointId ?? sellerSrc.email
         ? {
             endpointId: String(sellerSrc.endpointId ?? sellerSrc.email),
@@ -779,9 +762,7 @@ function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
       : {}),
     seller: {
       name: partyName(first, sellerHeaders, "seller"),
-      ...(first.seller_vat || first.seller_vat_id
-        ? { vatId: first.seller_vat || first.seller_vat_id }
-        : {}),
+      ...sellerIdentifiers(first, {}),
       address: {
         ...(first.seller_street ? { line1: first.seller_street } : {}),
         ...(first.seller_city ? { city: first.seller_city } : {}),

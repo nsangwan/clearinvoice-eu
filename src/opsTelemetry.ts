@@ -18,7 +18,7 @@ export type OpsEventPayload =
       route: string;
       context?: string;
     } & (
-      | { stage: "mcp_call"; toolName: string; clientInfo: { name: string } }
+      | { stage: "mcp_call" | "sample_run" | "own_data_success"; toolName: string; clientInfo: { name: string } }
       | { stage: "pageview" | "sample_run" | "own_data_success" | "real_run" | "lead_intent" | "upgrade_click" }
     ))
   | {
