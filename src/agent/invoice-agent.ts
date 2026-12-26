@@ -1299,20 +1299,20 @@ export class InvoiceAgent extends AIChatAgent<Env, InvoiceAgentState> {
         },
       }),
       propose_invoice_patch: tool({
-        description: "Propose structured edits to the active invoice (e.g. Leitweg-ID, seller contact phone/email, IBAN, VAT rate/category, line unit/qty/price, profile switch). Non-formatting changes are staged for explicit user approval.",
+        description: "Propose structured edits to the active invoice (e.g. Leitweg-ID / buyerReference, seller contact phone/email, IBAN, VAT rate/category, line unit/qty/price, profile switch). Non-formatting changes are staged for explicit user approval.",
         inputSchema: z.object({
-          summary: z.string().max(200),
+          summary: z.string().max(200).describe("Short plain-language summary of the change"),
           profile: z.enum(["EN16931", "FACTUR-X", "XRECHNUNG", "PEPPOL-BIS-3"]).optional(),
-          buyerReference: z.string().max(100).optional(),
+          buyerReference: z.string().max(100).optional().describe("BT-10 Buyer reference / German Leitweg-ID (e.g. 04011000-12345-67)"),
           orderReference: z.string().max(100).optional(),
           dueDate: z.string().max(20).optional(),
           sellerContactName: z.string().max(100).optional(),
-          sellerContactPhone: z.string().max(50).optional(),
-          sellerContactEmail: z.string().max(120).optional(),
+          sellerContactPhone: z.string().max(50).optional().describe("BT-42 Seller contact telephone"),
+          sellerContactEmail: z.string().max(120).optional().describe("BT-43 Seller contact email"),
           sellerVatId: z.string().max(30).optional(),
           buyerVatId: z.string().max(30).optional(),
-          buyerEndpointId: z.string().max(120).optional(),
-          buyerEndpointScheme: z.string().max(10).optional(),
+          buyerEndpointId: z.string().max(120).optional().describe("BT-49 Buyer electronic address (email or Peppol ID)"),
+          buyerEndpointScheme: z.string().max(64).optional().describe("BT-49-1 Electronic address scheme code (e.g. EM, 0088, 0204, 9930)"),
           iban: z.string().max(40).optional(),
           paymentTerms: z.string().max(300).optional(),
           lineEdits: z
@@ -1468,8 +1468,21 @@ export class InvoiceAgent extends AIChatAgent<Env, InvoiceAgentState> {
         stopWhen: stepCountIs(MAX_STEPS),
         abortSignal: combinedSignal,
         // Re-enforce complete serialized UTF-8 byte budget BEFORE EVERY step (<= 2000 bytes + ~1000 sys/tool tokens <= 3000 tokens!)
-        prepareStep: ({ messages: stepMessages }) => {
+        // Once a patch is staged awaiting approval, disable further tool calls so the model immediately writes a clear summary.
+        prepareStep: ({ steps, messages: stepMessages }) => {
           const clamped = clampStepMessages(stepMessages, 2000);
+          const hasStagedPatch = steps.some((s) =>
+            s.toolResults?.some(
+              (r) =>
+                (r.toolName === "propose_invoice_patch" || r.toolName === "auto_repair_invoice") &&
+                typeof r.output === "object" &&
+                r.output !== null &&
+                (r.output as { status?: string }).status === "awaiting_approval"
+            )
+          );
+          if (hasStagedPatch) {
+            return { messages: clamped, toolChoice: "none" as const };
+          }
           return clamped === stepMessages ? {} : { messages: clamped };
         },
         onFinish: async (event) => {
