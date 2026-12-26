@@ -2844,7 +2844,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         const res = await fetch("/api/v1/validate", {
           method: "POST",
           headers: authHeaders(),
-          body: JSON.stringify({ invoice: edited, isSample: currentIsSample, profile: getSelectedProfile(), recalculate: true }),
+          body: JSON.stringify({ invoice: edited, isSample: currentIsSample, profile: getSelectedProfile(), recalculateTotals: true }),
         });
         if (res.ok) {
           const preview = await res.json();
