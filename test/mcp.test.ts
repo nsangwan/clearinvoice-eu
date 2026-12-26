@@ -877,3 +877,14 @@ it("keeps AI extraction from replacing or inventing BT-1", async () => {
     expect(mapped.invoice.invoiceNumber).toBe(number);
   }
 });
+
+it.each([map, validate])("explains source identifiers and unit pricing in %s", async name => {
+  const invoice = { payment: { meansCode: "58", account_iban: "DE99370400440532013000" },
+    lines: [{ quantity: 1, itemPrice: 1273, price_base_quantity: 1273, lineNetAmount: 1273 }] };
+  const { error } = await call(name, name === map ? { input: invoice } : { invoice });
+  const hint = error.data.repairHint;
+  expect(hint).toMatchObject({ packUrl: PACK_URL, packLabel: "$19 One-Time 25-Invoice Pack", wiseUrl: WISE_URL });
+  for (const term of ["invoice_number", "ISO 13616", "Mod-97", "BT-131", "itemPrice", "BT-149"]) {
+    expect(hint.recommendedAction).toContain(term);
+  }
+});

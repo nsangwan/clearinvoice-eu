@@ -1,6 +1,7 @@
 import {
   extractPartyName,
   invoiceNumberOf,
+  paymentIban,
   issueDateOf,
   safeJsonParse,
   sellerIdentifiers,
@@ -21,6 +22,7 @@ import {
   ValidationReport,
   recalculateInvoiceTotals,
   round2,
+  toCents,
 } from "../engine/model";
 import { mapSingleCsvInvoice } from "../engine/csv";
 import {
@@ -138,14 +140,6 @@ function identifier(...values: unknown[]): string {
     return ""; // Objects, arrays and flags are not identifiers.
   }
   return "";
-}
-
-function paymentIban(obj: Record<string, any>, seller: Record<string, any>): string {
-  const payment = obj.payment;
-  return identifier(payment?.iban, payment?.IBAN, payment?.bankAccount?.iban, payment?.bank_account?.iban,
-    payment?.bank?.iban, payment?.account?.iban, payment?.accountIban, payment?.account_iban,
-    obj.iban, obj.IBAN, obj.paymentIban, obj.payment_iban, obj.bankAccount?.iban, obj.bank_account?.iban,
-    seller.iban, seller.bankAccount?.iban, seller.bank_account?.iban, seller.bank?.iban, obj.seller_iban);
 }
 
 function partyName(source: Record<string, any>, keys: string[], role: "seller" | "buyer"): string {
@@ -696,7 +690,7 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
 /**
  * Deterministic mapper for generic/custom ERP JSON or partial canonical EN16931Invoice JSON.
  */
-function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): EN16931Invoice {
+function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile, suppliedNets?: Map<number, number>): EN16931Invoice {
   const sellerSrc =
     obj.seller ?? obj.supplier ?? obj.vendor ?? obj.from ?? obj.issuer ?? obj.company ?? obj.merchant ?? obj.sender ?? obj.biller ?? obj.provider ?? obj.vendeur ?? obj.verkaeufer ?? obj["verkäufer"] ?? {};
   const buyerSrc = obj.buyer ?? obj.customer ?? obj.client ?? obj.to ?? obj.recipient ?? obj.bill_to ?? obj.billTo ?? obj.acheteur ?? obj.kaeufer ?? obj["käufer"] ?? {};
@@ -736,8 +730,8 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
   const reviewItems: ReviewItem[] = [];
   const lines: InvoiceLine[] = (Array.isArray(rawLines) ? rawLines : []).map((ln: any, idx: number) => {
     const rawQty = ln.quantity ?? ln.qty;
-    const rawPrice = ln.unitPrice ?? ln.unit_price ?? ln.price ?? ln.rate;
-    const rawBaseQty = ln.priceBaseQuantity ?? ln.price_base_quantity ?? ln.baseQuantity ?? ln.base_quantity;
+    const rawPrice = ln.unitPrice ?? ln.unit_price ?? ln.itemPrice ?? ln.item_price ?? ln["BT-146"] ?? ln.price ?? ln.rate;
+    const rawBaseQty = ln.priceBaseQuantity ?? ln.price_base_quantity ?? ln.baseQuantity ?? ln.base_quantity ?? ln["BT-149"];
     const rawBaseUnit = ln.priceBaseUnitCode ?? ln.price_base_unit_code ?? ln.baseUnitCode ?? ln.base_unit_code;
 
     // Validate raw string decimal precision BEFORE JS Number() coercion erases trailing digits!
@@ -787,7 +781,10 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
     } else {
       taxCategory = "S";
     }
-    const rawNet = ln.lineNetAmount ?? ln.line_net_amount ?? ln.net_amount;
+    const rawNet = ln.lineNetAmount ?? ln.line_net_amount ?? ln.net_amount ?? ln["BT-131"];
+    if ((typeof rawNet === "number" || (typeof rawNet === "string" && rawNet.trim())) && Number.isFinite(Number(rawNet))) {
+      suppliedNets?.set(idx, Number(rawNet));
+    }
     const denom = priceBaseQuantity && priceBaseQuantity > 0 ? priceBaseQuantity : 1;
 
     return {
@@ -1365,6 +1362,17 @@ export async function mapMessyInputToEn16931(
   let sourceKind: MapInvoiceResult["sourceKind"] = "plain-text";
   let candidate: EN16931Invoice;
   let xmlGap: HumanInputGap | undefined;
+  // Retain explicit BT-131 conflicts after totals are computed. Only allow
+  // the existing penny repair for implicit per-unit pricing.
+  const suppliedNets = new Map<number, number>();
+  function restoreSuppliedNets() {
+    for (const [idx, net] of suppliedNets) {
+      const line = candidate.lines[idx];
+      if (line.priceBaseQuantity !== undefined || Math.abs(toCents(line.lineNetAmount) - toCents(net)) > 1) {
+        line.lineNetAmount = net;
+      }
+    }
+  }
 
   if (!parsedJson && rawString.startsWith("<")) {
     sourceKind = "xml";
@@ -1416,7 +1424,8 @@ export async function mapMessyInputToEn16931(
       candidate = mapShopifyJson(parsedJson, profile);
     } else {
       sourceKind = "erp-json";
-      candidate = mapGenericErpJson(parsedJson, profile);
+      candidate = mapGenericErpJson(parsedJson, profile, suppliedNets);
+      restoreSuppliedNets();
     }
   } else if (
     rawString.includes("\n") &&
@@ -1482,6 +1491,7 @@ export async function mapMessyInputToEn16931(
   if (shouldRepair && !report.valid) {
     const prevRuleIds = new Set(report.errors.map((e) => e.ruleId));
     candidate = applyDeterministicSelfRepair(candidate, candidate.profile ?? profile);
+    restoreSuppliedNets();
     report = validateInvoice(candidate, { profile: candidate.profile ?? profile });
     const nowRuleIds = new Set(report.errors.map((e) => e.ruleId));
     const fixedRules = Array.from(prevRuleIds).filter((id) => !nowRuleIds.has(id));
@@ -1526,6 +1536,7 @@ export async function mapMessyInputToEn16931(
         candidate.seller.contact = aiCandidate.seller.contact;
       }
       candidate = applyDeterministicSelfRepair(candidate, candidate.profile ?? profile);
+      restoreSuppliedNets();
       report = validateInvoice(candidate, { profile: candidate.profile ?? profile });
     }
     const nowRuleIds = new Set(report.errors.map((e) => e.ruleId));

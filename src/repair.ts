@@ -26,8 +26,14 @@ export function repairHint(
 ) {
   const guidance = new Map<string, string>();
   for (const { ruleId, btCode } of errors) {
+    if (ruleId === "BR-02") {
+      guidance.set(btCode, `Enter the seller's required invoice number in ${root}.invoiceNumber (BT-1). Accepted aliases include invoice_number, invoiceNo and header.invoiceNr. Use the number on the issued invoice.`);
+    }
+    if (ruleId === "PEPPOL-EN16931-R120") {
+      guidance.set(btCode, `Check ${root}.lines[].lineNetAmount (BT-131). unitPrice or itemPrice (BT-146) is the net price. priceBaseQuantity (BT-149) counts units covered by that price. For per-unit pricing use 1 or omit it. Verify quantity × unitPrice / priceBaseQuantity − allowanceAmount + chargeAmount against the source.`);
+    }
     if (ruleId === "BR-IBAN-MOD97" || ruleId === "BR-61") {
-      guidance.set(btCode, "Check " + root + ".payment.iban (BT-84) with the bank. Use one two-letter country prefix, two check digits and the domestic account number. Verify the country-specific length and Mod-97 checksum. Never guess check digits.");
+      guidance.set(btCode, "Check " + root + ".payment.iban (BT-84) with the bank. Strip spaces and verify the ISO 13616 check digits. Use one two-letter country prefix, two check digits and the domestic account number. Verify the country-specific length and Mod-97 checksum. Never guess check digits.");
     }
     if (ruleId === "BR-CO-26") {
       guidance.set(btCode, `Supply one actual seller identifier: VAT ID (BT-31, ${root}.seller.vatId with country prefix), legal registration ID (BT-30, ${root}.seller.legalRegistrationId), or tax registration ID (BT-32, ${root}.seller.taxRegistrationId).` +
@@ -64,7 +70,7 @@ export function repairHint(
     recommendedAction,
     ...(identity && minimalValidExample ? { minimalValidExample } : {}),
     ...offers(),
-    ...(errors.some(e => e.ruleId === "BR-CO-26") && { packLabel: "$19 One-Time 25-Invoice Pack" }),
+    packLabel: "$19 One-Time 25-Invoice Pack",
     wiseUrl: WISE_URL,
     setupUrl: SETUP_URL,
     wiseInvoiceRequest,

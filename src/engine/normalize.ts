@@ -120,17 +120,17 @@ export function unwrapInvoice(source: Fields): Fields {
 
 const invoiceNumberCodes = ["BT-1", "bt1", "BT1", "bt_1", "bt-1", "BT_1"] as const;
 const invoiceNumberKeys = [
-  "invoiceNumber", "invoice_number", "invoiceNo", "invoice_no",
+  "invoiceNumber", "invoice_number", "invoiceNo", "invoice_no", ...invoiceNumberCodes,
   "invNumber", "inv_number", "invNo", "inv_no",
   "invoiceNum", "invoice_num", "invNum", "inv_num",
-  "invoiceCode", "invoice_code",
+  "invoiceCode", "invoice_code", "invoiceNr", "invoice_nr", "invoice no", "Invoice Number",
   "documentNumber", "document_number", "docNumber", "doc_number",
   "documentId", "document_id", "docId", "doc_id",
   "billNumber", "bill_number", "billId", "bill_id",
   "receiptNumber", "receipt_number",
   "facture_number", "factureNumber", "factureNo", "facture_no", "numero_facture", "numeroFacture",
   "rechnungsnummer", "Rechnungsnummer", "rechnung_nr", "rechnungs_nr", "rechnungNr", "rechnungsNr",
-  "invoiceRef", "invoice_ref", ...invoiceNumberCodes,
+  "invoiceRef", "invoice_ref",
   "invoice_id", "invoiceId", "number", "invoice.number", "invoice.invoiceNumber",
 ] as const;
 
@@ -141,7 +141,8 @@ export function invoiceNumberOf(source: Fields) {
   }
   const header = source.header;
   if (isObject(header)) {
-    for (const key of ["invoiceNumber", "invoice_number", "number", ...invoiceNumberCodes]) {
+    for (const key of ["invoiceNumber", "invoice_number", ...invoiceNumberCodes, "number",
+      "invoiceNo", "invoice_no", "invoiceNr", "invoice_nr", "invoiceNum", "invoice_num"]) {
       const value = identifier(header[key]);
       if (value !== undefined) return value;
     }
@@ -264,6 +265,31 @@ export function sellerIdentifiers(source: Fields, party: unknown) {
   };
 }
 
+/** Read beneficiary accounts only. An invalid explicit value blocks fallback. */
+export function paymentIban(source: Fields, party: unknown): string {
+  const payment = isObject(source.payment) ? source.payment : {};
+  const seller = isObject(party) ? party : {};
+  function account(value: unknown) {
+    if (!isObject(value)) return undefined;
+    const lower = Object.hasOwn(value, "iban") ? value.iban : undefined;
+    if (lower != null && (typeof lower !== "string" || lower.trim())) return lower;
+    return Object.hasOwn(value, "IBAN") ? value.IBAN : undefined;
+  }
+  for (const value of [
+    account(payment), account(payment.bankAccount), account(payment.bank_account),
+    account(payment.bank), account(payment.account), payment.accountIban, payment.account_iban,
+    payment["BT-84"], account(source), source.paymentIban, source.payment_iban, source["BT-84"],
+    account(source.bankAccount), account(source.bank_account), account(seller),
+    account(seller.bankAccount), account(seller.bank_account), account(seller.bank),
+    source.seller_iban, source.sellerIban,
+  ]) {
+    if (value == null || (typeof value === "string" && !value.trim())) continue;
+    const raw = isObject(value) && Object.hasOwn(value, "value") ? value.value : value;
+    return nonblank(raw) ?? "";
+  }
+  return "";
+}
+
 /** Validation accepts alternative spellings, never mapper defaults or inferred totals. */
 export function normalizeInvoiceAliases(raw: unknown) {
   const parsed = typeof raw === "string" ? safeJsonParse(raw) : sanitizePlainValue(raw);
@@ -368,8 +394,13 @@ export function normalizeInvoiceAliases(raw: unknown) {
     }
   }
 
-  if (isObject(invoice.payment)) {
-    const payment: Fields = { ...(invoice.payment as Fields) };
+  const iban = paymentIban(source, invoice.seller);
+  if (isObject(invoice.payment) || iban) {
+    const payment: Fields = isObject(invoice.payment) ? { ...invoice.payment } : {};
+    if (iban && payment.iban !== iban) {
+      payment.iban = iban;
+      keys.add("payment.iban");
+    }
     alias(payment, "meansCode", ["means_code", "payment_means_code"], "payment.", identifier);
     alias(payment, "paymentTerms", ["payment_terms"], "payment.", nonblank);
     alias(payment, "remittanceInformation", ["remittance_information"], "payment.", nonblank);
@@ -418,8 +449,11 @@ export function normalizeInvoiceAliases(raw: unknown) {
       }
       amount("quantity", ["qty"]);
       alias(line, "unitCode", ["unit_code", "unit", "uom"], "lines[].", nonblank);
-      amount("unitPrice", ["unit_price", "price"]);
-      amount("lineNetAmount", ["line_net_amount", "net_amount"]);
+      amount("unitPrice", ["unit_price", "itemPrice", "item_price", "BT-146", "price", "rate"]);
+      alias(line, "priceBaseQuantity", ["price_base_quantity", "baseQuantity", "base_quantity", "BT-149"],
+        "lines[].", value => toFiniteNumber(value) ?? value);
+      alias(line, "priceBaseUnitCode", ["price_base_unit_code", "baseUnitCode", "base_unit_code"], "lines[].", nonblank);
+      amount("lineNetAmount", ["line_net_amount", "net_amount", "BT-131"]);
       alias(line, "taxCategory", ["tax_category", "vat_category"], "lines[].", nonblank);
       amount("taxPercent", ["tax_percent", "tax_rate", "vat_rate", "vat_percent"]);
       amount("allowanceAmount", ["allowance_amount"]);

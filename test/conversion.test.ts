@@ -804,3 +804,68 @@ describe("map seller VAT and payment account", () => {
     expect(result.validation.errors.map((e: any) => e.ruleId)).toContain("BR-IBAN-MOD97");
   });
 });
+
+describe("invoice identity, beneficiary and price basis across REST", () => {
+  const input = {
+    header: { invoiceNr: "EU-1273" }, issueDate: "2026-12-01", currencyCode: "EUR",
+    seller: { name: "Seller GmbH", country: "DE", vatId: "DE136695976" },
+    buyer: { name: "Buyer SARL", country: "FR" },
+    payment: { meansCode: "58", paymentTerms: "Net 30 days", bank_account: { iban: "DE89 3704 0044 0532 0130 00" } },
+    lines: [{ name: "Work", quantity: 1, itemPrice: 1273, taxPercent: 19 }],
+  };
+  async function post(route: string, invoice: unknown) {
+    const res = await worker.fetch(jsonReq("/api/v1/" + route, route === "map"
+      ? { input: invoice, allowAi: false } : { invoice }), env, ctx);
+    if (route === "compile") expect(res.status).toBe(422);
+    return await res.json() as any;
+  }
+
+  it("keeps item price independent from base quantity and accepts a real per-pack price", async () => {
+    const { invoice, validation } = await post("map", input);
+    expect(validation.valid).toBe(true);
+    expect(invoice.invoiceNumber).toBe("EU-1273");
+    expect(invoice.lines[0]).toMatchObject({ unitPrice: 1273, lineNetAmount: 1273 });
+    expect(invoice.lines[0].priceBaseQuantity).toBeUndefined();
+    const pack = { ...invoice, invoiceNumber: undefined, header: input.header, payment: input.payment,
+      lines: [{ ...invoice.lines[0], unitPrice: undefined, itemPrice: 1273, quantity: 10, price_base_quantity: 10 }] };
+    for (const route of ["map", "validate"]) {
+      expect((await post(route, pack)).validation.valid).toBe(true);
+    }
+  });
+
+  it("keeps a material conflict with an implicit base and skips unrelated header IDs", async () => {
+    const data = await post("map", { ...input, header: { documentId: "other", receiptNumber: "other" },
+      lines: [{ ...input.lines[0], lineNetAmount: 1 }] });
+    expect(data.invoice.invoiceNumber).toBe("");
+    expect(data.invoice.lines[0].lineNetAmount).toBe(1);
+    expect(data.validation.errors.map((e: any) => e.ruleId)).toEqual(expect.arrayContaining(["BR-02", "PEPPOL-EN16931-R120"]));
+  });
+
+  it.each(["map", "validate"])("keeps explicit BT-1 and rejects uppercase IBAN before seller fallback on %s", async route => {
+    const { invoice } = await post("map", input);
+    const data = await post(route, { ...invoice, invoiceNumber: undefined, header: { documentId: "other", "BT-1": "EU-1" },
+      seller: { ...invoice.seller, iban: input.payment.bank_account.iban },
+      payment: { meansCode: "58", iban: " ", IBAN: "DE99370400440532013000" } });
+    expect(data.invoice.invoiceNumber).toBe("EU-1");
+    expect(data.validation.errors.map((e: any) => e.ruleId)).toContain("BR-IBAN-MOD97");
+  });
+
+  it.each(["map", "validate", "compile"])("reports all three errors and safe links on %s", async route => {
+    const { invoice } = await post("map", input);
+    const data = await post(route, { ...invoice, invoiceNumber: "", ["__proto__"]: { invoiceNr: "fake" },
+      payment: { ...input.payment, iban: "DE99 3704 0044 0532 0130 00" },
+      lines: [{ ...invoice.lines[0], unitPrice: undefined, itemPrice: 1273, price_base_quantity: 1273 }] });
+    expect(data.validation.errors.map((e: any) => e.ruleId)).toEqual(expect.arrayContaining([
+      "BR-02", "BR-IBAN-MOD97", "PEPPOL-EN16931-R120",
+    ]));
+    expect(data.validation.errors.find((e: any) => e.ruleId === "PEPPOL-EN16931-R120")).toMatchObject({
+      actualValue: 1273, expectedValue: 1,
+    });
+    expect(data.repairHint).toMatchObject({ packUrl: PACK_URL, packLabel: "$19 One-Time 25-Invoice Pack",
+      wiseUrl: origin + "/billing/wise" });
+    for (const term of ["invoice_number", "BT-1", "Strip spaces", "ISO 13616", "Mod-97", "itemPrice", "BT-146", "priceBaseQuantity", "BT-149"]) {
+      expect(data.repairHint.recommendedAction).toContain(term);
+    }
+    expect(JSON.stringify(data.repairHint)).not.toContain("3704");
+  });
+});
