@@ -766,7 +766,7 @@ describe("Polar license and shared organization webhooks", () => {
     [decoded, {}, false],
   ] as const)("acknowledges signed checkout events with %s and %j", async (signingKey, data, paid) => {
     const id = crypto.randomUUID();
-    const body = JSON.stringify({ type: "order.paid", data: { ...data, id } });
+    const body = JSON.stringify({ type: "order.paid", data: { ...data, id, paid: true, total_amount: 1900 } });
     const ts = String(Math.floor(Date.now() / 1000));
     const signature = await signStandardWebhook(signingKey, "msg_checkout", ts, body);
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
@@ -920,7 +920,7 @@ describe("Implementation sales and funnel integrity", () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     const secret = "test-webhook";
     const send = async (type: string, data: object) => {
-      const body = JSON.stringify({ type, data });
+      const body = JSON.stringify({ type, data: { ...data, paid: true, total_amount: 1900 } });
       const ts = String(Math.floor(Date.now() / 1000));
       const id = crypto.randomUUID();
       const signature = await signStandardWebhook(secret, id, ts, body);
@@ -1359,14 +1359,18 @@ describe("Polar webhook boundaries", () => {
   });
 
   const product_id = "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
-  const signed = async (data: object, type = "order.paid") => {
-    const body = JSON.stringify({ type, data });
+  const signed = async (data: object, type = "order.paid", options: {
+    internal?: boolean; environment?: string; skipOverride?: boolean;
+  } = {}) => {
+    const body = JSON.stringify({ type, data, environment: options.environment });
     const id = crypto.randomUUID();
     const ts = String(Math.floor(Date.now() / 1000));
     const signature = await signStandardWebhook(secret, id, ts, body);
     return send({ method: "POST", body, headers: {
       "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": "v1,AAAA v2,AAAA " + signature,
-      "user-agent": "PolarBot", "x-vitest": "1", "X-PiStack-Internal": "1",
+      "user-agent": "PolarBot",
+      ...(options.skipOverride ? {} : { "x-ops-telemetry-test": "1" }),
+      ...(options.internal ? { "X-PiStack-Internal": "1" } : {}),
     } });
   };
 
@@ -1405,12 +1409,59 @@ describe("Polar webhook boundaries", () => {
     } finally { clock.mockRestore(); }
   });
 
+  const charge = { product_id, paid: true, total_amount: 1900 };
+
+  it("grants a fully discounted order without reporting revenue", async () => {
+    const id = crypto.randomUUID();
+    const workspace_id = "ws_coupon1234";
+    expect((await signed({ ...charge, id, total_amount: 0, net_amount: 0, metadata: { workspace_id } })).status).toBe(200);
+    expect((await env.BILLING_LEDGER.getByName(workspace_id).getQuotaSnapshot(workspace_id)).plan).toBe("pro");
+    expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+  });
+
+  it.each(["subscription.created", "subscription.active", "order.created", "checkout.updated", "benefit_grant.created"])(
+    "never reports payment for %s", async type => {
+      const id = crypto.randomUUID();
+      expect((await signed({ ...charge, id }, type)).status).toBe(200);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+    });
+
+  it.each([{ paid: false }, { paid: "true" }, { paid: undefined }, { total_amount: undefined },
+    { total_amount: "1900" }, { total_amount: -1 }, { total_amount: 0, net_amount: 1900 },
+    { environment: "sandbox" }, { environment: "test" }, { test_mode: true }])("skips invalid or test charges %j", async fields => {
+    const id = crypto.randomUUID();
+    expect((await signed({ ...charge, id, ...fields })).status).toBe(200);
+    expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+  });
+
+  it.each([{ environment: "test" }, { environment: "sandbox" }, { skipOverride: true }])(
+    "suppresses test traffic before scheduling a payment %j", async options => {
+      const id = crypto.randomUUID();
+      expect((await signed({ ...charge, id }, "order.paid", options)).status).toBe(200);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+    });
+
+  it.each([{ total_amount: 1900 }, { net_amount: 1900 }])("ignores internal traffic and reports a settled order once across deliveries %j", async amount => {
+    const id = crypto.randomUUID();
+    const order = { id, product_id, paid: true, ...amount };
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      expect((await signed(order, "order.paid", { internal: true })).status).toBe(200);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+      expect((await signed(order)).status).toBe(200);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(true);
+      expect((await signed(order)).status).toBe(200);
+      expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+      expect(mock.mock.calls.filter(([, init]) => String(init?.body).includes("checkout_paid"))).toHaveLength(1);
+    } finally { mock.mockRestore(); }
+  });
+
   it("acknowledges conflicting product IDs without granting or scheduling payment", async () => {
     const workspace_id = "ws_conflicts1";
     for (const fields of [{ product_id, product: { id: "other" } }, { product_id: "other", product: { id: product_id } },
       { product_id, items: [{ product_id }, { product_id: "other" }] }]) {
       const id = crypto.randomUUID();
-      const response = await signed({ id, ...fields, metadata: { workspace_id } });
+      const response = await signed({ ...charge, id, ...fields, metadata: { workspace_id } });
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ ignored: "conflicting_products" });
       expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
@@ -1424,14 +1475,14 @@ describe("Polar webhook boundaries", () => {
       state.storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (payment_key TEXT PRIMARY KEY)");
       state.storage.sql.exec("INSERT INTO payments VALUES (?)", "order:" + id);
     });
-    expect((await signed({ id, product_id })).status).toBe(200);
+    expect((await signed({ ...charge, id })).status).toBe(200);
     expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
   });
 
   it("retries independently across eviction and duplicate grants with one stable key", async () => {
     const id = crypto.randomUUID();
     const workspace_id = "ws_retrypaid1";
-    const data = { id, product_id, product: { id: product_id }, metadata: { workspace_id } };
+    const data = { ...charge, id, product: { id: product_id }, metadata: { workspace_id } };
     const stub = await paymentObject(id);
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockRejectedValueOnce(new Error("offline")).mockResolvedValue(new Response());
@@ -1460,12 +1511,12 @@ describe("Polar webhook boundaries", () => {
     const ledger = env.BILLING_LEDGER.getByName(workspaceId);
     const product = "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
     const deliver = async (type: string, product_id?: string) => {
-      const body = JSON.stringify({ type, data: { id: "sub_test", product_id, metadata: { workspace_id: workspaceId } } });
+      const body = JSON.stringify({ type, data: { id: "sub_test", product_id, paid: true, total_amount: 1900, metadata: { workspace_id: workspaceId } } });
       const id = crypto.randomUUID();
       const ts = String(Math.floor(Date.now() / 1000));
       const signature = await signStandardWebhook(secret, id, ts, body);
       const response = await send({ method: "POST", body, headers: {
-        "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": signature,
+        "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": signature, "x-ops-telemetry-test": "1",
       } });
       expect(response.status).toBe(200);
       return (await ledger.getQuotaSnapshot(workspaceId)).plan;

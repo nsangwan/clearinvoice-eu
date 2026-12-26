@@ -97,7 +97,7 @@ import {
   handleClockifyLifecycle,
 } from "./integrations/clockify";
 import { renderClockifySidebarPage } from "./ui/clockify-sidebar";
-import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
+import { OPS_APP, emitOps, sanitizeOpsMessage, shouldSkipOpsFetch } from "./opsTelemetry";
 import { partnerSpec, renderPartners } from "./ui/partners";
 import { CLEARINVOICE_ICON_PATH, CLEARINVOICE_ICON_SVG } from "./ui/icon";
 
@@ -975,10 +975,16 @@ const routes = {
           let paymentKey: string;
           if (provider === "polar") {
             // Activation can precede payment and renewals share a subscription.
-            if (parsedBody.type !== "order.paid") return;
-            const order = data.id ?? data.order_id;
+            if (parsedBody.type !== "order.paid" || data?.paid !== true) return;
+            if (shouldSkipOpsFetch(request) || request.headers.get("X-PiStack-Internal") === "1") return;
+            if ([parsedBody, data].some(value => value.environment === "sandbox" || value.environment === "test" ||
+                value.sandbox === true || value.test_mode === true || value.livemode === false)) return;
+            // A zero total (e.g. a full discount) must never fall back to another amount.
+            const amount = data.total_amount === undefined ? data.net_amount : data.total_amount;
+            if (!Number.isSafeInteger(amount) || amount <= 0) return;
+            const order = data.id;
             if (typeof order !== "string" || !order.trim()) return;
-            paymentKey = "order:" + order;
+            paymentKey = "order:" + order.trim();
           } else {
             const payment = parsedBody.data ?? parsedBody.payload ?? parsedBody;
             const subscription = payment.subscription_id || (eventType === "subscription.active" && payment.id);
