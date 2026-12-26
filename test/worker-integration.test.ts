@@ -1537,15 +1537,20 @@ describe("Polar export purchases", () => {
     const url = new URL(res.headers.get("Location")!);
     expect(url.origin).toBe("https://buy.polar.sh");
     const reference_id = url.searchParams.get("reference_id");
-    expect(reference_id).toMatch(/^ws_anon_/);
+    expect(reference_id).toMatch(/^ws_anon_[a-f0-9]{12}_[a-f0-9]{32}$/);
     const cookie = res.headers.get("Set-Cookie")!.split(";")[0];
+    const workspaceId = reference_id!.slice(0, -33);
+    const retry = await request("/checkout/" + plan, { headers: { cookie } });
+    const next = new URL(retry.headers.get("Location")!).searchParams.get("reference_id");
+    expect(next).toMatch(new RegExp("^" + workspaceId + "_[a-f0-9]{32}$"));
+    expect(next).not.toEqual(reference_id);
     const product_id = plan === "pack19" ? "pack-product" : plan === "starter" ? "starter-product" : "6f6d9d82-5bec-4e2d-b5b3-7bb2595d72ae";
     await deliver(plan === "pack19" ? "order.paid" : "subscription.active", {
       id: crypto.randomUUID(), product_id, metadata: { reference_id, plan: "enterprise" },
     });
     const result = await request("/api/v1/quota", { headers: { cookie } });
     expect((await result.json() as any).quota).toMatchObject({
-      workspaceId: reference_id, quotaRemaining: plan === "pack19" ? 25 : plan === "starter" ? 100 : 10000,
+      workspaceId, quotaRemaining: plan === "pack19" ? 25 : plan === "starter" ? 100 : 10000,
     });
   });
   it("spends exactly 25 credits under concurrent authenticated requests and tombstones refunds", async () => {

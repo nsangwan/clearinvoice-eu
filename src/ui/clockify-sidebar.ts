@@ -14,7 +14,9 @@ export function renderClockifySidebarPage(origin: string): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClearInvoice EU — Clockify XRechnung &amp; ZUGFeRD Add-on</title>
   <link rel="icon" type="image/svg+xml" href="/clockify/icon.svg">
+  <meta name="description" content="Check a Clockify invoice and download XRechnung XML or ZUGFeRD PDF.">
   <style>
+    [hidden] { display: none !important; }
     :root {
       --bg: #f6f8fb;
       --surface: #ffffff;
@@ -541,17 +543,19 @@ export function renderClockifySidebarPage(origin: string): string {
       <aside class="upgrade-bar" aria-label="Plan and setup options">
         <div class="upgrade-copy">
           <strong>Start with 3 free exports, then pick your plan</strong>
-          <span>Get a $19 one-time pack for 25 exports, Starter ($19/mo for 100), Pro ($49/mo for 10,000), or Wise EUR/USD setup.</span>
+          <span>Pay once for 25 exports or choose a monthly plan for 100 (Starter) or 10,000 (Pro).</span>
         </div>
         <div class="upgrade-actions">
           <div class="upgrade-primary">
             <a id="pack19-checkout-link" class="btn btn-primary" href="/checkout/pack19" target="_blank" rel="noopener noreferrer">Buy 25-Invoice Pack ($19 one-time)</a>
             ${priceFeedbackForm}
           </div>
+          <a class="btn btn-secondary" href="/billing/wise" target="_blank" rel="noopener noreferrer">Request a Wise B2B invoice for Pro</a>
           <a id="starter-checkout-link" class="btn btn-secondary" href="/checkout/starter" target="_blank" rel="noopener noreferrer">Starter ($19/mo)</a>
           <a id="pro-checkout-link" class="btn btn-secondary" href="/checkout/pro" target="_blank" rel="noopener noreferrer">Pro ($49/mo)</a>
-          <a class="btn btn-secondary" href="/setup" target="_blank" rel="noopener noreferrer">Wise EUR/USD Setup</a>
+          <a class="btn btn-secondary" href="/setup" target="_blank" rel="noopener noreferrer">Request setup help</a>
         </div>
+        <a href="/clockify/sidebar" target="_blank" rel="noopener noreferrer" id="paid-tab" hidden>Already paid? Open in a new tab and upload your invoice to use your exports.</a>
       </aside>
     </main>
 
@@ -623,6 +627,7 @@ export function renderClockifySidebarPage(origin: string): string {
     var activeIsSample = false;
     var activeLabel = "invoice";
 
+    document.getElementById("paid-tab").hidden = window.self === window.top;
     if (authToken) {
       connBadge.classList.add("connected");
       connLabel.textContent = "Clockify workspace connected";
@@ -658,9 +663,11 @@ export function renderClockifySidebarPage(origin: string): string {
       errorBanner.textContent = msg;
       errorBanner.hidden = false;
       statusBanner.hidden = true;
+      errorBanner.scrollIntoView({ block: "nearest" });
     }
 
     function clearMessages() {
+      convertCard.before(statusBanner, errorBanner);
       statusBanner.hidden = true;
       errorBanner.hidden = true;
       validationBox.hidden = true;
@@ -726,6 +733,7 @@ export function renderClockifySidebarPage(origin: string): string {
       optBuyerRef.value = payload.buyerReference || "";
 
       convertCard.hidden = false;
+      convertCard.scrollIntoView({ block: "nearest" });
       showStatus("Invoice " + invNo + " ready. Choose XRechnung XML or ZUGFeRD PDF/A-3 below.", false);
     }
 
@@ -853,6 +861,7 @@ export function renderClockifySidebarPage(origin: string): string {
         return;
       }
       clearMessages();
+      convertCard.after(statusBanner, errorBanner);
       setExportBusy(true);
       showStatus("Validating EN 16931 rules and compiling " + (format === "facturx-pdf" ? "ZUGFeRD PDF/A-3" : "XRechnung XML") + "...", false);
 
@@ -894,6 +903,11 @@ export function renderClockifySidebarPage(origin: string): string {
           })
         });
 
+        if (compileRes.status === 402) {
+          showError("Your exports are used up. Choose the $19 pack below or request a Wise B2B invoice for Pro.");
+          document.getElementById("pack19-checkout-link").focus();
+          return;
+        }
         if (!compileRes.ok) {
           var errData = await compileRes.json().catch(function () { return null; });
           if (errData && errData.validation && Array.isArray(errData.validation.errors)) {
@@ -907,6 +921,7 @@ export function renderClockifySidebarPage(origin: string): string {
         var prefix = format === "facturx-pdf" ? "zugferd-" : "xrechnung-";
         triggerDownload(blob, prefix + activeLabel + "." + ext);
         showStatus("Downloaded " + prefix + activeLabel + "." + ext + " (EN 16931 verified).", true);
+        statusBanner.scrollIntoView({ block: "center" });
       } catch (_) {
         showError("Network error while generating the e-invoice. Please try again.");
       } finally {

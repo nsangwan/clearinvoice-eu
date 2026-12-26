@@ -445,6 +445,10 @@ describe("Clockify embedded sidebar UI & sample pipeline", () => {
     expect(html).toContain("/checkout/pack19");
     expect(html).toContain("/checkout/starter");
     expect(html).toContain("/checkout/pro");
+    expect(html).toContain('href="/billing/wise"');
+    expect(html).toContain("Request a Wise B2B invoice for Pro");
+    const sample = await exports.default.fetch(new Request(ORIGIN + "/samples/clockify"));
+    expect(await sample.text()).toContain('href="/clockify/sidebar"');
     expect(html).toContain("Need a lower price? Tell us what's fair.");
     expect(html).toContain("/setup");
   });

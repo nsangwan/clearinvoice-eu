@@ -61,7 +61,7 @@ const checkoutCookie = "__Host-clearinvoice_checkout";
 
 function trackNavigation(request: Request, ctx: ExecutionContext, route: string): Record<string, string> {
   const h = request.headers;
-  if (request.method !== "GET" || h.get("Sec-Fetch-Mode") !== "navigate" ||
+  if (h.get("X-PiStack-Internal") === "1" || request.method !== "GET" || h.get("Sec-Fetch-Mode") !== "navigate" ||
       h.get("Sec-Fetch-Dest") !== "document" || h.get("Sec-Fetch-User") !== "?1" ||
       !["same-origin", "same-site", "cross-site", "none"].includes(h.get("Sec-Fetch-Site") ?? "")) return {};
 
@@ -93,7 +93,11 @@ export function checkout(request: Request, env: Env, ctx: ExecutionContext, defa
       const requested = url.searchParams.get("workspace_id");
       const workspace = requested && (dodo || /^ws_[a-z0-9]{8,24}$/.test(requested)) ? requested : defaultWorkspace;
       if (workspace && /^ws_(?:anon_)?[a-z0-9]{8,24}$/.test(workspace)) {
-        target.searchParams.set(dodo ? "metadata_workspace_id" : "reference_id", workspace);
+        // Keep the browser ledger stable across separate checkout attempts.
+        const reference = !dodo && workspace.startsWith("ws_anon_")
+          ? workspace + "_" + crypto.randomUUID().replaceAll("-", "")
+          : workspace;
+        target.searchParams.set(dodo ? "metadata_workspace_id" : "reference_id", reference);
       }
       return new Response(null, { status: 307, headers: { ...headers, ...trackNavigation(request, ctx, url.pathname), Location: target.href } });
     }

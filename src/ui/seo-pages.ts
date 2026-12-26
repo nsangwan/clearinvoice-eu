@@ -1532,6 +1532,7 @@ export function renderSamplesPage(env: Env, url: URL): string | undefined {
         ${pack ? '<p><a href="/samples">← All samples</a></p>' : ""}
         <h1>${escapeHtml(title)}</h1>
         <p>${description}</p>
+        ${pack?.slug === "clockify" ? '<p><a class="cta-btn" href="/clockify/sidebar">Check a Clockify invoice</a></p>' : ""}
         ${pack ? setupCheckLink(pack) : ""}
         ${pack && ["exact-online", "freshbooks", "woocommerce"].includes(pack.slug)
           ? `<p>${escapeHtml(pack.adapterNotes.slice(0, 2).join(" "))}</p>` : ""}

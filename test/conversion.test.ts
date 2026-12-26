@@ -616,7 +616,7 @@ it("keeps redirects functional without counting speculative, automated or unacti
   try {
     for (const override of [
       ...Object.keys(navigation).filter(k => k.startsWith("Sec-")).map(k => ({ [k]: "" })),
-      { "Sec-Fetch-Mode": "cors" }, { "Sec-Fetch-Dest": "iframe" }, { "Sec-Fetch-User": "?0" },
+      { "X-PiStack-Internal": "1" }, { "Sec-Fetch-Mode": "cors" }, { "Sec-Fetch-Dest": "iframe" }, { "Sec-Fetch-User": "?0" },
       { "Sec-Purpose": "other", Purpose: "prerender" }, { "X-Moz": "prefetch" },
       { "User-Agent": "curl/8" }, { "User-Agent": "Mozilla/5.0 Googlebot" }, { "User-Agent": "" },
     ]) {

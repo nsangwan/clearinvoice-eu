@@ -150,7 +150,7 @@ export function parseWebhookEntitlement(
     {};
 
   if (provider === "polar" && !metadata.workspace_id && !metadata.workspaceId && !metadata.reference_id) return null;
-  const workspaceId = String(
+  const reference = String(
     metadata.reference_id ?? metadata.workspace_id ??
       metadata.workspaceId ??
       data.customer_external_id ??
@@ -160,6 +160,10 @@ export function parseWebhookEntitlement(
     .trim()
     .toLowerCase();
 
+  // Only Polar browser references have a per-click suffix. Legacy IDs pass through.
+  const workspaceId = provider === "polar" && metadata.reference_id
+    ? reference.replace(/^(ws_anon_[a-z0-9]{8,24})_[a-f0-9]{32}$/, "$1")
+    : reference;
   if (!/^ws_(?:anon_)?[a-z0-9]{8,24}$/.test(workspaceId)) {
     throw new Error(
       "Webhook payload missing valid metadata.workspace_id (expected 'ws_<id>')."
