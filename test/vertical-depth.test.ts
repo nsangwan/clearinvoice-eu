@@ -19,6 +19,7 @@ import { utf8ByteLength } from "../src/ai/budget";
 import {
   clampStepMessages,
   classifyStructuralChanges,
+  deduplicateWorkersAiSseStream,
   isHarmlessAutoDiff,
   signIntakeToken,
   verifyIntakeToken,
@@ -1596,5 +1597,30 @@ describe("Pillar 2 & 3: Agentic Chat Auth/Isolation, PendingPatch Approvals, AI 
     );
     const ciiMixedDocRes = await mapMessyInputToEn16931(ciiMixedDoc, { profile: "EN16931", allowAi: false });
     expect(ciiMixedDocRes.validation.valid).toBe(false);
+
+    // 4. Workers AI dual-format SSE deduplication strips native response/tool_calls when OpenAI choices are present
+    const enc = new TextEncoder();
+    const rawSse = [
+      `data: ${JSON.stringify({ response: "Hi", tool_calls: [{ function: { name: "explain_rule", arguments: "{\"ruleId\":\"BR-CO-15\"}" } }], choices: [{ delta: { content: "Hi", tool_calls: [{ index: 0, function: { name: "explain_rule", arguments: "{\"ruleId\":\"BR-CO-15\"}" } }] } }] })}\n\n`,
+      `data: ${JSON.stringify({ response: " native-only" })}\n\n`,
+      `data: [DONE]\n\n`,
+    ].join("");
+    const srcStream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc.encode(rawSse.slice(0, 40)));
+        c.enqueue(enc.encode(rawSse.slice(40)));
+        c.close();
+      },
+    });
+    const dedupedText = await new Response(deduplicateWorkersAiSseStream(srcStream)).text();
+    const dataLines = dedupedText
+      .split("\n")
+      .filter((l) => l.startsWith("data:") && !l.includes("[DONE]"))
+      .map((l) => JSON.parse(l.slice(5).trim()));
+    expect(dataLines.length).toBe(2);
+    expect(dataLines[0].choices).toBeDefined();
+    expect(dataLines[0].response).toBeUndefined();
+    expect(dataLines[0].tool_calls).toBeUndefined();
+    expect(dataLines[1].response).toBe(" native-only");
   });
 });

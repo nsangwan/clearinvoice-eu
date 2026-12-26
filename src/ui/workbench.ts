@@ -11,19 +11,17 @@ import { CLEARINVOICE_CANONICAL_ORIGIN, GLAMA_CONNECTOR_URL, PISTACK_ORIGIN } fr
 import { escapeHtml } from "./html";
 
 export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): string {
-  const exportOffers = (context: "quota-exhausted-inline" | "post-run-result") => `
+  const exportOffers = (context: "quota-exhausted-inline" | "post-run-result", includePriceFeedback = false) => `
     <div class="export-offers">
       <div data-plan="pack19">
         <a href="/checkout/pack19" data-checkout="pack19">Buy 25 exports · $19 one time</a>
-        ${priceFeedbackForm}
+        ${includePriceFeedback ? priceFeedbackForm : ""}
       </div>
       <div data-plan="starter">
         <a href="/checkout/starter" data-checkout="starter">Starter · 100 exports · $19/mo</a>
-        ${priceFeedbackForm}
       </div>
       <div data-plan="pro">
         <a href="${escapeHtml(polarCheckoutUrl)}" data-checkout="pro" data-ops-context="${context}">Pro · 10,000 API or MCP exports · $49/mo</a>
-        ${priceFeedbackForm}
       </div>
     </div>`;
 
@@ -1409,7 +1407,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <strong id="pro-title">Need more exports?</strong>
         <div id="pro-next"></div>
         <p>Prepare for Germany’s January 1, 2027 B2B e-invoicing mandate with a 25-Invoice Compliance Pack. Credits never expire and there’s no automatic renewal.</p>
-        ${exportOffers("post-run-result")}
+        ${exportOffers("post-run-result", true)}
         <a href="/billing/wise">Pay by Wise invoice</a>
         <details id="wise-invoice-box">
           <summary id="wise-invoice-trigger">Pay by Wise B2B invoice (EUR, GBP, USD, CAD)</summary>
