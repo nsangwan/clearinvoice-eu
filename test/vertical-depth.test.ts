@@ -829,13 +829,17 @@ describe("Pillar 2 & 3: Agentic Chat Auth/Isolation, PendingPatch Approvals, AI 
     expect(repOtherJson.receiptId).toBeNull();
     expect(repOtherJson.exportedArtifacts).toEqual([]);
 
-    // R3-06: Short declared /Length and /DCTDecode / /JPXDecode filters rejected
+    // R3-06: Short declared /Length and unsafe/chained filters rejected; standard JPEG/JPX image filters admitted for real ZUGFeRD PDFs
     const shortLenPdf = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Length 1 >>\nstream\nabc\nendstream\nendobj\n");
     expect(scanPdfAdmission(shortLenPdf)).toMatchObject({ ok: false, code: "PDF_MALFORMED" });
     const dctPdf = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Filter /DCTDecode /Length 3 >>\nstream\nabc\nendstream\nendobj\n");
-    expect(scanPdfAdmission(dctPdf)).toMatchObject({ ok: false, code: "PDF_UNSUPPORTED_FILTER" });
+    expect(scanPdfAdmission(dctPdf)).toMatchObject({ ok: true });
     const jpxPdf = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Filter /JPXDecode /Length 3 >>\nstream\nabc\nendstream\nendobj\n");
-    expect(scanPdfAdmission(jpxPdf)).toMatchObject({ ok: false, code: "PDF_UNSUPPORTED_FILTER" });
+    expect(scanPdfAdmission(jpxPdf)).toMatchObject({ ok: true });
+    const lzwPdf = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Filter /LZWDecode /Length 3 >>\nstream\nabc\nendstream\nendobj\n");
+    expect(scanPdfAdmission(lzwPdf)).toMatchObject({ ok: false, code: "PDF_UNSUPPORTED_FILTER" });
+    const chainedPdf = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Filter [/FlateDecode /ASCIIHexDecode] /Length 3 >>\nstream\nabc\nendstream\nendobj\n");
+    expect(scanPdfAdmission(chainedPdf)).toMatchObject({ ok: false, code: "PDF_UNSUPPORTED_FILTER" });
 
     // R3-07: REVIEW_REQUIRED invoice MUST be rejected (422) even when allowInvalidDraft: true
     const revCompile = await exports.default.fetch("https://clearinvoice.pistacks.com/api/v1/compile", {

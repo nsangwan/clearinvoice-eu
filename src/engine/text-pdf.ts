@@ -173,7 +173,16 @@ export function scanPdfAdmission(rawBytes: Uint8Array): PdfAdmissionResult | Pdf
     const dataEnd = dataStart + explicitLen;
     const streamPayload = buf.subarray(dataStart, dataEnd);
 
-    // Strict Rev 5 filter allowlist: ONLY uncompressed or a single /FlateDecode filter; fail closed on indirect /Filter!
+    // Safe filter allowlist: /FlateDecode (inflated under strict 4 MB aggregate budget),
+    // uncompressed, or standard single non-flate image/encoding filters (counted as raw bytes, never inflated).
+    const BENIGN_PASS_FILTERS = new Set([
+      "DCTDecode",
+      "JPXDecode",
+      "CCITTFaxDecode",
+      "JBIG2Decode",
+      "ASCII85Decode",
+      "ASCIIHexDecode",
+    ]);
     const hasFilterKey = /\/Filter\b/.test(dictText);
     const filterArrayMatch = /\/Filter\s*\[([^\]]*)\]/.exec(dictText);
     const filterSingleMatch = /\/Filter\s*\/([A-Za-z0-9]+)/.exec(dictText);
@@ -189,8 +198,11 @@ export function scanPdfAdmission(rawBytes: Uint8Array): PdfAdmissionResult | Pdf
 
     if (filterArrayMatch) {
       const filters = filterArrayMatch[1].match(/\/([A-Za-z0-9]+)/g) ?? [];
-      if (filters.length === 1 && filters[0] === "/FlateDecode") {
+      const f0 = filters[0]?.slice(1) ?? "";
+      if (filters.length === 1 && f0 === "FlateDecode") {
         isFlate = true;
+      } else if (filters.length === 1 && BENIGN_PASS_FILTERS.has(f0)) {
+        isFlate = false;
       } else if (filters.length > 1) {
         return {
           ok: false,
@@ -208,6 +220,8 @@ export function scanPdfAdmission(rawBytes: Uint8Array): PdfAdmissionResult | Pdf
       const fname = filterSingleMatch[1];
       if (fname === "FlateDecode") {
         isFlate = true;
+      } else if (BENIGN_PASS_FILTERS.has(fname)) {
+        isFlate = false;
       } else {
         return {
           ok: false,

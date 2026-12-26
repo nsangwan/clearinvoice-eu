@@ -1173,6 +1173,15 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </button>
       </div>
 
+      <aside class="result-offer" id="recalc-confirm-banner" role="alert" hidden aria-live="assertive">
+        <strong id="recalc-confirm-title">Confirm material total change</strong>
+        <p id="recalc-confirm-msg"></p>
+        <div class="offer-links" style="margin-top:0.65rem;">
+          <button type="button" class="btn btn-primary" id="recalc-confirm-apply">Apply recalculated totals</button>
+          <button type="button" class="chip-btn" id="recalc-confirm-cancel">Keep original totals</button>
+        </div>
+      </aside>
+
       <aside class="result-offer" id="action-error-banner" role="alert" hidden aria-live="assertive">
         <strong id="action-error-title">Request could not be completed</strong>
         <p id="action-error-msg"></p>
@@ -2024,6 +2033,10 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         { id: "dl-ubl-btn", fmt: "ubl" },
         { id: "dl-cii-btn", fmt: "cii" },
       ];
+      const ublTitle = document.querySelector("#dl-ubl-btn .btn-title");
+      if (ublTitle) ublTitle.textContent = activeProfile === "XRECHNUNG" ? "Download XRechnung 3.0 UBL XML" : "Download Peppol UBL 2.1 XML";
+      const ciiTitle = document.querySelector("#dl-cii-btn .btn-title");
+      if (ciiTitle) ciiTitle.textContent = activeProfile === "XRECHNUNG" ? "Download XRechnung 3.0 CII XML" : "Download Factur-X / EN 16931 CII XML";
       for (const { id, fmt } of btnMap) {
         const button = document.getElementById(id);
         if (!button) continue;
@@ -2035,6 +2048,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           button.title = "";
         }
       }
+      const hasInv = Boolean(currentInvoice);
+      const repHtmlBtn = document.getElementById("dl-report-html-btn");
+      const repJsonBtn = document.getElementById("dl-report-json-btn");
+      if (repHtmlBtn) repHtmlBtn.disabled = !hasInv;
+      if (repJsonBtn) repJsonBtn.disabled = !hasInv;
     }
 
     function renderState(data) {
@@ -2056,17 +2074,23 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
       const subject = currentIsSample ? "Sample" : "Invoice";
       const format = { "XRECHNUNG":"XRechnung", "FACTUR-X":"ZUGFeRD / Factur-X", "PEPPOL-BIS-3":"Peppol", EN16931:"EN 16931" }[rep.profile] || "EN 16931";
+      const idParts = [
+        inv.invoiceNumber ? ("#" + inv.invoiceNumber) : null,
+        inv.seller?.name || null,
+        Number.isFinite(inv.totals?.payableAmount) ? (ccy + " " + inv.totals.payableAmount.toFixed(2)) : null,
+      ].filter(Boolean);
+      const idPrefix = idParts.length ? (idParts.join(" · ") + " — ") : "";
       const readyForExport = rep.valid === true && rep.status !== "REVIEW_REQUIRED";
       if (readyForExport) {
         banner.className = "verification-banner is-valid";
         headline.textContent = subject + " passed all " + rep.rulesChecked + " checks";
-        sub.textContent = format + " · 0 errors. You can download the verified invoice.";
+        sub.textContent = idPrefix + format + " · 0 errors. You can download the verified invoice.";
         repairBtn.hidden = true;
       } else if (rep.status === "REVIEW_REQUIRED") {
         banner.className = "verification-banner is-invalid";
         const reviewCount = (rep.reviewItems || []).length;
         headline.textContent = subject + " needs review before export (" + reviewCount + " item" + (reviewCount === 1 ? "" : "s") + ")";
-        sub.textContent = format + " · Resolve the flagged review items before downloading.";
+        sub.textContent = idPrefix + format + " · Resolve the flagged review items before downloading.";
         repairBtn.hidden = false;
       } else {
         banner.className = "verification-banner is-invalid";
@@ -2347,7 +2371,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
               },
               onAgentState: (st) => {
                 if (!st || !st.invoice || !st.validation) return;
-                if (activeAgentInvoiceId && st.activeInvoiceId && st.activeInvoiceId !== activeAgentInvoiceId) return;
+                // Never hydrate a cached prior-session DO invoice over an idle or newly uploaded/failed document
+                if (!activeAgentInvoiceId || st.activeInvoiceId !== activeAgentInvoiceId) return;
                 if (st.revision < activeAgentRevision) return;
                 activeAgentInvoiceId = st.activeInvoiceId;
                 activeAgentRevision = st.revision;
@@ -2636,6 +2661,14 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     async function loadFile(file) {
       if (!file) return;
       markSourceChanged();
+      activeAgentInvoiceId = null;
+      activeAgentRevision = 0;
+      currentInvoice = null;
+      currentOriginalInvoice = null;
+      currentValidation = null;
+      const recalcConfirm = document.getElementById("recalc-confirm-banner");
+      if (recalcConfirm) recalcConfirm.hidden = true;
+      setDownloadsEnabled(false);
       payloadInput.value = "";
       document.getElementById("file-name").textContent = file.name;
       try {
@@ -2788,7 +2821,49 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     document.getElementById("validate-raw-edits-btn").addEventListener("click", () => {
       submitValidation(false);
     });
-    document.getElementById("quick-repair-btn").addEventListener("click", () => {
+    let pendingRecalcConfirmed = false;
+    document.getElementById("recalc-confirm-apply")?.addEventListener("click", () => {
+      const box = document.getElementById("recalc-confirm-banner");
+      if (box) box.hidden = true;
+      pendingRecalcConfirmed = true;
+      submitValidation(true).finally(() => { pendingRecalcConfirmed = false; });
+    });
+    document.getElementById("recalc-confirm-cancel")?.addEventListener("click", () => {
+      const box = document.getElementById("recalc-confirm-banner");
+      if (box) box.hidden = true;
+    });
+    document.getElementById("quick-repair-btn").addEventListener("click", async () => {
+      if (pendingRecalcConfirmed || !currentInvoice) {
+        submitValidation(true);
+        return;
+      }
+      // Dry-preview recalculation first so material total swings (> 1.00) or sign reversals require explicit confirmation
+      try {
+        const edited = syncFormEditsIntoInvoice() || currentInvoice;
+        const prevPayable = Number(edited?.totals?.payableAmount ?? NaN);
+        const res = await fetch("/api/v1/validate", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ invoice: edited, isSample: currentIsSample, profile: getSelectedProfile(), recalculate: true }),
+        });
+        if (res.ok) {
+          const preview = await res.json();
+          const nextPayable = Number(preview?.invoice?.totals?.payableAmount ?? NaN);
+          const ccy = edited?.currencyCode || "EUR";
+          const delta = Number.isFinite(prevPayable) && Number.isFinite(nextPayable) ? Math.abs(nextPayable - prevPayable) : 0;
+          const signFlip = Number.isFinite(prevPayable) && Number.isFinite(nextPayable) && ((prevPayable > 0 && nextPayable <= 0) || (prevPayable < 0 && nextPayable >= 0));
+          if (delta > 1.0 || signFlip) {
+            const box = document.getElementById("recalc-confirm-banner");
+            const msg = document.getElementById("recalc-confirm-msg");
+            if (box && msg) {
+              msg.textContent = \`Recalculating from line quantities and price bases will change Amount due from \${ccy} \${prevPayable.toFixed(2)} to \${ccy} \${nextPayable.toFixed(2)} (\${signFlip ? "WARNING: reverses payable sign; " : ""}difference of \${ccy} \${delta.toFixed(2)}). Review the line items before applying.\`;
+              box.hidden = false;
+              box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              return;
+            }
+          }
+        }
+      } catch {}
       submitValidation(true);
     });
 
