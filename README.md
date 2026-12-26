@@ -1,4 +1,6 @@
 # ClearInvoice EU
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-nsangwan-clearinvoice-eu-54225469/badge.svg)](https://www.tensorblock.co/mcp/servers/github-nsangwan-clearinvoice-eu-54225469)
+
 
 ClearInvoice EU checks invoices against EN 16931 and generates Factur-X PDF/A-3, XRechnung or Peppol XML. You can use the web workbench, REST API or hosted MCP server.
 
