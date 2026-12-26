@@ -2095,7 +2095,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       } else {
         banner.className = "verification-banner is-invalid";
         headline.textContent = subject + " has " + rep.errors.length + (rep.errors.length === 1 ? " error" : " errors");
-        sub.textContent = format + " · " + rep.rulesChecked + " checks. Correct the fields below and check again.";
+        sub.textContent = idPrefix + format + " · " + rep.rulesChecked + " checks. Correct the fields below and check again.";
         repairBtn.hidden = false;
       }
 

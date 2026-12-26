@@ -1377,12 +1377,18 @@ export async function mapMessyInputToEn16931(
         const { invoice } = parseXmlToInvoice(rawString);
         candidate = { ...invoice, profile: options.profile ?? invoice.profile ?? profile };
       }
-    } catch {
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Unsupported or malformed XML document.";
       candidate = mapGenericErpJson({}, profile);
+      if (errMsg.includes("Legacy ZUGFeRD 1.0")) {
+        candidate.sourceDiagnostics = { emptyElements: [], namespaceError: errMsg };
+      }
       xmlGap = {
         fieldPath: "input", btCode: "BT-24", ruleId: "UNSUPPORTED-XML",
-        reason: "Unsupported or malformed XML document.",
-        howToProvide: "Provide a UBL invoice or credit note, CII invoice, or PrestaShop order.",
+        reason: errMsg,
+        howToProvide: errMsg.includes("Legacy ZUGFeRD 1.0")
+          ? "Request a ZUGFeRD 2.x / Factur-X 1.0 (EN 16931 CII D16B) or XRechnung 3.0 invoice from the issuer."
+          : "Provide a UBL invoice or credit note, CII invoice, or PrestaShop order.",
       };
     }
   } else if (parsedJson) {

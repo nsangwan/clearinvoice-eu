@@ -946,6 +946,12 @@ export function parseXmlToInvoice(xml: string): {
     return { format: "CII", invoice };
   }
 
+  if (parsed.CrossIndustryDocument) {
+    throw new Error(
+      "Legacy ZUGFeRD 1.0 (<rsm:CrossIndustryDocument>) is not EN 16931 / Factur-X 2.x compliant. Request a ZUGFeRD 2.x / Factur-X (<rsm:CrossIndustryInvoice>) or XRechnung 3.0 invoice from the issuer."
+    );
+  }
+
   throw new Error(
     "Unsupported XML document root. Expected OASIS UBL 2.1 (<Invoice> / <CreditNote>) or UN/CEFACT CII (<rsm:CrossIndustryInvoice>)."
   );
