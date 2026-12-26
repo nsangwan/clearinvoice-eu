@@ -232,12 +232,19 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
 }
 
 export interface PaidEvent {
-  provider: "polar" | "dodo";
+  provider: "polar";
+  metadata: { order_id: string; totalAmountCents: number };
   context: string;
   key: string;
 }
 
-export async function sendPaidEvent({ provider, context, key }: PaidEvent): Promise<boolean> {
+export function validPaymentEvidence(metadata: PaidEvent["metadata"] | undefined): boolean {
+  return typeof metadata?.order_id === "string" && /^[\w-]{1,128}$/.test(metadata.order_id) &&
+    Number.isSafeInteger(metadata.totalAmountCents) && metadata.totalAmountCents > 0;
+}
+
+export async function sendPaidEvent({ provider, context, key, metadata }: PaidEvent): Promise<boolean> {
+  const { order_id, totalAmountCents } = metadata;
   const response = await fetch(OPS_INGEST_URL, {
     method: "POST",
     redirect: "manual",
@@ -249,7 +256,7 @@ export async function sendPaidEvent({ provider, context, key }: PaidEvent): Prom
     },
     body: JSON.stringify({
       app: OPS_APP, kind: "funnel", stage: "checkout_paid", isBot: false,
-      route: "/api/webhooks/" + provider, context,
+      route: "/api/webhooks/" + provider, context, metadata: { order_id, totalAmountCents },
     }),
   });
   return response.ok;

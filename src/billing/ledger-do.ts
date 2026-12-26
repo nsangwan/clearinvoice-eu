@@ -1,4 +1,4 @@
-import { sendPaidEvent, type PaidEvent } from "../opsTelemetry";
+import { sendPaidEvent, validPaymentEvidence, type PaidEvent } from "../opsTelemetry";
 import type { SetupIntake } from "../setup";
 import { DurableObject } from "cloudflare:workers";
 
@@ -238,6 +238,13 @@ export class BillingLedgerDO extends DurableObject<Env> {
     const storage = this.ctx.storage;
     const payment = await storage.get<{ event: PaidEvent; attempts: number } | "sent">("payment");
     if (!payment || payment === "sent") return;
+
+    // Pre-#261 alarms lack evidence. Drop them without claiming a successful
+    // delivery so a signed redelivery can still supply the missing fields.
+    if (payment.event?.provider !== "polar" || !validPaymentEvidence(payment.event.metadata)) {
+      await storage.delete("payment");
+      return;
+    }
 
     // Arm the next attempt before network I/O so interruption cannot lose it.
     const delay = Math.min(3600, 30 * 2 ** Math.min(payment.attempts, 7));

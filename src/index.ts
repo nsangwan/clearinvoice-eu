@@ -97,7 +97,7 @@ import {
   handleClockifyLifecycle,
 } from "./integrations/clockify";
 import { renderClockifySidebarPage } from "./ui/clockify-sidebar";
-import { OPS_APP, emitOps, sanitizeOpsMessage, shouldSkipOpsFetch } from "./opsTelemetry";
+import { OPS_APP, emitOps, sanitizeOpsMessage, shouldSkipOpsFetch, validPaymentEvidence } from "./opsTelemetry";
 import { partnerSpec, renderPartners } from "./ui/partners";
 import { CLEARINVOICE_ICON_PATH, CLEARINVOICE_ICON_SVG } from "./ui/icon";
 
@@ -374,6 +374,20 @@ function isVerifiedBuiltinSample(
     return candidate.trim() === BUILTIN_SAMPLE_XML_TRIMMED;
   }
   return false;
+}
+
+function excludedPayment(source?: Record<string, unknown>): boolean {
+  if (!source) return false;
+  const flagged = ["internal", "isInternal", "is_internal", "sandbox", "isSandbox", "is_sandbox",
+    "test", "isTest", "is_test", "test_mode", "synthetic", "isSynthetic"];
+  const off: unknown[] = [undefined, false, 0, "0", "false"];
+  const on: unknown[] = [undefined, true, 1, "1", "true"];
+  if (flagged.some(key => !off.includes(source[key]))) return true;
+  if (["live", "livemode", "isLive"].some(key => !on.includes(source[key]))) return true;
+  if ([source.environment, source.source].some(value => typeof value === "string" &&
+    /(?:^|[^a-z0-9])(sandbox|test|testing|qa|synthetic|internal|smoke|mock|staging|local|dev|development|preview)(?:$|[^a-z0-9])/i.test(value))) return true;
+  return source.discount_percentage === 100 || source.discount_percentage === "100" ||
+    source.basis_points === 10000 || source.basis_points === "10000";
 }
 
 export default {
@@ -972,29 +986,20 @@ const routes = {
         }
         const setup = packages.find(p => p.id === productId);
         const recordPayment = async (context: string) => {
-          let paymentKey: string;
-          if (provider === "polar") {
-            // Activation can precede payment and renewals share a subscription.
-            if (parsedBody.type !== "order.paid" || data?.paid !== true) return;
-            if (shouldSkipOpsFetch(request) || request.headers.get("X-PiStack-Internal") === "1") return;
-            if ([parsedBody, data].some(value => value.environment === "sandbox" || value.environment === "test" ||
-                value.sandbox === true || value.test_mode === true || value.livemode === false)) return;
-            // A zero total (e.g. a full discount) must never fall back to another amount.
-            const amount = data.total_amount === undefined ? data.net_amount : data.total_amount;
-            if (!Number.isSafeInteger(amount) || amount <= 0) return;
-            const order = data.id;
-            if (typeof order !== "string" || !order.trim()) return;
-            paymentKey = "order:" + order.trim();
-          } else {
-            const payment = parsedBody.data ?? parsedBody.payload ?? parsedBody;
-            const subscription = payment.subscription_id || (eventType === "subscription.active" && payment.id);
-            paymentKey = subscription ? "subscription:" + subscription
-              : "payment:" + (payment.payment_id || payment.id || parsedBody.event_id || parsedBody.id || fallbackId);
-          }
+          // Only a signed Polar order carries settlement evidence. Entitlements
+          // (including Dodo grants and discounted orders) are handled separately.
+          if (provider !== "polar" || parsedBody.type !== "order.paid" || data?.paid !== true) return;
+          if (data.status !== undefined && data.status !== "paid") return;
+          if (shouldSkipOpsFetch(request) || ["X-PiStack-Internal", "X-PiStack-Sample", "X-Preview"]
+            .some(name => /^(1|true)$/i.test(request.headers.get(name) ?? ""))) return;
+          if ([parsedBody, parsedBody.metadata, data, data.metadata, data.discount].some(excludedPayment)) return;
+          const metadata = { order_id: data.id, totalAmountCents: data.total_amount };
+          if (!validPaymentEvidence(metadata)) return;
+          const paymentKey = "order:" + metadata.order_id;
           const legacy = env.BILLING_LEDGER.getByName(provider + "-payments");
           if (await legacy.hasLegacyPayment(paymentKey)) return;
           const key = OPS_APP + ":" + provider + ":" + await sha256Hex(paymentKey);
-          await env.BILLING_LEDGER.getByName(key).queuePayment({ provider, key, context });
+          await env.BILLING_LEDGER.getByName(key).queuePayment({ provider, key, context, metadata });
         };
         if (provider === "polar" && setup) {
           if (parsedBody.type === "order.paid") await recordPayment("polar:setup:" + setup.slug);

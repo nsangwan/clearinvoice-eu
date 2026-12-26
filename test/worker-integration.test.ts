@@ -384,8 +384,8 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
       const body = await deliver(rawBody);
       expect(body.quota.plan).toBe("enterprise");
       expect(body.quota.quotaLimit).toBe(100000);
-      expect(await runDurableObjectAlarm(stub)).toBe(true);
-      expect(mock).toHaveBeenCalledTimes(1);
+      expect(await runDurableObjectAlarm(stub)).toBe(false);
+      expect(mock).not.toHaveBeenCalled();
     } finally { mock.mockRestore(); }
   });
 
@@ -1428,6 +1428,10 @@ describe("Polar webhook boundaries", () => {
 
   it.each([{ paid: false }, { paid: "true" }, { paid: undefined }, { total_amount: undefined },
     { total_amount: "1900" }, { total_amount: -1 }, { total_amount: 0, net_amount: 1900 },
+    { total_amount: undefined, net_amount: 1900 }, { total_amount: 1.5 }, { total_amount: 2 ** 53 },
+    { metadata: { is_test: true } }, { metadata: { internal: "true" } }, { metadata: { source: "qa-run" } },
+    { discount: { discount_percentage: "100" } }, { discount: { basis_points: 10000 } },
+    { status: "refunded" }, { status: "pending" }, { discount_percentage: 100 }, { livemode: false }, { sandbox: true }, { environment: "staging" },
     { environment: "sandbox" }, { environment: "test" }, { test_mode: true }])("skips invalid or test charges %j", async fields => {
     const id = crypto.randomUUID();
     expect((await signed({ ...charge, id, ...fields })).status).toBe(200);
@@ -1441,9 +1445,33 @@ describe("Polar webhook boundaries", () => {
       expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
     });
 
-  it.each([{ total_amount: 1900 }, { net_amount: 1900 }])("ignores internal traffic and reports a settled order once across deliveries %j", async amount => {
+  it.each(["person@example.com", "First Last", "a".repeat(129)])("rejects unsafe order ID %s", async id => {
+    expect((await signed({ ...charge, id })).status).toBe(200);
+    expect(await runDurableObjectAlarm(await paymentObject(id))).toBe(false);
+  });
+
+  it.each([undefined, { order_id: "order", totalAmountCents: 0 },
+    { order_id: "person@example.com", totalAmountCents: 1900 }])("drops unverified alarms without retries %j", async metadata => {
     const id = crypto.randomUUID();
-    const order = { id, product_id, paid: true, ...amount };
+    const stub = await paymentObject(id);
+    await runInDurableObject(stub, async (_, state) => {
+      await state.storage.put("payment", { event: { provider: "polar", key: "legacy", context: "polar:pro", metadata }, attempts: 1 });
+      await state.storage.setAlarm(Date.now() + 60000);
+    });
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(await runDurableObjectAlarm(stub)).toBe(false);
+      expect(mock).not.toHaveBeenCalled();
+      await signed({ ...charge, id });
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(mock).toHaveBeenCalledTimes(1);
+    } finally { mock.mockRestore(); }
+  });
+
+  it("ignores internal traffic and reports a settled order once across deliveries", async () => {
+    const id = crypto.randomUUID();
+    const order = { id, ...charge };
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     try {
       expect((await signed(order, "order.paid", { internal: true })).status).toBe(200);
@@ -1501,7 +1529,10 @@ describe("Polar webhook boundaries", () => {
         const headers = new Headers(init?.headers);
         expect(headers.get("Idempotency-Key")).toBe("clearinvoice-eu:polar:" + await sha256Hex("order:" + id));
         expect(headers.has("X-PiStack-Internal")).toBe(false);
-        expect(JSON.parse(String(init?.body))).toMatchObject({ stage: "checkout_paid", isBot: false });
+        expect(JSON.parse(String(init?.body))).toEqual({
+          app: "clearinvoice-eu", kind: "funnel", stage: "checkout_paid", isBot: false,
+          route: "/api/webhooks/polar", context: "polar:pro", metadata: { order_id: id, totalAmountCents: 1900 },
+        });
       }
     } finally { mock.mockRestore(); }
   });
