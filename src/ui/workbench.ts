@@ -960,6 +960,48 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       color: var(--muted);
     }
     footer.site-footer a { display: inline-block; color: var(--accent); text-decoration: none; font-weight: 600; margin: 0 0.45rem; }
+    /* Streaming Invoice Repair Assistant */
+    .ci-chat-shell { margin-block: 1rem; border: 1px solid var(--border-strong); border-radius: 0.55rem; background: var(--surface-alt); overflow: hidden; }
+    .ci-chat-header { background: var(--accent); color: #f6f4ed; padding: 0.65rem 0.95rem; display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; flex-wrap: wrap; border-block-end: 2px solid var(--brass); }
+    .ci-chat-title { display: block; font-size: 0.95rem; color: #fff; }
+    .ci-chat-sub { display: block; font-size: 0.74rem; color: #d6e2f0; }
+    .ci-chat-clear-btn { appearance: none; background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.3); border-radius: 0.35rem; padding: 0.35rem 0.65rem; font-size: 0.76rem; font-weight: 600; cursor: pointer; min-block-size: 36px; }
+    .ci-chat-clear-btn:hover { background: rgba(255,255,255,0.22); }
+    .ci-chat-messages { max-block-size: 20rem; overflow-y: auto; padding: 0.85rem; display: flex; flex-direction: column; gap: 0.65rem; }
+    .ci-chat-empty { font-size: 0.84rem; color: var(--muted); padding: 0.5rem 0.25rem; }
+    .ci-chat-msg { display: flex; flex-direction: column; gap: 0.2rem; }
+    .ci-chat-msg-user { align-items: flex-end; }
+    .ci-chat-role { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .ci-chat-bubble { max-inline-size: 90%; padding: 0.65rem 0.85rem; border-radius: 0.5rem; font-size: 0.86rem; line-height: 1.48; background: var(--surface); border: 1px solid var(--border); }
+    .ci-chat-msg-user .ci-chat-bubble { background: var(--accent-soft); border-color: #bfd4fe; }
+    .ci-chat-p { margin: 0 0 0.4rem; }
+    .ci-chat-p:last-child { margin-block-end: 0; }
+    .ci-chat-list { margin: 0.25rem 0 0.4rem 1.2rem; padding: 0; }
+    .ci-chat-bubble code { font-family: var(--mono); font-size: 0.84em; background: var(--surface-muted); padding: 0.05rem 0.3rem; border-radius: 3px; }
+    .ci-tool-card { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.6rem; margin-block: 0.3rem; border-radius: 0.35rem; background: var(--surface-muted); border: 1px solid var(--border); font-size: 0.78rem; }
+    .ci-tool-name { font-weight: 600; color: var(--ink); }
+    .ci-tool-badge { font-family: var(--mono); font-size: 0.68rem; font-weight: 700; padding: 0.12rem 0.42rem; border-radius: 3px; background: var(--accent-soft); color: var(--accent); }
+    .ci-chat-thinking { display: flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; color: var(--muted); padding: 0.3rem 0.2rem; }
+    .ci-dot { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--accent); animation: ciPulse 1.1s infinite ease-in-out; }
+    .ci-dot:nth-child(2) { animation-delay: 0.18s; }
+    .ci-dot:nth-child(3) { animation-delay: 0.36s; }
+    @keyframes ciPulse { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+    .ci-pending-stack { padding: 0 0.85rem 0.75rem; display: flex; flex-direction: column; gap: 0.55rem; }
+    .ci-pending-card { background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 0.45rem; padding: 0.75rem; font-size: 0.82rem; }
+    .ci-pending-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-block-end: 0.45rem; flex-wrap: wrap; }
+    .ci-diff-table { inline-size: 100%; border-collapse: collapse; margin-block-end: 0.6rem; font-size: 0.78rem; background: var(--surface); }
+    .ci-diff-table th, .ci-diff-table td { border: 1px solid var(--border); padding: 0.3rem 0.45rem; text-align: start; overflow-wrap: anywhere; }
+    .ci-pending-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .ci-pending-actions .btn { min-block-size: 38px; padding: 0.35rem 0.75rem; }
+    .ci-chat-notice { margin: 0 0.85rem 0.5rem; font-size: 0.8rem; font-weight: 600; color: var(--ok); }
+    .ci-chat-chips { padding: 0 0.85rem 0.55rem; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .ci-chat-form { display: flex; gap: 0.5rem; padding: 0.65rem 0.85rem; background: var(--surface); border-block-start: 1px solid var(--border); }
+    .ci-chat-input { flex: 1 1 auto; min-inline-size: 0; min-block-size: 44px; }
+    .ci-chat-send { flex: none; min-block-size: 44px; padding: 0.45rem 1rem; align-items: center; }
+    .batch-bar { margin-block-end: 1rem; padding: 0.8rem 0.95rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface-alt); }
+    .batch-list { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-block-start: 0.5rem; }
+    .batch-totals { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); margin-block-start: 0.45rem; }
+    .report-grid { display: flex; flex-wrap: wrap; gap: 0.55rem; margin-block-start: 0.75rem; }
     ${feedbackStyles}
   </style>
 </head>
@@ -1142,8 +1184,18 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </div>
       </aside>
 
+      <!-- Multi-invoice Batch Selector (shown only for multi-invoice CSV uploads) -->
+      <div id="batch-bar" class="batch-bar" hidden>
+        <strong id="batch-heading">Batch invoices</strong>
+        <div id="batch-totals" class="batch-totals"></div>
+        <div id="batch-list" class="batch-list" role="group" aria-label="Invoices in uploaded batch"></div>
+      </div>
+
       <!-- Rule Error / Warning Cards -->
       <div id="rule-cards-container" class="rule-list" aria-live="polite"></div>
+
+      <!-- Streaming Multi-Turn Invoice Repair Assistant (lazy-loaded React island) -->
+      <div id="chat-assistant-root"></div>
 
       <div id="checked-invoice" hidden>
       <!-- Totals Summary Strip -->
@@ -1326,38 +1378,6 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         </div>
       </div>
 
-      <!-- Conversational AI Steering Bar -->
-      <div class="steering-box">
-        <form id="steer-form" action="/api/v1/steer" method="POST" aria-labelledby="steer-heading">
-          <div class="field" style="margin-block-end:0.5rem;">
-            <label id="steer-heading" for="steer-input">Describe an invoice change</label>
-            <span id="steer-hint" class="hint">Type an instruction or choose an example to apply it and check the invoice again.</span>
-            <div class="preset-chips" role="group" aria-label="One-click steering instruction presets">
-              <button type="button" class="chip-btn" data-steer="Apply 20% French TVA, add Buyer Chorus Pro SIRET 73282932000074, and convert line 2 units to hours">
-                Apply 20% French TVA + Buyer SIRET 73282932000074 + Line 2 Hours
-              </button>
-              <button type="button" class="chip-btn" data-steer="Switch to XRechnung, set Leitweg-ID 04011000-1234512345-06, phone +49 30 44019200, and IBAN DE89370400440532013000">
-                Fix German XRechnung Contact Phone, Leitweg-ID &amp; Valid Mod-97 IBAN
-              </button>
-              <button type="button" class="chip-btn" data-steer="Apply VAT reverse charge 0% autoliquidation">
-                Switch All Items to 0% Cross-Border VAT Reverse Charge (AE)
-              </button>
-            </div>
-            <input
-              type="text"
-              id="steer-input"
-              name="instruction"
-              required
-              enterkeyhint="send"
-              aria-describedby="steer-hint"
-              placeholder="e.g. Set VAT to 20%"
-            >
-          </div>
-          <button type="submit" id="run-steer-btn" class="btn btn-dark" style="inline-size:100%;">
-            <span class="btn-title">Apply change &amp; verify invoice</span>
-          </button>
-        </form>
-      </div>
       </details>
       <h2>3 · Export or upgrade</h2>
       <div class="section-label" id="downloads" style="margin-block-start:1.25rem;">Downloads are available after the invoice passes validation</div>
@@ -1373,6 +1393,16 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         <button type="button" id="dl-cii-btn" class="btn btn-dark" disabled>
           <span class="btn-title">Download XRechnung CII XML</span>
           <span class="btn-desc">UN/CEFACT D16B CrossIndustryInvoice XML for Factur-X &amp; ZRE</span>
+        </button>
+      </div>
+      <div class="report-grid" role="group" aria-label="Validation and repair reports">
+        <button type="button" id="dl-report-html-btn" class="btn">
+          <span class="btn-title">Download Validation &amp; Repair Report (HTML)</span>
+          <span class="btn-desc">Printable dossier with rule status, SHA-256 digest &amp; before/after diff</span>
+        </button>
+        <button type="button" id="dl-report-json-btn" class="btn">
+          <span class="btn-title">Download Repair Report (JSON)</span>
+          <span class="btn-desc">Machine-readable audit record for archival</span>
         </button>
       </div>
       <aside class="result-offer" id="post-run-pro" hidden aria-labelledby="pro-title">
@@ -1522,8 +1552,16 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     const SAMPLES = ${initialSamplesJson};
 
     let currentInvoice = null;
+    let currentOriginalInvoice = null;
     let currentValidation = null;
+    let currentReceiptId = null;
     let currentApiKey = localStorage.getItem("clearinvoice_api_key") || "";
+    let chatConversationId = localStorage.getItem("clearinvoice_conv_id") || "";
+    let chatController = null;
+    let chatBootPromise = null;
+    let activeAgentInvoiceId = null;
+    let activeAgentRevision = 0;
+    let batchItems = [];
 
     const announcer = document.getElementById("live-announcer");
     const announce = (msg) => {
@@ -1857,7 +1895,29 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       return Object.hasOwn(ruleFields, err.ruleId) ? ruleFields[err.ruleId] : null;
     }
 
-    document.getElementById("rule-cards-container").addEventListener("click", (event) => {
+    document.getElementById("rule-cards-container").addEventListener("click", async (event) => {
+      const resolveBtn = event.target.closest(".resolve-review-btn");
+      if (resolveBtn && currentInvoice) {
+        const reviewKey = resolveBtn.dataset.reviewKey;
+        if (chatController && activeAgentInvoiceId && reviewKey) {
+          resolveBtn.disabled = true;
+          const synced = await chatController.applyManualEdit({
+            invoiceId: activeAgentInvoiceId,
+            expectedRevision: activeAgentRevision,
+            invoice: currentInvoice,
+            recalculateTotals: false,
+            resolvedReviewCodes: [reviewKey],
+          });
+          if (synced && synced.ok) {
+            activeAgentRevision = synced.revision;
+            renderState({ invoice: synced.invoice, validation: synced.validation });
+            announce("Review item confirmed and invoice re-validated.");
+          } else {
+            resolveBtn.disabled = false;
+          }
+        }
+        return;
+      }
       const button = event.target.closest(".jump-field-btn");
       if (!button) return;
       const target = document.getElementById(button.dataset.targetField);
@@ -1949,11 +2009,34 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       }
     }
 
+    const PROFILE_COMPAT = {
+      "FACTUR-X": ["cii", "facturx-pdf"],
+      "PEPPOL-BIS-3": ["ubl"],
+      "XRECHNUNG": ["ubl", "cii"],
+      "EN16931": ["ubl", "cii", "facturx-pdf"],
+    };
     const downloadLabel = document.getElementById("downloads");
     const lockedLabel = downloadLabel.textContent;
-    function setDownloadsEnabled(enabled) {
+    function setDownloadsEnabled(enabled, profile) {
       downloadLabel.textContent = enabled ? "Download your invoice" : lockedLabel;
-      for (const button of document.querySelectorAll(".download-grid button")) button.disabled = !enabled;
+      const activeProfile = profile || currentValidation?.profile || getSelectedProfile();
+      const allowed = PROFILE_COMPAT[activeProfile] || ["ubl", "cii", "facturx-pdf"];
+      const btnMap = [
+        { id: "dl-facturx-btn", fmt: "facturx-pdf" },
+        { id: "dl-ubl-btn", fmt: "ubl" },
+        { id: "dl-cii-btn", fmt: "cii" },
+      ];
+      for (const { id, fmt } of btnMap) {
+        const button = document.getElementById(id);
+        if (!button) continue;
+        const compat = allowed.includes(fmt);
+        button.disabled = !enabled || !compat;
+        if (!compat) {
+          button.title = \`Not valid for \${activeProfile}. Switch profile to export \${fmt.toUpperCase()}.\`;
+        } else {
+          button.title = "";
+        }
+      }
     }
 
     function renderState(data) {
@@ -1975,11 +2058,18 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
 
       const subject = currentIsSample ? "Sample" : "Invoice";
       const format = { "XRECHNUNG":"XRechnung", "FACTUR-X":"ZUGFeRD / Factur-X", "PEPPOL-BIS-3":"Peppol", EN16931:"EN 16931" }[rep.profile] || "EN 16931";
-      if (rep.valid) {
+      const readyForExport = rep.valid === true && rep.status !== "REVIEW_REQUIRED";
+      if (readyForExport) {
         banner.className = "verification-banner is-valid";
         headline.textContent = subject + " passed all " + rep.rulesChecked + " checks";
         sub.textContent = format + " · 0 errors. You can download the verified invoice.";
         repairBtn.hidden = true;
+      } else if (rep.status === "REVIEW_REQUIRED") {
+        banner.className = "verification-banner is-invalid";
+        const reviewCount = (rep.reviewItems || []).length;
+        headline.textContent = subject + " needs review before export (" + reviewCount + " item" + (reviewCount === 1 ? "" : "s") + ")";
+        sub.textContent = format + " · Resolve the flagged review items before downloading.";
+        repairBtn.hidden = false;
       } else {
         banner.className = "verification-banner is-invalid";
         headline.textContent = subject + " has " + rep.errors.length + (rep.errors.length === 1 ? " error" : " errors");
@@ -1987,14 +2077,31 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         repairBtn.hidden = false;
       }
 
-      setDownloadsEnabled(rep.valid === true);
+      setDownloadsEnabled(readyForExport, rep.profile);
+      refreshBatchBarItem(inv, rep);
       renderOffers(rep);
       handoff.hidden = false;
       handoffStatus.textContent = "Share the result, fixes and setup link without invoice details.";
 
-      // Rule Cards
+      // Render unresolved review items with explicit per-finding confirmation buttons
       const cardsEl = document.getElementById("rule-cards-container");
       cardsEl.innerHTML = "";
+      for (const rItem of (rep.reviewItems || [])) {
+        const rKey = \`\${rItem.code}:\${rItem.fieldPath}\`;
+        const card = document.createElement("div");
+        card.className = "rule-card is-warning";
+        card.innerHTML = \`
+          <div class="rule-meta">
+            <strong>Review required</strong>
+            <span class="rule-tag">\${escapeClient(rItem.code)}</span>
+            <button type="button" class="chip-btn resolve-review-btn" style="margin-inline-start:auto;min-block-size:32px;padding:0.25rem 0.55rem;" data-review-key="\${escapeAttr(rKey)}">Confirm &amp; resolve</button>
+          </div>
+          <div>\${escapeClient(rItem.message)}</div>
+        \`;
+        cardsEl.appendChild(card);
+      }
+
+      // Rule Cards
       for (const finding of [...rep.errors, ...(rep.warnings || [])]) {
         const warning = !rep.errors.includes(finding);
         const field = editorField(finding);
@@ -2051,7 +2158,7 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           <td data-label="Qty"><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="quantity" aria-label="Line \${idx + 1} quantity" value="\${escapeAttr(String(ln.quantity ?? 1))}"></td>
           <td data-label="Unit"><input class="cell-input" type="text" data-line="\${idx}" data-key="unitCode" aria-label="Line \${idx + 1} UN/ECE unit code" value="\${escapeAttr(ln.unitCode || "C62")}"></td>
           <td data-label="Net Price"><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="unitPrice" aria-label="Line \${idx + 1} net unit price" value="\${escapeAttr(String(ln.unitPrice ?? 0))}"></td>
-          <td data-label="VAT %"><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="taxPercent" aria-label="Line \${idx + 1} VAT percentage" value="\${escapeAttr(String(ln.taxPercent ?? 0))}"></td>
+          <td data-label="VAT %"><input class="cell-input" type="text" inputmode="decimal" data-line="\${idx}" data-key="taxPercent" aria-label="Line \${idx + 1} VAT percentage" value="\${escapeAttr(ln.taxPercent === undefined ? "" : String(ln.taxPercent))}"></td>
           <td data-label="Line Net" style="font-weight:700;">\${Number(ln.lineNetAmount || 0).toFixed(2)}</td>
         \`;
         tbody.appendChild(tr);
@@ -2135,18 +2242,20 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       const bsiret = document.getElementById("ed-buyer-siret").value.trim();
       if (bsiret) {
         next.buyer.legalRegistrationId = bsiret;
-        next.buyer.legalRegistrationScheme = "0002";
+        if (!next.buyer.legalRegistrationScheme) next.buyer.legalRegistrationScheme = "0002";
       } else {
         delete next.buyer.legalRegistrationId;
       }
 
       const iban = document.getElementById("ed-iban").value.trim();
-      next.payment = next.payment || { meansCode: "58", paymentTerms: "Net 30 days" };
-      if (iban) {
-        next.payment.iban = iban;
-        next.payment.meansCode = "58";
-      } else {
-        delete next.payment.iban;
+      if (iban || next.payment) {
+        next.payment = next.payment || { meansCode: "58" };
+        if (iban) {
+          next.payment.iban = iban;
+          if (!next.payment.meansCode) next.payment.meansCode = "58";
+        } else {
+          delete next.payment.iban;
+        }
       }
 
       document.querySelectorAll("#lines-tbody .cell-input").forEach((inp) => {
@@ -2154,9 +2263,15 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         const key = inp.dataset.key;
         if (!next.lines[idx]) return;
         if (key === "quantity" || key === "unitPrice" || key === "taxPercent") {
-          next.lines[idx][key] = Number(inp.value);
-          if (key === "taxPercent") {
-            next.lines[idx].taxCategory = Number(inp.value) > 0 ? "S" : (next.lines[idx].taxCategory === "S" ? "Z" : next.lines[idx].taxCategory);
+          const rawVal = inp.value.trim();
+          if (key === "taxPercent" && rawVal === "") {
+            delete next.lines[idx].taxPercent;
+          } else {
+            next.lines[idx][key] = Number(rawVal);
+            // Never silently rewrite taxCategory to Z when VAT % becomes 0; only set S when rate > 0.
+            if (key === "taxPercent" && Number(rawVal) > 0) {
+              next.lines[idx].taxCategory = "S";
+            }
           }
         } else {
           next.lines[idx][key] = inp.value.trim();
@@ -2187,7 +2302,11 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     editorForm.addEventListener("change", markEdited);
 
     let activeMap;
-    window.addEventListener("pagehide", () => activeMap?.abort());
+    let activeBatchController;
+    window.addEventListener("pagehide", () => {
+      activeMap?.abort();
+      activeBatchController?.abort();
+    });
     const presets = [JSON.stringify(SAMPLES.stripe, null, 2), JSON.stringify(SAMPLES.shopify, null, 2), SAMPLES.brokenXrechnungXml.trim()];
     function canonicalJson(value) {
       return JSON.stringify(value, (_, item) => {
@@ -2205,8 +2324,210 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       }
     }
 
+    async function ensureChatMounted() {
+      if (chatBootPromise) return chatBootPromise;
+      chatBootPromise = (async () => {
+        try {
+          const res = await fetch("/api/v1/chat/session", {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify(chatConversationId ? { conversationId: chatConversationId } : {}),
+          });
+          if (!res.ok) return null;
+          const sess = await res.json();
+          chatConversationId = sess.conversationId;
+          localStorage.setItem("clearinvoice_conv_id", chatConversationId);
+          const mod = await import("/assets/chat-app.js");
+          const mountEl = document.getElementById("chat-assistant-root");
+          if (!mountEl || typeof mod.mountInvoiceChat !== "function") return null;
+          await new Promise((resolve) => {
+            mod.mountInvoiceChat(mountEl, {
+              conversationId: chatConversationId,
+              onControllerReady: (ctrl) => {
+                chatController = ctrl;
+                resolve(ctrl);
+              },
+              onAgentState: (st) => {
+                if (!st || !st.invoice || !st.validation) return;
+                if (activeAgentInvoiceId && st.activeInvoiceId && st.activeInvoiceId !== activeAgentInvoiceId) return;
+                if (st.revision < activeAgentRevision) return;
+                activeAgentInvoiceId = st.activeInvoiceId;
+                activeAgentRevision = st.revision;
+                if (st.invoice.profile) setSelectedProfile(st.invoice.profile);
+                renderState({ invoice: st.invoice, validation: st.validation });
+              },
+              onSessionCleared: () => {
+                sourceRevision++;
+                activeMap?.abort();
+                activeBatchController?.abort();
+                activeAgentInvoiceId = null;
+                activeAgentRevision = 0;
+                currentReceiptId = null;
+                currentInvoice = null;
+                currentOriginalInvoice = null;
+                currentValidation = null;
+                renderBatchBar(null);
+                payloadInput.value = "";
+                document.getElementById("file-name").textContent = "Drop your invoice here";
+                document.getElementById("xml-preview-box").textContent = "";
+                document.getElementById("review").hidden = true;
+                document.getElementById("checked-invoice").hidden = true;
+                document.getElementById("rule-cards-container").replaceChildren();
+                // Complete DOM & form control erasure so no customer financial data survives in hidden fields
+                const edForm = document.getElementById("field-editor-form");
+                if (edForm) {
+                  edForm.reset();
+                  edForm.querySelectorAll("input, textarea").forEach((el) => { el.value = ""; });
+                }
+                document.getElementById("lines-tbody")?.replaceChildren();
+                for (const tid of ["tot-line-net", "tot-tax-excl", "tot-vat", "tot-payable"]) {
+                  const el = document.getElementById(tid);
+                  if (el) el.textContent = "—";
+                }
+                document.getElementById("turns-trace-container")?.replaceChildren();
+                document.getElementById("gaps-container")?.replaceChildren();
+                clearSample.hidden = true;
+                invalidateResult("Session deleted", "Upload or load an invoice to start a new check.", false);
+              },
+            });
+          });
+          return chatController;
+        } catch {
+          chatBootPromise = null;
+          return null;
+        }
+      })();
+      return chatBootPromise;
+    }
+
+    async function syncInvoiceToAgent(invoice, profile, sourceFileName, intakeToken, invoiceId) {
+      const ctrl = await ensureChatMounted();
+      if (!ctrl || !invoice) return null;
+      const loaded = await ctrl.loadInvoice({
+        invoiceId,
+        rawInvoice: invoice,
+        profile,
+        sourceFileName,
+        intakeToken,
+      });
+      if (loaded) {
+        activeAgentInvoiceId = loaded.invoiceId;
+        activeAgentRevision = loaded.revision;
+      }
+      return loaded;
+    }
+
+    let batchUploadNonce = "";
+    let activeBatchIndex = -1;
+    function refreshBatchBarItem(invoice, validation) {
+      if (activeBatchIndex < 0 || !batchItems[activeBatchIndex]) return;
+      batchItems[activeBatchIndex] = {
+        ...batchItems[activeBatchIndex],
+        invoice: structuredClone(invoice),
+        validation: structuredClone(validation),
+      };
+      let passed = 0, review = 0, failed = 0;
+      const totalsByCcy = {};
+      batchItems.forEach((it) => {
+        const st = it.validation.status || (it.validation.valid ? "INTERNAL_CHECKS_PASSED" : "FAILED");
+        if (st === "INTERNAL_CHECKS_PASSED") passed++;
+        else if (st === "REVIEW_REQUIRED") review++;
+        else failed++;
+        const ccy = it.invoice.currencyCode || "EUR";
+        totalsByCcy[ccy] = totalsByCcy[ccy] || { gross: 0, count: 0 };
+        totalsByCcy[ccy].gross += Number(it.invoice.totals?.taxInclusiveAmount || 0);
+        totalsByCcy[ccy].count += 1;
+      });
+      const head = document.getElementById("batch-heading");
+      const tot = document.getElementById("batch-totals");
+      if (head) head.textContent = \`Batch CSV · \${batchItems.length} invoices (\${passed} passed · \${review} review · \${failed} failed)\`;
+      if (tot) {
+        tot.textContent = Object.entries(totalsByCcy)
+          .map(([ccy, t]) => \`\${ccy}: \${Number(t.gross).toFixed(2)} gross (\${t.count} inv)\`)
+          .join(" · ");
+      }
+      const btn = document.querySelector(\`#batch-list button[data-batch-idx="\${activeBatchIndex}"]\`);
+      if (btn) {
+        const num = invoice.invoiceNumber || ("Invoice " + (activeBatchIndex + 1));
+        const stLabel = validation.valid && validation.status !== "REVIEW_REQUIRED"
+          ? "PASS"
+          : (validation.status === "REVIEW_REQUIRED" ? "REVIEW" : (validation.errors.length + " err"));
+        btn.textContent = \`\${num} · \${stLabel}\`;
+      }
+    }
+
+    function renderBatchBar(batch) {
+      const bar = document.getElementById("batch-bar");
+      const list = document.getElementById("batch-list");
+      const tot = document.getElementById("batch-totals");
+      const head = document.getElementById("batch-heading");
+      if (!batch || !Array.isArray(batch.items) || batch.items.length <= 1) {
+        batchItems = [];
+        activeBatchIndex = -1;
+        if (list) list.replaceChildren();
+        if (tot) tot.textContent = "";
+        if (bar) bar.hidden = true;
+        return;
+      }
+      const thisBatchNonce = (typeof crypto !== "undefined" && crypto.randomUUID)
+        ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+        : String(Date.now());
+      batchUploadNonce = thisBatchNonce;
+      batchItems = batch.items;
+      activeBatchIndex = 0;
+      bar.hidden = false;
+      head.textContent = \`Batch CSV · \${batch.totalInvoices} invoices (\${batch.passedCount} passed · \${batch.reviewRequiredCount} review · \${batch.failedCount} failed)\`;
+      const ccyParts = Object.entries(batch.totalsByCurrency || {}).map(
+        ([ccy, t]) => \`\${ccy}: \${Number(t.gross).toFixed(2)} gross (\${t.count} inv)\`
+      );
+      tot.textContent = ccyParts.join(" · ");
+      list.innerHTML = "";
+      batch.items.forEach((item, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip-btn";
+        btn.dataset.batchIdx = String(idx);
+        const num = item.invoice.invoiceNumber || ("Invoice " + (idx + 1));
+        const st = item.validation.valid && item.validation.status !== "REVIEW_REQUIRED"
+          ? "PASS"
+          : (item.validation.status === "REVIEW_REQUIRED" ? "REVIEW" : (item.validation.errors.length + " err"));
+        btn.textContent = \`\${num} · \${st}\`;
+        btn.addEventListener("click", async () => {
+          const switchRev = ++sourceRevision;
+          activeBatchIndex = idx;
+          const currentBatchItem = batchItems[idx] || item;
+          currentIsSample = false;
+          currentOriginalInvoice = structuredClone(currentBatchItem.invoice);
+          currentReceiptId = null;
+          activeAgentInvoiceId = null;
+          activeAgentRevision = 0;
+          const batchInvId = \`batch_\${thisBatchNonce}_\${idx}\`;
+          const loaded = await syncInvoiceToAgent(currentBatchItem.invoice, currentBatchItem.validation.profile, num, undefined, batchInvId);
+          if (switchRev !== sourceRevision) {
+            activeAgentInvoiceId = null;
+            activeAgentRevision = 0;
+            return;
+          }
+          if (loaded && loaded.invoice && loaded.validation) {
+            renderState({ invoice: loaded.invoice, validation: loaded.validation });
+          } else {
+            activeAgentInvoiceId = null;
+            activeAgentRevision = 0;
+            renderState({ invoice: currentBatchItem.invoice, validation: currentBatchItem.validation });
+          }
+        });
+        list.appendChild(btn);
+      });
+    }
+
     async function runMapPayload(rawText, preserveXmlErrors = false, isSample = matchesSample(rawText), initialPreview = false) {
+      const mapRevision = ++sourceRevision;
       currentInvoice = null;
+      currentOriginalInvoice = null;
+      currentReceiptId = null;
+      activeAgentInvoiceId = null;
+      activeAgentRevision = 0;
+      renderBatchBar(null);
       document.getElementById("review").hidden = false;
       document.getElementById("checked-invoice").hidden = true;
       document.getElementById("manual").open = false;
@@ -2219,10 +2540,15 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       btn.disabled = true;
       try {
         const profile = getSelectedProfile();
+        // Ensure chat session cookie exists before mapping so /api/v1/map can sign an owner-bound intakeToken
+        await ensureChatMounted();
+        const extraHeaders = chatConversationId ? { "X-CI-Conversation-Id": chatConversationId } : {};
         const res = await fetch("/api/v1/map", {
           signal: controller.signal,
           method: "POST",
-          headers: rawText instanceof File ? authHeaders({"Content-Type":"application/pdf"}) : authHeaders(),
+          headers: rawText instanceof File
+            ? authHeaders({ "Content-Type": "application/pdf", ...extraHeaders })
+            : authHeaders(extraHeaders),
           body: rawText instanceof File ? rawText : JSON.stringify({
             isSample, initialPreview, input: rawText,
             profile,
@@ -2234,9 +2560,17 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           showActionError(data, "Mapping request failed.", res.status);
           return;
         }
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || mapRevision !== sourceRevision) return;
         currentIsSample = isSample;
+        currentOriginalInvoice = data.originalInvoice || structuredClone(data.invoice);
         renderState(data);
+        const fName = rawText instanceof File ? rawText.name : undefined;
+        await syncInvoiceToAgent(data.invoice, data.validation?.profile || profile, fName, data.intakeToken);
+        if (mapRevision !== sourceRevision) {
+          activeAgentInvoiceId = null;
+          activeAgentRevision = 0;
+          return;
+        }
         if (!initialPreview) {
           const results = document.getElementById("output-pane-heading");
           results.focus({preventScroll:true});
@@ -2261,6 +2595,9 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     function markSourceChanged() {
       sourceRevision++;
       activeMap?.abort();
+      activeBatchController?.abort();
+      activeAgentInvoiceId = null;
+      activeAgentRevision = 0;
       document.getElementById("run-map-btn").disabled = false;
       document.getElementById("file-name").textContent = "Drop your invoice here";
       document.getElementById("review").hidden = true;
@@ -2331,6 +2668,38 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           }
           setSelectedProfile(profile);
         }
+        if (/\\.csv$/i.test(file.name)) {
+          const batchRev = sourceRevision;
+          activeBatchController?.abort();
+          const batchCtrl = activeBatchController = new AbortController();
+          await ensureChatMounted();
+          if (batchRev !== sourceRevision || batchCtrl.signal.aborted) return;
+          const bRes = await fetch("/api/v1/batch-map", {
+            signal: batchCtrl.signal,
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify({ csv: text, profile: getSelectedProfile() }),
+          });
+          if (batchRev !== sourceRevision || batchCtrl.signal.aborted) return;
+          const bData = await bRes.json();
+          if (batchRev !== sourceRevision || batchCtrl.signal.aborted) return;
+          if (bRes.ok && bData.totalInvoices > 1) {
+            document.getElementById("review").hidden = false;
+            currentIsSample = false;
+            renderBatchBar(bData);
+            const first = bData.items[0];
+            activeAgentInvoiceId = null;
+            activeAgentRevision = 0;
+            currentOriginalInvoice = structuredClone(first.invoice);
+            renderState({ invoice: first.invoice, validation: first.validation, quota: bData.quota });
+            const firstLoaded = await syncInvoiceToAgent(first.invoice, first.validation.profile, file.name, undefined, \`batch_\${batchUploadNonce}_0\`);
+            if (batchRev !== sourceRevision || batchCtrl.signal.aborted || !firstLoaded) {
+              activeAgentInvoiceId = null;
+              activeAgentRevision = 0;
+            }
+            return;
+          }
+        }
         runMapPayload(text, true);
       } catch {
         document.getElementById("review").hidden = false;
@@ -2362,56 +2731,35 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
       runMapPayload(payloadInput.value, true);
     });
 
-    // Steering Form (with IME isComposing check per Modern Web Guidance)
-    const steerInput = document.getElementById("steer-input");
-    steerInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.isComposing) {
-        e.preventDefault();
-      }
-    });
-    document.querySelectorAll("[data-steer]").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        steerInput.value = chip.getAttribute("data-steer");
-        document.getElementById("steer-form").requestSubmit();
-      });
-    });
-
-    document.getElementById("steer-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (!currentInvoice) return;
-      const revision = sourceRevision;
-      const btn = document.getElementById("run-steer-btn");
-      btn.disabled = true;
-      try {
-        const res = await fetch("/api/v1/steer", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({
-            isSample: currentIsSample, invoice: currentInvoice,
-            instruction: steerInput.value,
-            profile: getSelectedProfile(),
-          }),
-        });
-        const data = await res.json();
-        if (revision !== sourceRevision) return;
-        if (!res.ok) {
-          showActionError(data, "Steering failed.", res.status);
-          return;
-        }
-        if (data.invoice?.profile) setSelectedProfile(data.invoice.profile);
-        renderState(data);
-        announce((data.appliedActions || []).join(". "));
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
     // Field Editor Submit (Recalculate + Validate) & Raw Validate
     async function submitValidation(recalculate) {
       const revision = sourceRevision;
       const edited = syncFormEditsIntoInvoice();
       if (!edited) return;
       setDownloadsEnabled(false);
+      // Keep durable agent state synced when an agent session is active
+      if (chatController && activeAgentInvoiceId) {
+        const synced = await chatController.applyManualEdit({
+          invoiceId: activeAgentInvoiceId,
+          expectedRevision: activeAgentRevision,
+          invoice: edited,
+          recalculateTotals: recalculate,
+        });
+        if (revision !== sourceRevision) return;
+        if (synced && synced.ok) {
+          activeAgentRevision = synced.revision;
+          renderState({ invoice: synced.invoice, validation: synced.validation });
+          announce(
+            synced.validation.valid
+              ? "All edited fields passed the EN 16931 checks."
+              : \`\${synced.validation.errors.length} rule errors found in edited fields.\`
+          );
+          return;
+        }
+        // Clear stale managed identity before falling back to stateless validation
+        activeAgentInvoiceId = null;
+        activeAgentRevision = 0;
+      }
       const res = await fetch("/api/v1/validate", {
         method: "POST",
         headers: authHeaders(),
@@ -2479,6 +2827,13 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
           format,
           preview: !download,
           allowInvalidDraft: !download,
+          ...(download && chatConversationId && activeAgentInvoiceId
+            ? {
+                conversationId: chatConversationId,
+                invoiceId: activeAgentInvoiceId,
+                revision: activeAgentRevision,
+              }
+            : {}),
         }),
       });
       if (!res.ok) {
@@ -2491,6 +2846,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         showActionError(null, "Check your invoice again before downloading.");
         return;
       }
+      const rcptId = res.headers.get("X-Export-Receipt-Id");
+      if (rcptId) currentReceiptId = rcptId;
       showPro(valid, format === "facturx-pdf" ? "Factur-X PDF" : format.toUpperCase() + " XML");
       const remaining = res.headers.get("X-Quota-Remaining");
       const limit = res.headers.get("X-Quota-Limit");
@@ -2524,6 +2881,45 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
     document.getElementById("dl-facturx-btn").addEventListener("click", () => compileArtifact("facturx-pdf", true));
     document.getElementById("dl-ubl-btn").addEventListener("click", () => compileArtifact("ubl", true));
     document.getElementById("dl-cii-btn").addEventListener("click", () => compileArtifact("cii", true));
+
+    async function downloadValidationReport(format) {
+      if (!currentInvoice) return;
+      try {
+        const res = await fetch("/api/v1/report", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            invoice: currentInvoice,
+            originalInvoice: currentOriginalInvoice,
+            profile: getSelectedProfile(),
+            format,
+            conversationId: chatConversationId || undefined,
+            invoiceId: activeAgentInvoiceId || undefined,
+            receiptId: currentReceiptId || undefined,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showActionError(err, "Could not generate validation report.", res.status);
+          return;
+        }
+        const blob = await res.blob();
+        const safeId = (currentInvoice.invoiceNumber || "invoice").replace(/[^A-Za-z0-9_-]+/g, "_");
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = \`validation-report-\${safeId}.\${format}\`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        announce(\`Downloaded validation report (\${format.toUpperCase()}).\`);
+      } catch {
+        showActionError(null, "Could not download validation report.");
+      }
+    }
+    document.getElementById("dl-report-html-btn").addEventListener("click", () => downloadValidationReport("html"));
+    document.getElementById("dl-report-json-btn").addEventListener("click", () => downloadValidationReport("json"));
 
     // Sandbox API Key Provisioning
     function renderMcpSnippet(apiKey) {
@@ -2572,6 +2968,8 @@ export function renderWorkbenchPage(origin: string, polarCheckoutUrl: string): s
         if (keyErr) keyErr.hidden = true;
         currentApiKey = data.apiKey;
         localStorage.setItem("clearinvoice_api_key", currentApiKey);
+        chatBootPromise = null;
+        ensureChatMounted();
         updateQuotaBadge(data.snapshot);
         renderMcpSnippet(currentApiKey);
         announce("Provisioned new live Sandbox API key and updated MCP configuration.");

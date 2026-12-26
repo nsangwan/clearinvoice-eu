@@ -7,6 +7,13 @@ import {
 } from "../engine/model";
 import { normalizeCountryCode, normalizeUnitCode } from "../engine/codes";
 import { validateInvoice } from "../engine/validator";
+import {
+  AI_PER_CALL_BUDGET,
+  AI_USER_MESSAGE_MAX_BYTES,
+  sanitizeInvoiceProfile,
+  truncateUtf8Bytes,
+  utf8ByteLength,
+} from "./budget";
 import { WORKERS_AI_MODEL } from "./mapper";
 
 export interface SteerInvoiceOptions {
@@ -20,6 +27,8 @@ export interface SteerInvoiceResult {
   validation: ValidationReport;
   appliedActions: string[];
   usedWorkersAi: boolean;
+  aiAttempted?: boolean;
+  aiCallFailed?: boolean;
   aiTokensUsed: number;
 }
 
@@ -271,30 +280,50 @@ export async function steerInvoice(
     throw new Error("Steering instruction cannot be empty.");
   }
 
-  const targetProfile = options.profile ?? current.profile ?? "EN16931";
+  const targetProfile = sanitizeInvoiceProfile(options.profile ?? current.profile, "EN16931");
   let working: EN16931Invoice = { ...structuredClone(current), profile: targetProfile };
 
   const det = applyDeterministicSteering(working, instruction);
   working = det.invoice;
   const appliedActions = [...det.appliedActions];
   let usedWorkersAi = false;
+  let aiAttempted = false;
+  let aiCallFailed = false;
   let aiTokensUsed = 0;
 
   // If deterministic rules didn't match an open-ended request and Workers AI is available, invoke Llama-3.3-70B
   if (appliedActions.length === 0 && options.ai && options.allowAi !== false) {
+    aiAttempted = true;
     const sys = [
       "You update an EN16931Invoice JSON object according to the user's plain-English instruction.",
       "Return ONLY the updated full EN16931Invoice JSON object.",
       "Use UN/ECE Rec 20 unit codes (C62, HUR, DAY, MON, KGM, LS) and ISO-2 country codes.",
     ].join(" ");
-    const userMsg = `CURRENT INVOICE JSON:\n${JSON.stringify(working)}\n\nUSER INSTRUCTION:\n${instruction}`;
+    const maxOutputTokens = 1024;
+    const sysBytes = utf8ByteLength(sys);
+    if (sysBytes + maxOutputTokens >= AI_PER_CALL_BUDGET) {
+      aiCallFailed = true;
+    } else {
+    const maxUserBytes = Math.min(
+      AI_USER_MESSAGE_MAX_BYTES,
+      AI_PER_CALL_BUDGET - sysBytes - maxOutputTokens
+    );
+    const inst = truncateUtf8Bytes(instruction, 300);
+    const header = "CURRENT INVOICE JSON:\n";
+    const mid = "\n\nUSER INSTRUCTION:\n";
+    const jsonBudget = Math.max(
+      0,
+      maxUserBytes - utf8ByteLength(header) - utf8ByteLength(mid) - utf8ByteLength(inst)
+    );
+    const serialized = truncateUtf8Bytes(JSON.stringify(working), jsonBudget);
+    const userMsg = truncateUtf8Bytes(`${header}${serialized}${mid}${inst}`, maxUserBytes);
     try {
       const resp = (await options.ai.run(WORKERS_AI_MODEL as any, {
         messages: [
           { role: "system", content: sys },
           { role: "user", content: userMsg },
         ],
-        max_tokens: 1500,
+        max_tokens: maxOutputTokens,
         temperature: 0,
       })) as any;
 
@@ -304,7 +333,7 @@ export async function steerInvoice(
           : JSON.stringify(resp?.response ?? "");
       aiTokensUsed =
         Number(resp?.usage?.total_tokens) ||
-        Math.ceil((sys.length + userMsg.length + raw.length) / 4);
+        Math.ceil((utf8ByteLength(sys) + utf8ByteLength(userMsg) + utf8ByteLength(raw)) / 4);
 
       const start = raw.indexOf("{");
       const end = raw.lastIndexOf("}");
@@ -325,7 +354,9 @@ export async function steerInvoice(
         }
       }
     } catch {
+      aiCallFailed = true;
       // Fall back cleanly to recalculated current state
+    }
     }
   }
 
@@ -340,6 +371,8 @@ export async function steerInvoice(
     validation,
     appliedActions,
     usedWorkersAi,
+    aiAttempted,
+    aiCallFailed,
     aiTokensUsed,
   };
 }

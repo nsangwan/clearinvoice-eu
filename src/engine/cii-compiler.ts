@@ -1,4 +1,4 @@
-import { buyerEndpoint, specificationIds, EN16931Invoice, fmt2, fmtQty } from "./model";
+import { buyerEndpoint, specificationIds, EN16931Invoice, fmt2, fmtPrice, fmtQty } from "./model";
 import { escapeXml } from "./ubl-compiler";
 
 function toCiiDate102(isoDate: string): string {
@@ -73,8 +73,14 @@ export function compileCiiXml(invoice: EN16931Invoice): string {
     out.push(`      <ram:SpecifiedLineTradeAgreement>`);
     out.push(`        <ram:NetPriceProductTradePrice>`);
     out.push(
-      `          <ram:ChargeAmount>${fmtQty(Number(line.unitPrice.toFixed(4)))}</ram:ChargeAmount>`
+      `          <ram:ChargeAmount>${fmtQty(line.unitPrice)}</ram:ChargeAmount>`
     );
+    if (line.priceBaseQuantity !== undefined && line.priceBaseQuantity !== 1) {
+      const baseUnitAttr = line.priceBaseUnitCode?.trim()
+        ? ` unitCode="${escapeXml(line.priceBaseUnitCode.trim().toUpperCase())}"`
+        : "";
+      out.push(`          <ram:BasisQuantity${baseUnitAttr}>${fmtQty(line.priceBaseQuantity)}</ram:BasisQuantity>`);
+    }
     out.push(`        </ram:NetPriceProductTradePrice>`);
     out.push(`      </ram:SpecifiedLineTradeAgreement>`);
     out.push(`      <ram:SpecifiedLineTradeDelivery>`);
@@ -88,9 +94,11 @@ export function compileCiiXml(invoice: EN16931Invoice): string {
     out.push(`        <ram:ApplicableTradeTax>`);
     out.push(`          <ram:TypeCode>VAT</ram:TypeCode>`);
     out.push(`          <ram:CategoryCode>${escapeXml(line.taxCategory)}</ram:CategoryCode>`);
-    out.push(
-      `          <ram:RateApplicablePercent>${fmtQty(line.taxPercent)}</ram:RateApplicablePercent>`
-    );
+    if (line.taxCategory !== "O" && line.taxPercent !== undefined) {
+      out.push(
+        `          <ram:RateApplicablePercent>${fmtQty(line.taxPercent)}</ram:RateApplicablePercent>`
+      );
+    }
     out.push(`        </ram:ApplicableTradeTax>`);
     if (line.allowanceAmount && line.allowanceAmount > 0) {
       out.push(`        <ram:SpecifiedTradeAllowanceCharge>`);
@@ -267,6 +275,28 @@ export function compileCiiXml(invoice: EN16931Invoice): string {
   }
   out.push(`      </ram:BuyerTradeParty>`);
 
+  const taxRep = invoice.sellerTaxRepresentative;
+  if (taxRep && (taxRep.name?.trim() || taxRep.vatId?.trim() || taxRep.address)) {
+    out.push(`      <ram:SellerTaxRepresentativeTradeParty>`);
+    if (taxRep.name?.trim()) {
+      out.push(`        <ram:Name>${escapeXml(taxRep.name.trim())}</ram:Name>`);
+    }
+    if (taxRep.address) {
+      out.push(`        <ram:PostalTradeAddress>`);
+      if (taxRep.address.postalCode?.trim()) out.push(`          <ram:PostcodeCode>${escapeXml(taxRep.address.postalCode.trim())}</ram:PostcodeCode>`);
+      if (taxRep.address.line1?.trim()) out.push(`          <ram:LineOne>${escapeXml(taxRep.address.line1.trim())}</ram:LineOne>`);
+      if (taxRep.address.city?.trim()) out.push(`          <ram:CityName>${escapeXml(taxRep.address.city.trim())}</ram:CityName>`);
+      if (taxRep.address.countryCode?.trim()) out.push(`          <ram:CountryID>${escapeXml(taxRep.address.countryCode.trim().toUpperCase())}</ram:CountryID>`);
+      out.push(`        </ram:PostalTradeAddress>`);
+    }
+    if (taxRep.vatId?.trim()) {
+      out.push(`        <ram:SpecifiedTaxRegistration>`);
+      out.push(`          <ram:ID schemeID="VA">${escapeXml(taxRep.vatId.replace(/\s+/g, "").toUpperCase())}</ram:ID>`);
+      out.push(`        </ram:SpecifiedTaxRegistration>`);
+    }
+    out.push(`      </ram:SellerTaxRepresentativeTradeParty>`);
+  }
+
   if (invoice.orderReference?.trim()) {
     out.push(`      <ram:BuyerOrderReferencedDocument>`);
     out.push(
@@ -276,13 +306,24 @@ export function compileCiiXml(invoice: EN16931Invoice): string {
   }
   out.push(`    </ram:ApplicableHeaderTradeAgreement>`);
 
-  if (invoice.actualDeliveryDate) {
+  const deliveryDate = invoice.delivery?.actualDeliveryDate ?? invoice.actualDeliveryDate;
+  const deliverToCountry = invoice.delivery?.countryCode?.trim().toUpperCase();
+  if (deliveryDate || deliverToCountry) {
     out.push(`    <ram:ApplicableHeaderTradeDelivery>`);
-    out.push(`      <ram:ActualDeliverySupplyChainEvent>`);
-    out.push(`        <ram:OccurrenceDateTime>`);
-    out.push(`          <udt:DateTimeString format="102">${escapeXml(toCiiDate102(invoice.actualDeliveryDate))}</udt:DateTimeString>`);
-    out.push(`        </ram:OccurrenceDateTime>`);
-    out.push(`      </ram:ActualDeliverySupplyChainEvent>`);
+    if (deliverToCountry) {
+      out.push(`      <ram:ShipToTradeParty>`);
+      out.push(`        <ram:PostalTradeAddress>`);
+      out.push(`          <ram:CountryID>${escapeXml(deliverToCountry)}</ram:CountryID>`);
+      out.push(`        </ram:PostalTradeAddress>`);
+      out.push(`      </ram:ShipToTradeParty>`);
+    }
+    if (deliveryDate) {
+      out.push(`      <ram:ActualDeliverySupplyChainEvent>`);
+      out.push(`        <ram:OccurrenceDateTime>`);
+      out.push(`          <udt:DateTimeString format="102">${escapeXml(toCiiDate102(deliveryDate))}</udt:DateTimeString>`);
+      out.push(`        </ram:OccurrenceDateTime>`);
+      out.push(`      </ram:ActualDeliverySupplyChainEvent>`);
+    }
     out.push(`    </ram:ApplicableHeaderTradeDelivery>`);
   } else {
     out.push(`    <ram:ApplicableHeaderTradeDelivery/>`);
@@ -340,10 +381,24 @@ export function compileCiiXml(invoice: EN16931Invoice): string {
         )}</ram:ExemptionReasonCode>`
       );
     }
-    out.push(
-      `        <ram:RateApplicablePercent>${fmtQty(tb.taxPercent)}</ram:RateApplicablePercent>`
-    );
+    if (tb.taxCategory !== "O" && tb.taxPercent !== undefined) {
+      out.push(
+        `        <ram:RateApplicablePercent>${fmtQty(tb.taxPercent)}</ram:RateApplicablePercent>`
+      );
+    }
     out.push(`      </ram:ApplicableTradeTax>`);
+  }
+
+  // BG-14: BillingSpecifiedPeriod
+  if (invoice.delivery?.invoicingPeriod?.startDate?.trim() || invoice.delivery?.invoicingPeriod?.endDate?.trim()) {
+    out.push(`      <ram:BillingSpecifiedPeriod>`);
+    if (invoice.delivery.invoicingPeriod.startDate?.trim()) {
+      out.push(`        <ram:StartDateTime><udt:DateTimeString format="102">${escapeXml(toCiiDate102(invoice.delivery.invoicingPeriod.startDate))}</udt:DateTimeString></ram:StartDateTime>`);
+    }
+    if (invoice.delivery.invoicingPeriod.endDate?.trim()) {
+      out.push(`        <ram:EndDateTime><udt:DateTimeString format="102">${escapeXml(toCiiDate102(invoice.delivery.invoicingPeriod.endDate))}</udt:DateTimeString></ram:EndDateTime>`);
+    }
+    out.push(`      </ram:BillingSpecifiedPeriod>`);
   }
 
   // BG-20 / BG-21: Document AllowanceCharge
@@ -359,19 +414,25 @@ export function compileCiiXml(invoice: EN16931Invoice): string {
     out.push(`        <ram:CategoryTradeTax>`);
     out.push(`          <ram:TypeCode>VAT</ram:TypeCode>`);
     out.push(`          <ram:CategoryCode>${escapeXml(ac.taxCategory)}</ram:CategoryCode>`);
-    out.push(
-      `          <ram:RateApplicablePercent>${fmtQty(ac.taxPercent)}</ram:RateApplicablePercent>`
-    );
+    if (ac.taxCategory !== "O" && ac.taxPercent !== undefined) {
+      out.push(
+        `          <ram:RateApplicablePercent>${fmtQty(ac.taxPercent)}</ram:RateApplicablePercent>`
+      );
+    }
     out.push(`        </ram:CategoryTradeTax>`);
     out.push(`      </ram:SpecifiedTradeAllowanceCharge>`);
   }
 
-  // PaymentTerms + DueDate
+  // PaymentTerms + DueDate (preserve trailing newline for XRechnung #SKONTO# DE-R-018)
   if (invoice.payment?.paymentTerms?.trim() || invoice.dueDate?.trim()) {
     out.push(`      <ram:SpecifiedTradePaymentTerms>`);
     if (invoice.payment?.paymentTerms?.trim()) {
+      const rawTerms = invoice.payment.paymentTerms;
+      const serializedTerms = /#SKONTO#/i.test(rawTerms)
+        ? rawTerms.replace(/\r\n/g, "\n").replace(/^\n+/, "").replace(/\n*$/, "\n")
+        : rawTerms.trim();
       out.push(
-        `        <ram:Description>${escapeXml(invoice.payment.paymentTerms.trim())}</ram:Description>`
+        `        <ram:Description>${escapeXml(serializedTerms)}</ram:Description>`
       );
     }
     if (invoice.dueDate?.trim()) {

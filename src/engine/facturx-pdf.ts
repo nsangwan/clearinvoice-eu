@@ -1,5 +1,7 @@
+import { inflateSync } from "node:zlib";
 import fontkit from "@pdf-lib/fontkit";
 import { regular, bold, srgb } from "./fonts/assets";
+import { scanPdfAdmission } from "./text-pdf";
 import {
   AFRelationship,
   PDFArray,
@@ -13,7 +15,7 @@ import {
   decodePDFRawStream,
   rgb,
 } from "pdf-lib";
-import { EN16931Invoice, fmt2, fmtQty } from "./model";
+import { EN16931Invoice, fmt2, fmtPrice, fmtQty } from "./model";
 import { compileCiiXml } from "./cii-compiler";
 import { escapeXml } from "./ubl-compiler";
 
@@ -322,14 +324,23 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
       font: fontRegular,
       color: slate,
     });
-    page.drawText(fmt2(line.unitPrice), {
-      x: 372,
+    const priceLabel =
+      line.priceBaseQuantity !== undefined && line.priceBaseQuantity !== 1
+        ? `${fmtPrice(line.unitPrice)} / ${fmtQty(line.priceBaseQuantity)} ${line.priceBaseUnitCode || line.unitCode}`
+        : fmtPrice(line.unitPrice);
+    const priceFontSize = priceLabel.length > 14 ? 7 : 8.5;
+    page.drawText(latinSafe(priceLabel), {
+      x: 370,
       y,
-      size: 9,
+      size: priceFontSize,
       font: fontRegular,
       color: slate,
     });
-    page.drawText(`${latinSafe(line.taxCategory)} ${fmtQty(line.taxPercent)}%`, {
+    const vatLabel =
+      line.taxCategory === "O"
+        ? "O (N/A)"
+        : `${latinSafe(line.taxCategory)} ${fmtQty(line.taxPercent)}%`;
+    page.drawText(vatLabel, {
       x: 455,
       y,
       size: 8.5,
@@ -417,10 +428,11 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
   }
   drawTotalRow("Total excl. VAT (BT-109):", `${fmt2(invoice.totals.taxExclusiveAmount)} ${ccy}`);
   for (const tb of invoice.taxBreakdown) {
-    drawTotalRow(
-      `VAT ${tb.taxCategory} @ ${fmtQty(tb.taxPercent)}% on ${fmt2(tb.taxableAmount)}:`,
-      `${fmt2(tb.taxAmount)} ${ccy}`
-    );
+    const tbLabel =
+      tb.taxCategory === "O"
+        ? `VAT O (Outside scope) on ${fmt2(tb.taxableAmount)}:`
+        : `VAT ${tb.taxCategory} @ ${fmtQty(tb.taxPercent)}% on ${fmt2(tb.taxableAmount)}:`;
+    drawTotalRow(tbLabel, `${fmt2(tb.taxAmount)} ${ccy}`);
   }
   drawTotalRow("Total incl. VAT (BT-112):", `${fmt2(invoice.totals.taxInclusiveAmount)} ${ccy}`);
   if (invoice.totals.prepaidAmount) {
@@ -461,43 +473,103 @@ export async function compileFacturXPdf(invoice: EN16931Invoice): Promise<Factur
  * Extracts embedded `factur-x.xml` bytes (decoded UTF-8) AND XMP `fx:ConformanceLevel` metadata
  * from a Factur-X PDF/A-3 document for deterministic round-trip verification.
  */
+function decodePdfStreamBounded(streamObj: PDFRawStream, maxBytes: number): Uint8Array {
+  const filter = streamObj.dict.lookup(PDFName.of("Filter"));
+  if (!filter) {
+    if (streamObj.contents.length > maxBytes) {
+      throw new Error("PDF stream exceeds maximum allowed size.");
+    }
+    return streamObj.contents;
+  }
+  if (filter.toString() === "/FlateDecode") {
+    return new Uint8Array(inflateSync(streamObj.contents, { maxOutputLength: maxBytes }));
+  }
+  const decoded = decodePDFRawStream(streamObj).decode();
+  if (decoded.length > maxBytes) {
+    throw new Error("Decoded PDF stream exceeds maximum allowed size.");
+  }
+  return decoded;
+}
+
 export async function extractFacturXFromPdf(pdfBytes: Uint8Array): Promise<{
   fileName: string;
   xml: string;
   xmpMetadata: string;
   conformanceLevel: string | null;
 }> {
+  const admission = scanPdfAdmission(pdfBytes);
+  if (!admission.ok) {
+    throw new Error(admission.message);
+  }
   return readEmbeddedInvoice(await PDFDocument.load(pdfBytes, { updateMetadata: false }));
 }
 
-export function readEmbeddedInvoice(pdfDoc: PDFDocument) {
+const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_METADATA_BYTES = 512 * 1024; // 512 KiB
 
-  // 1. Read uncompressed XMP Metadata stream from Catalog
+function collectEmbeddedFileSpecs(
+  pdfDoc: PDFDocument,
+  node: PDFDict,
+  out: PDFDict[],
+  visited: Set<unknown>,
+  depth = 0
+): void {
+  if (depth > 16 || visited.has(node) || out.length >= 32) return;
+  visited.add(node);
+  const namesArr = node.lookupMaybe(PDFName.of("Names"), PDFArray);
+  if (namesArr) {
+    for (let i = 0; i + 1 < namesArr.size(); i += 2) {
+      const fileSpec = pdfDoc.context.lookupMaybe(namesArr.get(i + 1), PDFDict);
+      if (fileSpec) out.push(fileSpec);
+    }
+  }
+  const kidsArr = node.lookupMaybe(PDFName.of("Kids"), PDFArray);
+  if (kidsArr) {
+    for (let i = 0; i < kidsArr.size(); i++) {
+      const kid = pdfDoc.context.lookupMaybe(kidsArr.get(i), PDFDict);
+      if (kid) collectEmbeddedFileSpecs(pdfDoc, kid, out, visited, depth + 1);
+    }
+  }
+}
+
+export function readEmbeddedInvoice(pdfDoc: PDFDocument) {
+  // 1. Read uncompressed XMP Metadata stream from Catalog (bounded)
   let xmpMetadata = "";
   const metaObj = pdfDoc.catalog.lookup(PDFName.of("Metadata"));
   if (metaObj instanceof PDFRawStream) {
-    const raw = metaObj.dict.get(PDFName.of("Filter"))
-      ? decodePDFRawStream(metaObj).decode()
-      : metaObj.getContents();
+    if (metaObj.contents.length > MAX_METADATA_BYTES) {
+      throw new Error("PDF XMP metadata exceeds maximum allowed size.");
+    }
+    const raw = decodePdfStreamBounded(metaObj, MAX_METADATA_BYTES);
     xmpMetadata = new TextDecoder("utf-8").decode(raw);
   }
   const confMatch = /<fx:ConformanceLevel>([^<]+)<\/fx:ConformanceLevel>/.exec(xmpMetadata);
   const conformanceLevel = confMatch ? confMatch[1].trim() : null;
 
-  // 2. Locate EmbeddedFiles -> Names -> Filespec ('factur-x.xml') -> EF -> F stream
+  // 2. Locate Filespecs via Catalog /AF AND EmbeddedFiles name tree (including /Kids with cycle guard)
+  const fileSpecs: PDFDict[] = [];
+  const visited = new Set<unknown>();
+  const afArr = pdfDoc.catalog.lookupMaybe(PDFName.of("AF"), PDFArray);
+  if (afArr) {
+    for (let i = 0; i < afArr.size(); i++) {
+      const fs = pdfDoc.context.lookupMaybe(afArr.get(i), PDFDict);
+      if (fs) fileSpecs.push(fs);
+    }
+  }
   const namesDict = pdfDoc.catalog.lookupMaybe(PDFName.of("Names"), PDFDict);
   const efTree = namesDict?.lookupMaybe(PDFName.of("EmbeddedFiles"), PDFDict);
-  const namesArr = efTree?.lookupMaybe(PDFName.of("Names"), PDFArray);
-  if (!namesArr || namesArr.size() < 2) {
+  if (efTree) {
+    collectEmbeddedFileSpecs(pdfDoc, efTree, fileSpecs, visited);
+  }
+  if (fileSpecs.length === 0) {
     throw new Error("No EmbeddedFiles dictionary found in PDF catalog.");
   }
 
   let matchedFileName = "";
   let xml = "";
+  const PREFERRED_NAMES = new Set(["factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml"]);
 
-  for (let i = 0; i < namesArr.size(); i += 2) {
-    const fileSpec = pdfDoc.context.lookupMaybe(namesArr.get(i + 1), PDFDict);
-    if (!fileSpec) continue;
+  for (const fileSpec of fileSpecs) {
     const ufObj = fileSpec.get(PDFName.of("UF")) ?? fileSpec.get(PDFName.of("F"));
     let nameStr = "";
     if (ufObj instanceof PDFHexString || ufObj instanceof PDFString) {
@@ -506,9 +578,18 @@ export function readEmbeddedInvoice(pdfDoc: PDFDocument) {
     const efDict = fileSpec.lookupMaybe(PDFName.of("EF"), PDFDict);
     const streamObj = efDict?.lookup(PDFName.of("F"));
     if (!(streamObj instanceof PDFRawStream)) continue;
-    const decodedBytes = decodePDFRawStream(streamObj).decode();
+    if (streamObj.contents.length > MAX_ATTACHMENT_BYTES) {
+      throw new Error("Embedded PDF attachment exceeds 2 MB limit.");
+    }
+    const decodedBytes = decodePdfStreamBounded(streamObj, MAX_ATTACHMENT_BYTES);
     const content = new TextDecoder("utf-8").decode(decodedBytes);
-    if (nameStr === "factur-x.xml" || !xml) {
+    const lowerName = nameStr.trim().toLowerCase();
+    if (PREFERRED_NAMES.has(lowerName)) {
+      matchedFileName = nameStr;
+      xml = content;
+      break;
+    }
+    if (!xml && /\.xml$/i.test(lowerName)) {
       matchedFileName = nameStr;
       xml = content;
     }

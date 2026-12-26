@@ -9,12 +9,18 @@ import {
   compileCiiXml,
   compileFacturXPdf,
   compileUblXml,
+  computeInvoiceStatus,
   explainSchematronError,
   validateInvoice,
   validateXmlRoundTrip,
 } from "../engine";
+import {
+  executeControlledCompile,
+  resolveCompatibleFormats,
+  type CompileFormat,
+} from "../engine/compile-service";
 import { GENERIC_JSON_EXAMPLE, mapMessyInputToEn16931 } from "../ai";
-import { QuotaCheckResult } from "../billing/ledger-do";
+import type { BillingLedgerDO, QuotaCheckResult } from "../billing/ledger-do";
 import { OPS_APP, OpsEventPayload } from "../opsTelemetry";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
@@ -28,10 +34,11 @@ const sampleProperty = {
 const mapCompileExample = {
   isSample: true,
   profile: "FACTUR-X" as const,
-  outputFormat: "ubl" as const,
+  outputFormat: "cii" as const,
   input: {
     invoice_number: "INV-2026-001",
     issue_date: "2026-01-15",
+    due_date: "2026-02-14",
     currency: "EUR",
     seller: { name: "Example SAS", vatId: "FR40303265045", address: { countryCode: "FR" } },
     buyer: { name: "Demo SAS", address: { countryCode: "FR" } },
@@ -207,6 +214,10 @@ export function handleMcpGetDiscovery(origin: string, env?: Env): Response {
 
 export interface McpDeps {
   env: Env;
+  workspaceId?: string;
+  rawApiKey?: string;
+  ledgerStub?: DurableObjectStub<BillingLedgerDO>;
+  isSampleExport?: (invoice: import("../engine").EN16931Invoice) => Promise<boolean>;
   meterOperation: (operation: string, units: number) => Promise<QuotaCheckResult>;
   recordAiTokens: (tokens: number) => Promise<void>;
   onRun?: (args: Record<string, unknown>, output: Record<string, unknown>) => void;
@@ -575,8 +586,9 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         return invalidParams("Expected 'input' to be an object or non-empty string.");
       }
 
-      const profile: InvoiceProfile = (args.profile as InvoiceProfile) ?? "FACTUR-X";
       const outputFormat: string = args.outputFormat ?? "all";
+      const profile: InvoiceProfile =
+        (args.profile as InvoiceProfile) ?? (outputFormat === "ubl" ? "EN16931" : "FACTUR-X");
 
       // Resolve vendor, CSV, text and XML identities locally before billing or AI extraction.
       let mapped;
@@ -613,11 +625,38 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
 
       reportToolRun();
       if (check.allowAi && deps.env.AI && (!mapped.validation.valid || mapped.sourceKind === "plain-text")) {
-        mapped = await mapMessyInputToEn16931(rawInput, { profile, ai: deps.env.AI, allowAi: true });
-      }
-
-      if (mapped.aiTokensUsed > 0) {
-        await deps.recordAiTokens(mapped.aiTokensUsed);
+        let aiResvId: string | null = null;
+        let canUseAi = true;
+        if (deps.ledgerStub && deps.workspaceId) {
+          const reqId = `air_mcp_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+          const resv = await deps.ledgerStub.reserveAiTokens({
+            workspaceId: deps.workspaceId,
+            reservationId: reqId,
+            maxTokens: 8192,
+            ttlMs: 300_000,
+          });
+          if (resv.ok) aiResvId = resv.reservationId;
+          else canUseAi = false;
+        }
+        if (canUseAi) {
+          try {
+            mapped = await mapMessyInputToEn16931(rawInput, { profile, ai: deps.env.AI, allowAi: true });
+          } finally {
+            if (aiResvId && deps.ledgerStub && deps.workspaceId) {
+              const attempted = Boolean(mapped.aiAttempted);
+              const tokens = mapped.aiTokensUsed ?? 0;
+              const hasUnknownUsage = Boolean(mapped.aiCallFailed);
+              await deps.ledgerStub.reconcileAiTokens({
+                workspaceId: deps.workspaceId,
+                reservationId: aiResvId,
+                actualTokens: hasUnknownUsage ? undefined : tokens,
+                releaseFull: !attempted,
+              });
+            } else if (mapped.aiTokensUsed > 0) {
+              await deps.recordAiTokens(mapped.aiTokensUsed);
+            }
+          }
+        }
       }
 
       if (!isSample && !mapped.validation.valid && mapped.validation.errors.length > 0) {
@@ -632,22 +671,70 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
         });
       }
 
-      const artifacts: Record<string, string> = {};
-      if (outputFormat === "ubl" || outputFormat === "all") {
-        artifacts.ublXml = compileUblXml(mapped.invoice);
-      }
-      if (outputFormat === "cii" || outputFormat === "all") {
-        artifacts.ciiXml = compileCiiXml(mapped.invoice);
-      }
-      if (outputFormat === "facturx-pdf" || outputFormat === "all") {
-        const pdf = await compileFacturXPdf(mapped.invoice);
-        artifacts.facturXPdfBase64 = uint8ToBase64(pdf.pdfBytes);
-        artifacts.facturXPdfFileName = pdf.fileName;
+      // Enforce shared profile/format compatibility matrix & review gating across MCP and REST!
+      if (resolveCompatibleFormats(profile, outputFormat as CompileFormat).length === 0) {
+        const supported = resolveCompatibleFormats(profile, "all").join(", ");
+        return invalidParams(
+          `Format '${outputFormat}' is not valid for profile '${profile}'. Supported format(s) for ${profile}: ${supported}.`
+        );
       }
 
-      check = await deps.meterOperation("mcp:map_and_compile_einvoice", 1);
-      if (!check.allowed) return quotaExhaustedResponse(rpcId, check, deps.env);
-      if (mapped.validation.valid === true && !isSample) funnel("own_data_success");
+      const invStatus = computeInvoiceStatus(mapped.validation, mapped.invoice.reviewItems ?? mapped.validation.reviewItems);
+      const artifacts: Record<string, string> = {};
+      let receiptId: string | undefined;
+      let exportedArtifacts: unknown[] | undefined;
+
+      // Only compile & charge export credit when invoice passes ALL rules with zero unresolved review items!
+      if (invStatus === "INTERNAL_CHECKS_PASSED") {
+        const mcpIdempotencyKey =
+          request.headers.get("Idempotency-Key")?.trim() ||
+          (typeof args.idempotencyKey === "string" && args.idempotencyKey.trim() ? args.idempotencyKey.trim() : undefined);
+        const sampleExempt = isSample && deps.isSampleExport ? await deps.isSampleExport(mapped.invoice) : false;
+        if (deps.ledgerStub && deps.workspaceId) {
+          const controlled = await executeControlledCompile({
+            invoice: mapped.invoice,
+            profile,
+            format: outputFormat as CompileFormat,
+            allowInvalidDraft: false,
+            sampleExempt,
+            operation: "mcp:map_and_compile_einvoice",
+            workspaceId: deps.workspaceId,
+            rawApiKey: deps.rawApiKey,
+            idempotencyKey: mcpIdempotencyKey,
+            ledgerStub: deps.ledgerStub,
+          });
+          if (!controlled.ok) {
+            if (controlled.status === 402 && controlled.snapshot) {
+              return quotaExhaustedResponse(rpcId, { ...check, allowed: false, snapshot: controlled.snapshot }, deps.env);
+            }
+            return invalidParams(controlled.message);
+          }
+          check = { ...check, snapshot: controlled.snapshot };
+          if (controlled.ublXml) artifacts.ublXml = controlled.ublXml;
+          if (controlled.ciiXml) artifacts.ciiXml = controlled.ciiXml;
+          if (controlled.pdfBytes && controlled.pdfFileName) {
+            artifacts.facturXPdfBase64 = uint8ToBase64(controlled.pdfBytes);
+            artifacts.facturXPdfFileName = controlled.pdfFileName;
+          }
+          receiptId = controlled.receiptId;
+          exportedArtifacts = controlled.artifacts;
+        } else {
+          // Mocked unit-test fallback: reserve/meter BEFORE compiling artifacts
+          check = await deps.meterOperation("mcp:map_and_compile_einvoice", 1);
+          if (!check.allowed) return quotaExhaustedResponse(rpcId, check, deps.env);
+          const compatible = resolveCompatibleFormats(profile, outputFormat as CompileFormat);
+          for (const fmt of compatible) {
+            if (fmt === "ubl") artifacts.ublXml = compileUblXml(mapped.invoice);
+            if (fmt === "cii") artifacts.ciiXml = compileCiiXml(mapped.invoice);
+            if (fmt === "facturx-pdf") {
+              const pdf = await compileFacturXPdf(mapped.invoice);
+              artifacts.facturXPdfBase64 = uint8ToBase64(pdf.pdfBytes);
+              artifacts.facturXPdfFileName = pdf.fileName;
+            }
+          }
+        }
+      }
+      if (invStatus === "INTERNAL_CHECKS_PASSED" && !isSample) funnel("own_data_success");
       const out = {
         ...(!mapped.validation.valid && {
           repairHint: repairHint(
@@ -657,6 +744,8 @@ export async function handleMcpPostJsonRpc(request: Request, deps: McpDeps): Pro
             mapCompileExample.input
           ),
         }),
+        ...(receiptId ? { receiptId } : {}),
+        ...(exportedArtifacts ? { exportedArtifacts } : {}),
         sourceKind: mapped.sourceKind,
         turnsExecuted: mapped.turnsExecuted,
         verificationTurns: mapped.verificationTurns,

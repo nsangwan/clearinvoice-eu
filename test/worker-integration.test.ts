@@ -465,7 +465,7 @@ describe("Cloudflare Worker HTTP Routes, Durable Object Billing Ledger, Webhooks
           name: "map_and_compile_einvoice",
           arguments: {
             input: SAMPLE_STRIPE_INVOICE_JSON,
-            profile: "FACTUR-X",
+            profile: "EN16931",
             outputFormat: "ubl",
           },
         },
@@ -1037,7 +1037,8 @@ describe("Implementation sales and funnel integrity", () => {
   it("reserves invalid drafts for XML preview and unlocks downloads only for validated invoices", async () => {
     const html = await (await exports.default.fetch(origin + "/")).text();
     expect(html.match(/<button [^>]*id="dl-[^"]+"[^>]* disabled>/g)).toHaveLength(3);
-    expect(html).toContain("setDownloadsEnabled(rep.valid === true)");
+    expect(html).toContain('const readyForExport = rep.valid === true && rep.status !== "REVIEW_REQUIRED"');
+    expect(html).toContain("setDownloadsEnabled(readyForExport, rep.profile)");
     expect(html).toMatch(/function invalidateResult\([^)]*\) \{[^}]*setDownloadsEnabled\(false\)/);
     for (const handler of ["markEdited", "markSourceChanged"]) {
       expect(html).toMatch(new RegExp("function " + handler + "[^}]*invalidateResult"));

@@ -1,4 +1,4 @@
-import { buyerEndpoint, specificationIds, EN16931Invoice, fmt2, fmtQty } from "./model";
+import { buyerEndpoint, specificationIds, EN16931Invoice, fmt2, fmtPrice, fmtQty } from "./model";
 
 export function escapeXml(value: string | number | undefined | null): string {
   if (value === undefined || value === null) return "";
@@ -53,6 +53,18 @@ export function compileUblXml(invoice: EN16931Invoice): string {
 
   if (invoice.buyerReference?.trim()) {
     out.push(`  <cbc:BuyerReference>${escapeXml(invoice.buyerReference.trim())}</cbc:BuyerReference>`);
+  }
+
+  // BG-14: InvoicePeriod
+  if (invoice.delivery?.invoicingPeriod?.startDate?.trim() || invoice.delivery?.invoicingPeriod?.endDate?.trim()) {
+    out.push(`  <cac:InvoicePeriod>`);
+    if (invoice.delivery.invoicingPeriod.startDate?.trim()) {
+      out.push(`    <cbc:StartDate>${escapeXml(invoice.delivery.invoicingPeriod.startDate.trim())}</cbc:StartDate>`);
+    }
+    if (invoice.delivery.invoicingPeriod.endDate?.trim()) {
+      out.push(`    <cbc:EndDate>${escapeXml(invoice.delivery.invoicingPeriod.endDate.trim())}</cbc:EndDate>`);
+    }
+    out.push(`  </cac:InvoicePeriod>`);
   }
 
   if (invoice.orderReference?.trim()) {
@@ -248,9 +260,48 @@ export function compileUblXml(invoice: EN16931Invoice): string {
   out.push(`    </cac:Party>`);
   out.push(`  </cac:AccountingCustomerParty>`);
 
-  if (invoice.actualDeliveryDate) {
+  // BG-11: TaxRepresentativeParty
+  const taxRep = invoice.sellerTaxRepresentative;
+  if (taxRep && (taxRep.name?.trim() || taxRep.vatId?.trim() || taxRep.address)) {
+    out.push(`  <cac:TaxRepresentativeParty>`);
+    if (taxRep.name?.trim()) {
+      out.push(`    <cac:PartyName>`);
+      out.push(`      <cbc:Name>${escapeXml(taxRep.name.trim())}</cbc:Name>`);
+      out.push(`    </cac:PartyName>`);
+    }
+    if (taxRep.address) {
+      out.push(`    <cac:PostalAddress>`);
+      if (taxRep.address.line1?.trim()) out.push(`      <cbc:StreetName>${escapeXml(taxRep.address.line1.trim())}</cbc:StreetName>`);
+      if (taxRep.address.city?.trim()) out.push(`      <cbc:CityName>${escapeXml(taxRep.address.city.trim())}</cbc:CityName>`);
+      if (taxRep.address.postalCode?.trim()) out.push(`      <cbc:PostalZone>${escapeXml(taxRep.address.postalCode.trim())}</cbc:PostalZone>`);
+      if (taxRep.address.countryCode?.trim()) {
+        out.push(`      <cac:Country><cbc:IdentificationCode>${escapeXml(taxRep.address.countryCode.trim().toUpperCase())}</cbc:IdentificationCode></cac:Country>`);
+      }
+      out.push(`    </cac:PostalAddress>`);
+    }
+    if (taxRep.vatId?.trim()) {
+      out.push(`    <cac:PartyTaxScheme>`);
+      out.push(`      <cbc:CompanyID>${escapeXml(taxRep.vatId.replace(/\s+/g, "").toUpperCase())}</cbc:CompanyID>`);
+      out.push(`      <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>`);
+      out.push(`    </cac:PartyTaxScheme>`);
+    }
+    out.push(`  </cac:TaxRepresentativeParty>`);
+  }
+
+  const deliveryDate = invoice.delivery?.actualDeliveryDate ?? invoice.actualDeliveryDate;
+  const deliverToCountry = invoice.delivery?.countryCode?.trim().toUpperCase();
+  if (deliveryDate || deliverToCountry) {
     out.push(`  <cac:Delivery>`);
-    out.push(`    <cbc:ActualDeliveryDate>${escapeXml(invoice.actualDeliveryDate)}</cbc:ActualDeliveryDate>`);
+    if (deliveryDate) {
+      out.push(`    <cbc:ActualDeliveryDate>${escapeXml(deliveryDate)}</cbc:ActualDeliveryDate>`);
+    }
+    if (deliverToCountry) {
+      out.push(`    <cac:DeliveryLocation>`);
+      out.push(`      <cac:Address>`);
+      out.push(`        <cac:Country><cbc:IdentificationCode>${escapeXml(deliverToCountry)}</cbc:IdentificationCode></cac:Country>`);
+      out.push(`      </cac:Address>`);
+      out.push(`    </cac:DeliveryLocation>`);
+    }
     out.push(`  </cac:Delivery>`);
   }
 
@@ -284,10 +335,14 @@ export function compileUblXml(invoice: EN16931Invoice): string {
     out.push(`  </cac:PaymentMeans>`);
   }
 
-  // BT-20: PaymentTerms
+  // BT-20: PaymentTerms (preserve trailing newline for XRechnung #SKONTO# DE-R-018)
   if (invoice.payment?.paymentTerms?.trim()) {
+    const rawTerms = invoice.payment.paymentTerms;
+    const serializedTerms = /#SKONTO#/i.test(rawTerms)
+      ? rawTerms.replace(/\r\n/g, "\n").replace(/^\n+/, "").replace(/\n*$/, "\n")
+      : rawTerms.trim();
     out.push(`  <cac:PaymentTerms>`);
-    out.push(`    <cbc:Note>${escapeXml(invoice.payment.paymentTerms.trim())}</cbc:Note>`);
+    out.push(`    <cbc:Note>${escapeXml(serializedTerms)}</cbc:Note>`);
     out.push(`  </cac:PaymentTerms>`);
   }
 
@@ -303,7 +358,9 @@ export function compileUblXml(invoice: EN16931Invoice): string {
     out.push(`    <cbc:Amount currencyID="${ccy}">${fmt2(ac.amount)}</cbc:Amount>`);
     out.push(`    <cac:TaxCategory>`);
     out.push(`      <cbc:ID>${escapeXml(ac.taxCategory)}</cbc:ID>`);
-    out.push(`      <cbc:Percent>${fmtQty(ac.taxPercent)}</cbc:Percent>`);
+    if (ac.taxCategory !== "O" && ac.taxPercent !== undefined) {
+      out.push(`      <cbc:Percent>${fmtQty(ac.taxPercent)}</cbc:Percent>`);
+    }
     out.push(`      <cac:TaxScheme>`);
     out.push(`        <cbc:ID>VAT</cbc:ID>`);
     out.push(`      </cac:TaxScheme>`);
@@ -322,9 +379,11 @@ export function compileUblXml(invoice: EN16931Invoice): string {
       `      <cbc:TaxableAmount currencyID="${ccy}">${fmt2(tb.taxableAmount)}</cbc:TaxableAmount>`
     );
     out.push(`      <cbc:TaxAmount currencyID="${ccy}">${fmt2(tb.taxAmount)}</cbc:TaxAmount>`);
-    out.push(`      <cac:TaxCategory>`);
-    out.push(`        <cbc:ID>${escapeXml(tb.taxCategory)}</cbc:ID>`);
-    out.push(`        <cbc:Percent>${fmtQty(tb.taxPercent)}</cbc:Percent>`);
+      out.push(`      <cac:TaxCategory>`);
+      out.push(`        <cbc:ID>${escapeXml(tb.taxCategory)}</cbc:ID>`);
+      if (tb.taxCategory !== "O" && tb.taxPercent !== undefined) {
+        out.push(`        <cbc:Percent>${fmtQty(tb.taxPercent)}</cbc:Percent>`);
+      }
     if (tb.exemptionReasonCode?.trim()) {
       out.push(
         `        <cbc:TaxExemptionReasonCode>${escapeXml(
@@ -434,7 +493,9 @@ export function compileUblXml(invoice: EN16931Invoice): string {
     }
     out.push(`      <cac:ClassifiedTaxCategory>`);
     out.push(`        <cbc:ID>${escapeXml(line.taxCategory)}</cbc:ID>`);
-    out.push(`        <cbc:Percent>${fmtQty(line.taxPercent)}</cbc:Percent>`);
+    if (line.taxCategory !== "O" && line.taxPercent !== undefined) {
+      out.push(`        <cbc:Percent>${fmtQty(line.taxPercent)}</cbc:Percent>`);
+    }
     out.push(`        <cac:TaxScheme>`);
     out.push(`          <cbc:ID>VAT</cbc:ID>`);
     out.push(`        </cac:TaxScheme>`);
@@ -442,10 +503,14 @@ export function compileUblXml(invoice: EN16931Invoice): string {
     out.push(`    </cac:Item>`);
     out.push(`    <cac:Price>`);
     out.push(
-      `      <cbc:PriceAmount currencyID="${ccy}">${fmtQty(
-        Number(line.unitPrice.toFixed(4))
-      )}</cbc:PriceAmount>`
+      `      <cbc:PriceAmount currencyID="${ccy}">${fmtQty(line.unitPrice)}</cbc:PriceAmount>`
     );
+    if (line.priceBaseQuantity !== undefined && line.priceBaseQuantity !== 1) {
+      const baseUnitAttr = line.priceBaseUnitCode?.trim()
+        ? ` unitCode="${escapeXml(line.priceBaseUnitCode.trim().toUpperCase())}"`
+        : "";
+      out.push(`      <cbc:BaseQuantity${baseUnitAttr}>${fmtQty(line.priceBaseQuantity)}</cbc:BaseQuantity>`);
+    }
     out.push(`    </cac:Price>`);
     out.push(`  </${lineTag}>`);
   }

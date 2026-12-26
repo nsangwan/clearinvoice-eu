@@ -1,14 +1,21 @@
 import {
   buyerEndpoint,
+  computeInvoiceStatus,
+  computeLineNetCentsExact,
+  fromCents,
+  parseExactDecimal,
   specificationIds,
+  toCents,
   EN16931Invoice,
   InvoiceProfile,
+  ReviewItem,
   TaxCategoryCode,
   ValidationIssue,
   ValidationReport,
   fmt2,
   round2,
 } from "./model";
+import { computeVatCentsExact } from "./decimal";
 import {
   ELECTRONIC_ADDRESS_SCHEMES,
   ISO_3166_COUNTRIES,
@@ -40,6 +47,7 @@ export function validateInvoice(
   const profile: InvoiceProfile = options?.profile ?? invoice.profile ?? "EN16931";
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
+  const reviewItems: ReviewItem[] = [...(invoice.reviewItems ?? [])];
   const passedSet = new Set<string>();
   const failedSet = new Set<string>();
 
@@ -294,6 +302,109 @@ export function validateInvoice(
     });
   }
 
+  // Source-level XML diagnostics preserved before normalization
+  if (invoice.sourceDiagnostics?.namespaceError) {
+    recordError({
+      ruleId: "XML-NAMESPACE",
+      btCode: "BT-24",
+      fieldPath: "sourceDiagnostics.namespaceError",
+      message: invoice.sourceDiagnostics.namespaceError,
+      fixSuggestion: "Submit a valid OASIS UBL 2.1 Invoice/CreditNote or UN/CEFACT CII D16B document.",
+    });
+  }
+  if (invoice.sourceDiagnostics?.currencyMismatch) {
+    recordError({
+      ruleId: "BR-CO-14",
+      btCode: "BT-110",
+      fieldPath: "totals.taxTotalAmount",
+      message: invoice.sourceDiagnostics.currencyMismatch,
+      fixSuggestion: "Ensure TaxTotal currencyID matches DocumentCurrencyCode (BT-5).",
+    });
+  }
+  if (invoice.sourceDiagnostics?.emptyElements && invoice.sourceDiagnostics.emptyElements.length > 0) {
+    recordError({
+      ruleId: "PEPPOL-EN16931-R008",
+      btCode: "XML",
+      fieldPath: "sourceDiagnostics.emptyElements",
+      actualValue: invoice.sourceDiagnostics.emptyElements.slice(0, 5).join(", "),
+      message: `Document MUST not contain empty or whitespace-only elements (PEPPOL-EN16931-R008): ${invoice.sourceDiagnostics.emptyElements.slice(0, 5).join(", ")}.`,
+      fixSuggestion: "Remove empty or whitespace-only XML tags before submitting to Peppol or KoSIT.",
+    });
+  }
+  if (invoice.sourceDiagnostics?.negativeLineAdjustments && invoice.sourceDiagnostics.negativeLineAdjustments.length > 0) {
+    for (const neg of invoice.sourceDiagnostics.negativeLineAdjustments) {
+      recordError({
+        ruleId: neg.ruleId,
+        btCode: neg.btCode,
+        fieldPath: neg.fieldPath,
+        actualValue: neg.amount,
+        message: neg.message,
+        fixSuggestion: `Ensure every individual XML line ${neg.ruleId === "BR-41" ? "allowance (BT-136)" : "charge (BT-141)"} is >= 0.`,
+      });
+    }
+  }
+
+  // BG-11: Seller tax representative (conditional mandatory BR-18, BR-19, BR-20, BR-56 whenever BG-11 is present, even if empty)
+  const taxRep = invoice.sellerTaxRepresentative;
+  if (taxRep !== undefined) {
+    if (taxRep.name?.trim()) {
+      recordPass("BR-18");
+    } else {
+      recordError({
+        ruleId: "BR-18",
+        btCode: "BT-62",
+        fieldPath: "sellerTaxRepresentative.name",
+        message: "When Seller tax representative party (BG-11) is present, Seller tax representative name (BT-62) shall be provided.",
+        fixSuggestion: "Provide sellerTaxRepresentative.name.",
+      });
+    }
+    if (taxRep.address) {
+      recordPass("BR-19");
+      const repCC = (taxRep.address.countryCode ?? "").trim().toUpperCase();
+      if (ISO_3166_COUNTRIES.has(repCC)) {
+        recordPass("BR-20");
+      } else {
+        recordError({
+          ruleId: "BR-20",
+          btCode: "BT-69",
+          fieldPath: "sellerTaxRepresentative.address.countryCode",
+          actualValue: taxRep.address.countryCode ?? "",
+          message: "Seller tax representative postal address (BG-12) shall have a valid ISO 3166-1 alpha-2 country code (BT-69).",
+          fixSuggestion: "Set sellerTaxRepresentative.address.countryCode to a 2-letter ISO code.",
+        });
+      }
+    } else {
+      recordError({
+        ruleId: "BR-19",
+        btCode: "BG-12",
+        fieldPath: "sellerTaxRepresentative.address",
+        message: "When Seller tax representative party (BG-11) is present, Seller tax representative postal address (BG-12) shall be provided.",
+        fixSuggestion: "Provide sellerTaxRepresentative.address including countryCode.",
+      });
+    }
+    if (taxRep.vatId?.trim()) {
+      recordPass("BR-56");
+      if (!isValidVatIdFormat(taxRep.vatId)) {
+        recordError({
+          ruleId: "BR-CO-09",
+          btCode: "BT-63",
+          fieldPath: "sellerTaxRepresentative.vatId",
+          actualValue: taxRep.vatId,
+          message: "Seller tax representative VAT identifier (BT-63) must have a valid ISO-2 country prefix.",
+          fixSuggestion: "Provide a valid EU VAT identifier in sellerTaxRepresentative.vatId.",
+        });
+      }
+    } else {
+      recordError({
+        ruleId: "BR-56",
+        btCode: "BT-63",
+        fieldPath: "sellerTaxRepresentative.vatId",
+        message: "Each Seller tax representative party (BG-11) shall have a Seller tax representative VAT identifier (BT-63).",
+        fixSuggestion: "Provide sellerTaxRepresentative.vatId.",
+      });
+    }
+  }
+
   // Seller VAT / legal ID rules: BR-CO-09 & BR-CO-26
   const hasSellerId = Boolean(
     invoice.seller?.vatId?.trim() ||
@@ -417,22 +528,138 @@ export function validateInvoice(
       });
     }
 
-    const expectedLineNet = round2(
-      (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0) -
-        round2(Number(line.allowanceAmount) || 0) +
-        round2(Number(line.chargeAmount) || 0)
-    );
-    const actualLineNet = round2(Number(line.lineNetAmount));
-    if (!Number.isFinite(line.lineNetAmount) || Math.abs(actualLineNet - expectedLineNet) > 0.0001) {
+    // BT-149 / BT-150: Price Base Quantity (PEPPOL-EN16931-R121 & R130)
+    if (line.priceBaseQuantity !== undefined) {
+      if (!Number.isFinite(line.priceBaseQuantity) || line.priceBaseQuantity <= 0) {
+        recordError({
+          ruleId: "PEPPOL-EN16931-R121",
+          btCode: "BT-149",
+          fieldPath: `${pathPrefix}.priceBaseQuantity`,
+          actualValue: line.priceBaseQuantity,
+          message: `Price base quantity (BT-149) on line '${lineId || idx + 1}' must be greater than zero.`,
+          fixSuggestion: `Set ${pathPrefix}.priceBaseQuantity to a positive number (or omit for 1).`,
+        });
+      } else {
+        recordPass("PEPPOL-EN16931-R121");
+      }
+    }
+    if (line.priceBaseUnitCode?.trim()) {
+      const baseUnit = line.priceBaseUnitCode.trim().toUpperCase();
+      if (unit && baseUnit !== unit) {
+        recordError({
+          ruleId: "PEPPOL-EN16931-R130",
+          btCode: "BT-150",
+          fieldPath: `${pathPrefix}.priceBaseUnitCode`,
+          actualValue: line.priceBaseUnitCode,
+          expectedValue: unit,
+          message: `Price base quantity unit code (BT-150: '${baseUnit}') must match invoiced quantity unit code (BT-130: '${unit}').`,
+          fixSuggestion: `Set ${pathPrefix}.priceBaseUnitCode to '${unit}'.`,
+        });
+      } else {
+        recordPass("PEPPOL-EN16931-R130");
+      }
+    }
+
+    if (line.allowanceAmount !== undefined && (!Number.isFinite(line.allowanceAmount) || line.allowanceAmount < 0)) {
+      recordError({
+        ruleId: "BR-41",
+        btCode: "BT-136",
+        fieldPath: `${pathPrefix}.allowanceAmount`,
+        actualValue: line.allowanceAmount,
+        message: `Line allowance amount (BT-136) on line '${lineId || idx + 1}' shall NOT be negative.`,
+        fixSuggestion: `Set ${pathPrefix}.allowanceAmount >= 0 (use chargeAmount for positive surcharges).`,
+      });
+    }
+    if (line.chargeAmount !== undefined && (!Number.isFinite(line.chargeAmount) || line.chargeAmount < 0)) {
+      recordError({
+        ruleId: "BR-42",
+        btCode: "BT-141",
+        fieldPath: `${pathPrefix}.chargeAmount`,
+        actualValue: line.chargeAmount,
+        message: `Line charge amount (BT-141) on line '${lineId || idx + 1}' shall NOT be negative.`,
+        fixSuggestion: `Set ${pathPrefix}.chargeAmount >= 0 (use allowanceAmount for discounts).`,
+      });
+    }
+
+    // Precision check on quantity, unitPrice, priceBaseQuantity, and taxPercent
+    for (const [field, val] of [
+      ["quantity", line.quantity],
+      ["unitPrice", line.unitPrice],
+      ...(line.priceBaseQuantity !== undefined ? [["priceBaseQuantity", line.priceBaseQuantity] as const] : []),
+      ...(line.taxPercent !== undefined ? [["taxPercent", line.taxPercent] as const] : []),
+    ] as const) {
+      if (val === undefined || !Number.isFinite(val)) continue;
+      const prec = parseExactDecimal(val);
+      if (!prec.ok) {
+        reviewItems.push({
+          code: "PRECISION_EXCEEDED",
+          fieldPath: `${pathPrefix}.${field}`,
+          message: prec.reason,
+        });
+      }
+    }
+
+    // BR-24 (presence of BT-131) vs PEPPOL-EN16931-R120 / CI-LINE-MATH (exact rational arithmetic)
+    if (!Number.isFinite(line.lineNetAmount)) {
       allLineNetsOk = false;
       recordError({
         ruleId: "BR-24",
         btCode: "BT-131",
         fieldPath: `${pathPrefix}.lineNetAmount`,
-        expectedValue: expectedLineNet,
-        actualValue: line.lineNetAmount,
-        message: `Line '${lineId || idx + 1}' net amount (BT-131) is ${fmt2(Number(line.lineNetAmount) || 0)}, but quantity (${line.quantity}) × unitPrice (${line.unitPrice}) − allowance + charge equals ${fmt2(expectedLineNet)}.`,
-        fixSuggestion: `Update ${pathPrefix}.lineNetAmount to ${fmt2(expectedLineNet)}.`,
+        message: `Each Invoice line shall have an Invoice line net amount (BT-131); line '${lineId || idx + 1}' is missing.`,
+        fixSuggestion: `Provide ${pathPrefix}.lineNetAmount.`,
+      });
+    } else {
+      const exactLine = computeLineNetCentsExact({
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        priceBaseQuantity: line.priceBaseQuantity && line.priceBaseQuantity > 0 ? line.priceBaseQuantity : 1,
+        allowanceAmount: line.allowanceAmount ?? 0,
+        chargeAmount: line.chargeAmount ?? 0,
+      });
+      const expectedLineNet = exactLine.ok
+        ? exactLine.amount
+        : round2(
+            ((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)) /
+              (line.priceBaseQuantity && line.priceBaseQuantity > 0 ? line.priceBaseQuantity : 1) -
+              round2(Number(line.allowanceAmount) || 0) +
+              round2(Number(line.chargeAmount) || 0)
+          );
+      const actualLineNet = round2(Number(line.lineNetAmount));
+      const diff = Math.abs(actualLineNet - expectedLineNet);
+      const peppolTolerance = profile === "PEPPOL-BIS-3" ? 0.02 : 0.0001;
+      if (diff > peppolTolerance) {
+        allLineNetsOk = false;
+        recordError({
+          ruleId: "PEPPOL-EN16931-R120",
+          btCode: "BT-131",
+          fieldPath: `${pathPrefix}.lineNetAmount`,
+          expectedValue: expectedLineNet,
+          actualValue: line.lineNetAmount,
+          message: `Line '${lineId || idx + 1}' net amount (BT-131) is ${fmt2(actualLineNet)}, expected (${line.quantity} × ${line.unitPrice}${line.priceBaseQuantity && line.priceBaseQuantity !== 1 ? ` / ${line.priceBaseQuantity}` : ""}) − allowance + charge = ${fmt2(expectedLineNet)}.`,
+          fixSuggestion: `Update ${pathPrefix}.lineNetAmount to ${fmt2(expectedLineNet)}.`,
+        });
+      } else if (diff > 0.0001) {
+        recordWarning({
+          ruleId: "CI-LINE-MATH",
+          btCode: "BT-131",
+          fieldPath: `${pathPrefix}.lineNetAmount`,
+          expectedValue: expectedLineNet,
+          actualValue: line.lineNetAmount,
+          message: `Line '${lineId || idx + 1}' net amount (${fmt2(actualLineNet)}) differs by ${fmt2(diff)} from exact rational calculation (${fmt2(expectedLineNet)}), within Peppol R120 0.02 tolerance.`,
+          fixSuggestion: `Consider updating ${pathPrefix}.lineNetAmount to ${fmt2(expectedLineNet)} for exact reconciliation.`,
+        });
+      }
+    }
+
+    // Missing/ambiguous taxCategory check
+    if (!String(line.taxCategory ?? "").trim()) {
+      recordError({
+        ruleId: "BR-CO-04",
+        btCode: "BT-151",
+        fieldPath: `${pathPrefix}.taxCategory`,
+        message: `Each Invoice line shall be categorized with an Invoiced item VAT category code (BT-151).`,
+        fixSuggestion: `Confirm the VAT category for line '${lineId || idx + 1}' (S, Z, E, AE, K, G, or O).`,
       });
     }
   });
@@ -580,7 +807,17 @@ export function validateInvoice(
       });
     } else {
       breakdowns.forEach((tb, idx) => {
-        const expectedVat = round2((round2(tb.taxableAmount) * (Number(tb.taxPercent) || 0)) / 100);
+        const vatRes = computeVatCentsExact(toCents(round2(tb.taxableAmount)), tb.taxPercent);
+        if (!vatRes.ok) {
+          reviewItems.push({
+            code: "PRECISION_EXCEEDED",
+            fieldPath: `taxBreakdown[${idx}].taxPercent`,
+            message: vatRes.reason,
+          });
+        }
+        const expectedVat = vatRes.ok
+          ? fromCents(vatRes.cents)
+          : round2((round2(tb.taxableAmount) * (Number(tb.taxPercent) || 0)) / 100);
         const actualVat = round2(tb.taxAmount);
         if (Math.abs(actualVat - expectedVat) > 0.0001) {
           allVatMathOk = false;
@@ -593,6 +830,32 @@ export function validateInvoice(
             message: `VAT category tax amount (BT-117) for category '${tb.taxCategory}' @ ${tb.taxPercent}% is ${fmt2(tb.taxAmount)}, expected roundHalfUp(${fmt2(tb.taxableAmount)} × ${tb.taxPercent}%) = ${fmt2(expectedVat)}.`,
             fixSuggestion: `Set taxBreakdown[${idx}].taxAmount to ${fmt2(expectedVat)}.`,
           });
+        }
+        // Validate category/rate consistency on taxBreakdown itself (R7-02)
+        if (tb.taxCategory === "O") {
+          if (tb.taxPercent !== undefined || Math.abs(actualVat) > 0.0001) {
+            recordError({
+              ruleId: "BR-O-05",
+              btCode: "BT-119",
+              fieldPath: `taxBreakdown[${idx}].taxPercent`,
+              actualValue: tb.taxPercent,
+              message: "VAT breakdown with category 'O' (Not subject to VAT) shall NOT specify a VAT rate and must have 0.00 VAT.",
+              fixSuggestion: "Omit taxPercent and set taxAmount to 0.00 for category 'O'.",
+            });
+          }
+        } else if (NON_STANDARD_ZERO_CATS.has(tb.taxCategory)) {
+          if (tb.taxPercent === undefined || Number(tb.taxPercent) !== 0 || Math.abs(actualVat) > 0.0001) {
+            const ruleId = tb.taxCategory === "AE" ? "BR-AE-05" : tb.taxCategory === "K" ? "BR-IC-05" : "BR-Z-05";
+            recordError({
+              ruleId,
+              btCode: "BT-119",
+              fieldPath: `taxBreakdown[${idx}].taxPercent`,
+              expectedValue: 0,
+              actualValue: tb.taxPercent,
+              message: `VAT breakdown with category '${tb.taxCategory}' must have 0% VAT rate and 0.00 VAT amount.`,
+              fixSuggestion: `Set taxBreakdown[${idx}].taxPercent to 0 and taxAmount to 0.00.`,
+            });
+          }
         }
       });
     }
@@ -621,21 +884,88 @@ export function validateInvoice(
   // Standard-rated VAT invariants (BR-S-01 .. BR-S-09) & Zero/Exempt rules
   const breakdowns = Array.isArray(invoice.taxBreakdown) ? invoice.taxBreakdown : [];
   const docAC = invoice.allowancesCharges ?? [];
+  const VALID_VAT_CATS = new Set(["S", "Z", "E", "AE", "K", "G", "O"]);
+
   docAC.forEach((ac, idx) => {
-    if (ac.taxCategory === "S" && !(Number(ac.taxPercent) > 0)) {
+    if (typeof ac.isCharge !== "boolean") {
       recordError({
-        ruleId: ac.isCharge ? "BR-S-07" : "BR-S-06",
-        btCode: ac.isCharge ? "BT-103" : "BT-96",
-        fieldPath: `allowancesCharges[${idx}].taxPercent`,
-        message: "A standard-rated charge or allowance requires a positive VAT rate.",
-        fixSuggestion: "Provide the VAT rate for this adjustment.",
+        ruleId: "BR-31",
+        btCode: "BG-20",
+        fieldPath: `allowancesCharges[${idx}].isCharge`,
+        actualValue: String(ac.isCharge),
+        message: `Document-level allowance/charge discriminator 'isCharge' must be a strict boolean (true or false), received ${typeof ac.isCharge}.`,
+        fixSuggestion: `Set allowancesCharges[${idx}].isCharge to boolean true (charge) or false (allowance).`,
       });
+    }
+    if (!Number.isFinite(ac.amount) || ac.amount < 0) {
+      recordError({
+        ruleId: ac.isCharge ? "BR-36" : "BR-31",
+        btCode: ac.isCharge ? "BT-99" : "BT-92",
+        fieldPath: `allowancesCharges[${idx}].amount`,
+        actualValue: ac.amount,
+        message: `Document-level ${ac.isCharge ? "charge" : "allowance"} amount shall NOT be negative.`,
+        fixSuggestion: `Set allowancesCharges[${idx}].amount >= 0 and use boolean isCharge to indicate direction.`,
+      });
+    }
+    if (!ac.taxCategory || !VALID_VAT_CATS.has(ac.taxCategory)) {
+      recordError({
+        ruleId: ac.isCharge ? "BR-37" : "BR-32",
+        btCode: ac.isCharge ? "BT-102" : "BT-95",
+        fieldPath: `allowancesCharges[${idx}].taxCategory`,
+        actualValue: ac.taxCategory,
+        message: `Document-level ${ac.isCharge ? "charge" : "allowance"} must have a valid canonical EN 16931 VAT category code (S, Z, E, AE, K, G, or O).`,
+        fixSuggestion: `Set allowancesCharges[${idx}].taxCategory to a valid uppercase UNCL 5305 code (e.g. 'S', 'Z', 'E', 'AE', 'K', 'G', or 'O').`,
+      });
+    } else if (ac.taxCategory === "S") {
+      if (!(Number(ac.taxPercent) > 0)) {
+        recordError({
+          ruleId: ac.isCharge ? "BR-S-07" : "BR-S-06",
+          btCode: ac.isCharge ? "BT-103" : "BT-96",
+          fieldPath: `allowancesCharges[${idx}].taxPercent`,
+          message: "A standard-rated charge or allowance requires a positive VAT rate.",
+          fixSuggestion: "Provide the VAT rate for this adjustment.",
+        });
+      }
+    } else if (ac.taxCategory === "O") {
+      if (ac.taxPercent !== undefined) {
+        recordError({
+          ruleId: "BR-O-05",
+          btCode: ac.isCharge ? "BT-103" : "BT-96",
+          fieldPath: `allowancesCharges[${idx}].taxPercent`,
+          actualValue: ac.taxPercent,
+          message: `Document-level ${ac.isCharge ? "charge" : "allowance"} with category 'O' shall NOT specify a VAT rate.`,
+          fixSuggestion: `Omit allowancesCharges[${idx}].taxPercent for category 'O'.`,
+        });
+      }
+    } else if (ac.taxCategory && NON_STANDARD_ZERO_CATS.has(ac.taxCategory)) {
+      if (ac.taxPercent === undefined || Number(ac.taxPercent) !== 0) {
+        const ruleId = ac.taxCategory === "AE" ? "BR-AE-05" : ac.taxCategory === "K" ? "BR-IC-05" : "BR-Z-05";
+        recordError({
+          ruleId,
+          btCode: ac.isCharge ? "BT-103" : "BT-96",
+          fieldPath: `allowancesCharges[${idx}].taxPercent`,
+          expectedValue: 0,
+          actualValue: ac.taxPercent,
+          message: `Document-level ${ac.isCharge ? "charge" : "allowance"} with category '${ac.taxCategory}' must specify a 0% VAT rate.`,
+          fixSuggestion: `Set allowancesCharges[${idx}].taxPercent to 0.`,
+        });
+      }
     }
   });
   const standardRateBuckets = new Map<string, number>();
 
   let standardLineRatesValid = true;
   lines.forEach((line, idx) => {
+    if (!line.taxCategory || !VALID_VAT_CATS.has(line.taxCategory)) {
+      recordError({
+        ruleId: "BR-CO-04",
+        btCode: "BT-151",
+        fieldPath: `lines[${idx}].taxCategory`,
+        actualValue: line.taxCategory,
+        message: `Invoice line '${line.id || idx + 1}' must have a valid canonical EN 16931 VAT category code (S, Z, E, AE, K, G, or O).`,
+        fixSuggestion: `Set lines[${idx}].taxCategory to an uppercase UNCL 5305 code (e.g. 'S', 'Z', 'E', 'AE', 'K', 'G', or 'O').`,
+      });
+    }
     if (line.taxCategory === "S") {
       if (!(Number(line.taxPercent) > 0)) {
         standardLineRatesValid = false;
@@ -648,28 +978,47 @@ export function validateInvoice(
           fixSuggestion: `Set lines[${idx}].taxPercent > 0 (e.g. 20 for France, 19 for Germany) or switch taxCategory to 'Z'/'E'/'AE'.`,
         });
       }
-      const key = (Number(line.taxPercent) || 0).toFixed(2);
+      const key = String(Number(line.taxPercent) || 0);
       standardRateBuckets.set(
         key,
         round2((standardRateBuckets.get(key) ?? 0) + round2(Number(line.lineNetAmount) || 0))
       );
-    } else if (NON_STANDARD_ZERO_CATS.has(line.taxCategory) && Number(line.taxPercent) !== 0) {
-      recordError({
-        ruleId: "BR-Z-05",
-        btCode: "BT-152",
-        fieldPath: `lines[${idx}].taxPercent`,
-        expectedValue: 0,
-        actualValue: line.taxPercent,
-        message: `Invoice line '${line.id || idx + 1}' with non-standard VAT category '${line.taxCategory}' must have a 0% VAT rate.`,
-        fixSuggestion: `Set lines[${idx}].taxPercent to 0.`,
-      });
+    } else if (line.taxCategory === "O") {
+      if (line.taxPercent !== undefined) {
+        recordError({
+          ruleId: "BR-O-05",
+          btCode: "BT-152",
+          fieldPath: `lines[${idx}].taxPercent`,
+          actualValue: line.taxPercent,
+          message: `Invoice line '${line.id || idx + 1}' with VAT category 'O' (Not subject to VAT) shall NOT contain a VAT rate (BT-152).`,
+          fixSuggestion: `Omit lines[${idx}].taxPercent for category 'O'.`,
+        });
+      }
+    } else if (line.taxCategory && NON_STANDARD_ZERO_CATS.has(line.taxCategory)) {
+      if (line.taxPercent === undefined || Number(line.taxPercent) !== 0) {
+        const ruleId =
+          line.taxCategory === "AE"
+            ? "BR-AE-05"
+            : line.taxCategory === "K"
+            ? "BR-IC-05"
+            : "BR-Z-05";
+        recordError({
+          ruleId,
+          btCode: "BT-152",
+          fieldPath: `lines[${idx}].taxPercent`,
+          expectedValue: 0,
+          actualValue: line.taxPercent,
+          message: `Invoice line '${line.id || idx + 1}' with VAT category '${line.taxCategory}' must explicitly specify a 0% VAT rate (BT-152).`,
+          fixSuggestion: `Set lines[${idx}].taxPercent to 0.`,
+        });
+      }
     }
   });
   if (standardLineRatesValid) recordPass("BR-S-05");
 
   for (const ac of docAC) {
     if (ac.taxCategory === "S") {
-      const key = (Number(ac.taxPercent) || 0).toFixed(2);
+      const key = String(Number(ac.taxPercent) || 0);
       const delta = ac.isCharge ? round2(ac.amount) : -round2(ac.amount);
       standardRateBuckets.set(key, round2((standardRateBuckets.get(key) ?? 0) + delta));
     }
@@ -705,7 +1054,7 @@ export function validateInvoice(
     let s08Ok = true;
     for (const [rateKey, expectedBasis] of standardRateBuckets.entries()) {
       const matching = sBreakdowns.filter(
-        (tb) => (Number(tb.taxPercent) || 0).toFixed(2) === rateKey
+        (tb) => String(Number(tb.taxPercent) || 0) === rateKey
       );
       if (matching.length !== 1) {
         s08Ok = false;
@@ -734,7 +1083,10 @@ export function validateInvoice(
 
     let s09Ok = true;
     sBreakdowns.forEach((tb, idx) => {
-      const expectedTax = round2((round2(tb.taxableAmount) * (Number(tb.taxPercent) || 0)) / 100);
+      const sVatRes = computeVatCentsExact(toCents(round2(tb.taxableAmount)), tb.taxPercent);
+      const expectedTax = sVatRes.ok
+        ? fromCents(sVatRes.cents)
+        : round2((round2(tb.taxableAmount) * (Number(tb.taxPercent) || 0)) / 100);
       if (!(Number(tb.taxPercent) > 0) || Math.abs(round2(tb.taxAmount) - expectedTax) > 0.0001) {
         s09Ok = false;
         recordError({
@@ -764,12 +1116,141 @@ export function validateInvoice(
     recordPass("BR-S-09");
   }
 
-  // Exemption reasons for E / AE / K / G / O
+  // Bidirectional VAT breakdown reconciliation across ALL categories (S, Z, E, AE, K, G, O) (R8-02 & R8-03)
+  const expectedAllBuckets = new Map<string, { category: string; rateKey: string; basisCents: number }>();
+  const addExpectedBucket = (cat: string | undefined, pct: number | undefined, cents: number) => {
+    const c = String(cat ?? "").trim().toUpperCase();
+    if (!c) return;
+    const rateKey = c === "O" || pct === undefined ? "NONE" : String(Number(pct) || 0);
+    const key = `${c}:${rateKey}`;
+    const existing = expectedAllBuckets.get(key) ?? { category: c, rateKey, basisCents: 0 };
+    existing.basisCents += cents;
+    expectedAllBuckets.set(key, existing);
+  };
+  for (const line of lines) {
+    if (Number.isFinite(line.lineNetAmount)) {
+      addExpectedBucket(line.taxCategory, line.taxPercent, toCents(round2(line.lineNetAmount)));
+    }
+  }
+  for (const ac of docAC) {
+    if (Number.isFinite(ac.amount)) {
+      const deltaCents = ac.isCharge ? toCents(round2(ac.amount)) : -toCents(round2(ac.amount));
+      addExpectedBucket(ac.taxCategory, ac.taxPercent, deltaCents);
+    }
+  }
+  const suppliedKeys = new Map<string, number>();
+  breakdowns.forEach((tb, idx) => {
+    if (!tb.taxCategory || !VALID_VAT_CATS.has(tb.taxCategory)) {
+      recordError({
+        ruleId: "BR-47",
+        btCode: "BT-118",
+        fieldPath: `taxBreakdown[${idx}].taxCategory`,
+        actualValue: tb.taxCategory,
+        message: `VAT breakdown entry ${idx + 1} must have a valid canonical EN 16931 VAT category code (S, Z, E, AE, K, G, or O).`,
+        fixSuggestion: `Set taxBreakdown[${idx}].taxCategory to a valid uppercase UNCL 5305 code.`,
+      });
+      return;
+    }
+    const c = tb.taxCategory;
+    const rateKey = c === "O" || tb.taxPercent === undefined ? "NONE" : String(Number(tb.taxPercent) || 0);
+    const key = `${c}:${rateKey}`;
+    suppliedKeys.set(key, (suppliedKeys.get(key) ?? 0) + 1);
+    if (!expectedAllBuckets.has(key)) {
+      // R8-02: Reject unsupported/phantom VAT breakdown absent from all invoice lines & adjustments!
+      const ruleId = c === "S" ? "BR-S-08" : c === "Z" ? "BR-Z-08" : c === "AE" ? "BR-AE-08" : c === "K" ? "BR-IC-08" : c === "O" ? "BR-O-08" : "BR-CO-18";
+      recordError({
+        ruleId,
+        btCode: "BT-116",
+        fieldPath: `taxBreakdown[${idx}]`,
+        actualValue: tb.taxableAmount,
+        expectedValue: 0,
+        message: `VAT breakdown '${c}' @ ${rateKey === "NONE" ? "none" : rateKey + "%"} has no corresponding invoice lines or document allowances/charges.`,
+        fixSuggestion: `Remove unsupported taxBreakdown[${idx}] or add matching line items.`,
+      });
+    }
+  });
+  // Total taxable-basis conservation invariant: sum(taxBreakdown.taxableAmount) MUST equal totals.taxExclusiveAmount!
+  if (totals && Number.isFinite(totals.taxExclusiveAmount) && breakdowns.length > 0) {
+    const sumTaxableBasis = round2(
+      breakdowns.reduce((acc, tb) => acc + (Number.isFinite(tb.taxableAmount) ? round2(tb.taxableAmount) : 0), 0)
+    );
+    const expectedTaxExcl = round2(totals.taxExclusiveAmount);
+    if (Math.abs(sumTaxableBasis - expectedTaxExcl) > 0.0001) {
+      recordError({
+        ruleId: "BR-CO-13",
+        btCode: "BT-109",
+        fieldPath: "taxBreakdown",
+        expectedValue: expectedTaxExcl,
+        actualValue: sumTaxableBasis,
+        message: `Sum of VAT breakdown taxable amounts (${fmt2(sumTaxableBasis)}) does not equal Invoice total without VAT (BT-109: ${fmt2(expectedTaxExcl)}).`,
+        fixSuggestion: `Ensure every invoice line and document charge/allowance participates in a valid VAT breakdown summing to ${fmt2(expectedTaxExcl)}.`,
+      });
+    }
+  }
+  for (const [key, exp] of expectedAllBuckets.entries()) {
+    const matching = breakdowns.filter((tb) => {
+      const c = String(tb.taxCategory ?? "").trim().toUpperCase();
+      const rk = c === "O" || tb.taxPercent === undefined ? "NONE" : String(Number(tb.taxPercent) || 0);
+      return `${c}:${rk}` === key;
+    });
+    if (exp.category === "S") {
+      // Already checked when line/docAC was canonical "S"; still catch noncanonical "s" missing from taxBreakdown!
+      if (matching.length === 0) {
+        recordError({
+          ruleId: "BR-S-08",
+          btCode: "BT-116",
+          fieldPath: "taxBreakdown",
+          expectedValue: fromCents(exp.basisCents),
+          message: `Missing 'S' VAT breakdown (BG-23) for rate ${exp.rateKey}% with taxableAmount ${fmt2(fromCents(exp.basisCents))}.`,
+          fixSuggestion: `Provide a single 'S' taxBreakdown for ${exp.rateKey}% with taxableAmount ${fmt2(fromCents(exp.basisCents))}.`,
+        });
+      }
+      continue;
+    }
+    const ruleId =
+      exp.category === "Z"
+        ? "BR-Z-08"
+        : exp.category === "AE"
+        ? "BR-AE-08"
+        : exp.category === "K"
+        ? "BR-IC-08"
+        : exp.category === "E"
+        ? "BR-E-08"
+        : exp.category === "G"
+        ? "BR-G-08"
+        : exp.category === "O"
+        ? "BR-O-08"
+        : "BR-CO-18";
+    const expectedBasis = fromCents(exp.basisCents);
+    if (matching.length !== 1) {
+      recordError({
+        ruleId,
+        btCode: "BT-116",
+        fieldPath: "taxBreakdown",
+        expectedValue: expectedBasis,
+        message: `Expected exactly one '${exp.category}' VAT breakdown (BG-23) with taxableAmount ${fmt2(expectedBasis)}, found ${matching.length}.`,
+        fixSuggestion: `Provide a single '${exp.category}' taxBreakdown entry with taxableAmount ${fmt2(expectedBasis)}.`,
+      });
+    } else if (Math.abs(round2(matching[0].taxableAmount) - expectedBasis) > 0.0001) {
+      recordError({
+        ruleId,
+        btCode: "BT-116",
+        fieldPath: "taxBreakdown",
+        expectedValue: expectedBasis,
+        actualValue: matching[0].taxableAmount,
+        message: `VAT category '${exp.category}' taxable amount (BT-116) is ${fmt2(matching[0].taxableAmount)}, expected ${fmt2(expectedBasis)} from lines and adjustments.`,
+        fixSuggestion: `Set '${exp.category}' taxBreakdown taxableAmount to ${fmt2(expectedBasis)}.`,
+      });
+    }
+  }
+
+  // Exemption reasons for E / AE / K (BR-IC-10) / G / O
   breakdowns.forEach((tb, idx) => {
     if (EXEMPTION_REQUIRED_CATS.has(tb.taxCategory)) {
       if (!tb.exemptionReason?.trim() && !tb.exemptionReasonCode?.trim()) {
+        const ruleId = tb.taxCategory === "K" ? "BR-IC-10" : `BR-${tb.taxCategory}-10`;
         recordError({
-          ruleId: `BR-${tb.taxCategory}-10`,
+          ruleId,
           btCode: "BT-120",
           fieldPath: `taxBreakdown[${idx}].exemptionReason`,
           message: `VAT breakdown with category '${tb.taxCategory}' must include a VAT exemption reason text (BT-120) or code (BT-121).`,
@@ -778,6 +1259,140 @@ export function validateInvoice(
       }
     }
   });
+
+  // Category-specific EN 16931 rules: AE (BR-AE-02), K (BR-IC-02/11/12), O (BR-O-02/08/11)
+  const usedCategories = new Set<string>([
+    ...lines.map((l) => String(l.taxCategory || "").toUpperCase()).filter(Boolean),
+    ...docAC.map((a) => String(a.taxCategory || "").toUpperCase()).filter(Boolean),
+    ...breakdowns.map((b) => String(b.taxCategory || "").toUpperCase()).filter(Boolean),
+  ]);
+
+  if (usedCategories.has("AE")) {
+    const hasSellerAeId = Boolean(
+      invoice.seller?.vatId?.trim() ||
+        invoice.seller?.taxRegistrationId?.trim() ||
+        invoice.sellerTaxRepresentative?.vatId?.trim()
+    );
+    const hasBuyerAeId = Boolean(
+      invoice.buyer?.vatId?.trim() || invoice.buyer?.legalRegistrationId?.trim()
+    );
+    if (hasSellerAeId && hasBuyerAeId) {
+      recordPass("BR-AE-02");
+    } else {
+      recordError({
+        ruleId: "BR-AE-02",
+        btCode: hasSellerAeId ? "BT-48" : "BT-31",
+        fieldPath: hasSellerAeId ? "buyer.vatId" : "seller.vatId",
+        message: "Reverse charge ('AE') requires Seller VAT/Tax/Rep ID (BT-31, BT-32, or BT-63) AND Buyer VAT or Legal Reg ID (BT-48 or BT-47).",
+        fixSuggestion: hasSellerAeId
+          ? "Provide buyer.vatId (BT-48) or buyer.legalRegistrationId (BT-47)."
+          : "Provide seller.vatId (BT-31), seller.taxRegistrationId (BT-32), or sellerTaxRepresentative.vatId (BT-63).",
+      });
+    }
+  }
+
+  if (usedCategories.has("K")) {
+    const hasSellerIcId = Boolean(
+      invoice.seller?.vatId?.trim() || invoice.sellerTaxRepresentative?.vatId?.trim()
+    );
+    const hasBuyerIcId = Boolean(invoice.buyer?.vatId?.trim());
+    if (hasSellerIcId && hasBuyerIcId) {
+      recordPass("BR-IC-02");
+    } else {
+      recordError({
+        ruleId: "BR-IC-02",
+        btCode: hasSellerIcId ? "BT-48" : "BT-31",
+        fieldPath: hasSellerIcId ? "buyer.vatId" : "seller.vatId",
+        message: "Intra-community supply ('K') requires Seller VAT ID (BT-31 or BT-63) AND Buyer VAT ID (BT-48).",
+        fixSuggestion: hasSellerIcId
+          ? "Provide buyer.vatId (BT-48)."
+          : "Provide seller.vatId (BT-31) or sellerTaxRepresentative.vatId (BT-63).",
+      });
+    }
+
+    const hasDeliveryDateOrPeriod = Boolean(
+      invoice.actualDeliveryDate?.trim() ||
+        invoice.delivery?.actualDeliveryDate?.trim() ||
+        invoice.delivery?.invoicingPeriod?.startDate?.trim() ||
+        invoice.delivery?.invoicingPeriod?.endDate?.trim()
+    );
+    if (hasDeliveryDateOrPeriod) {
+      recordPass("BR-IC-11");
+    } else {
+      recordError({
+        ruleId: "BR-IC-11",
+        btCode: "BT-72",
+        fieldPath: "delivery.actualDeliveryDate",
+        message: "Intra-community supply ('K') requires Actual delivery date (BT-72) or Invoicing period (BG-14).",
+        fixSuggestion: "Provide actualDeliveryDate (BT-72) or delivery.invoicingPeriod (BT-73/BT-74).",
+      });
+    }
+
+    const deliverToCC = (invoice.delivery?.countryCode ?? "").trim().toUpperCase();
+    if (deliverToCC && ISO_3166_COUNTRIES.has(deliverToCC)) {
+      recordPass("BR-IC-12");
+    } else {
+      recordError({
+        ruleId: "BR-IC-12",
+        btCode: "BT-80",
+        fieldPath: "delivery.countryCode",
+        actualValue: invoice.delivery?.countryCode ?? "",
+        message: "Intra-community supply ('K') requires Deliver-to country code (BT-80, distinct from Buyer country BT-55).",
+        fixSuggestion: "Provide delivery.countryCode (2-letter ISO code of destination country).",
+      });
+    }
+  }
+
+  if (usedCategories.has("O")) {
+    const hasProhibitedVatIds = Boolean(
+      invoice.seller?.vatId?.trim() ||
+        invoice.sellerTaxRepresentative?.vatId?.trim() ||
+        invoice.buyer?.vatId?.trim()
+    );
+    if (hasProhibitedVatIds) {
+      recordError({
+        ruleId: "BR-O-02",
+        btCode: "BT-31 / BT-48 / BT-63",
+        fieldPath: "seller.vatId",
+        message: "An Invoice with VAT category 'O' (Not subject to VAT) shall NOT contain Seller VAT ID (BT-31), Seller tax representative VAT ID (BT-63), or Buyer VAT ID (BT-48).",
+        fixSuggestion: "Remove VAT identifiers or switch lines from category 'O' to the applicable VAT category.",
+      });
+    } else {
+      recordPass("BR-O-02");
+    }
+
+    if (usedCategories.size > 1) {
+      recordError({
+        ruleId: "BR-O-11",
+        btCode: "BG-23",
+        fieldPath: "taxBreakdown",
+        message: "An Invoice with VAT category 'O' (Not subject to VAT) shall NOT contain other VAT categories.",
+        fixSuggestion: "Separate 'O' items onto their own invoice or assign consistent VAT categories.",
+      });
+    } else {
+      recordPass("BR-O-11");
+    }
+
+    const expectedOBasis = round2(
+      lines.filter((l) => l.taxCategory === "O").reduce((s, l) => s + round2(Number(l.lineNetAmount) || 0), 0) +
+        docAC
+          .filter((a) => a.taxCategory === "O")
+          .reduce((s, a) => s + (a.isCharge ? round2(a.amount) : -round2(a.amount)), 0)
+    );
+    const oBreakdowns = breakdowns.filter((tb) => tb.taxCategory === "O");
+    if (oBreakdowns.length !== 1 || Math.abs(round2(oBreakdowns[0].taxableAmount) - expectedOBasis) > 0.0001) {
+      recordError({
+        ruleId: "BR-O-08",
+        btCode: "BT-116",
+        fieldPath: "taxBreakdown",
+        expectedValue: expectedOBasis,
+        message: `VAT category 'O' taxable amount (BT-116) must equal the net sum of 'O' lines and adjustments (${fmt2(expectedOBasis)}).`,
+        fixSuggestion: `Provide a single 'O' VAT breakdown with taxableAmount ${fmt2(expectedOBasis)} and no taxPercent.`,
+      });
+    } else {
+      recordPass("BR-O-08");
+    }
+  }
 
   // Payment Means & ISO 13616 Mod-97 IBAN verification (BR-61 / BR-65 / IBAN-MOD97)
   const meansCode = (invoice.payment?.meansCode ?? "").trim();
@@ -1025,14 +1640,28 @@ export function validateInvoice(
     }
   }
 
+  // Deduplicate reviewItems by (code, fieldPath) so UI never renders redundant confirmation buttons (R9-04)
+  const dedupedReviews: ReviewItem[] = [];
+  const seenReviewKeys = new Set<string>();
+  for (const r of reviewItems) {
+    const rk = `${r.code}:${r.fieldPath}`;
+    if (!seenReviewKeys.has(rk)) {
+      seenReviewKeys.add(rk);
+      dedupedReviews.push(r);
+    }
+  }
+
   const passedRules = Array.from(passedSet).sort();
+  const status = computeInvoiceStatus({ errors }, dedupedReviews);
   return {
     valid: errors.length === 0,
+    status,
     profile,
     rulesChecked: passedRules.length + failedSet.size,
     passedRules,
     errors,
     warnings,
+    ...(dedupedReviews.length > 0 ? { reviewItems: dedupedReviews } : {}),
     checkedAt: new Date().toISOString(),
   };
 }
@@ -1163,6 +1792,83 @@ const SCHEMATRON_RULE_KB: Readonly<
     standard: "KoSIT XRechnung 3.0",
     explanation: "A German Leitweg-ID consists of coarse routing (2–12 digits), optional fine routing (1–30 alphanumeric chars), and a 2-digit ISO 7064 Mod 97-10 check number.",
     remediation: "Verify the coarse/fine routing blocks and recalculate the 2 trailing Mod-97 check digits.",
+  },
+  "BR-AE-02": {
+    btCode: "BT-31 / BT-48",
+    title: "Reverse Charge Party VAT/Registration Identifiers Required",
+    standard: "EN 16931-1",
+    explanation: "A Reverse Charge ('AE') invoice requires Seller VAT/Tax/Representative ID (BT-31, BT-32, or BT-63) and Buyer VAT or Legal Registration ID (BT-48 or BT-47).",
+    remediation: "Supply the Seller VAT/Tax ID and Buyer VAT or Legal Registration ID.",
+  },
+  "BR-IC-02": {
+    btCode: "BT-31 / BT-48",
+    title: "Intra-Community Supply VAT Identifiers Required",
+    standard: "EN 16931-1",
+    explanation: "An Intra-Community supply ('K') requires Seller VAT ID (BT-31 or BT-63) and Buyer VAT ID (BT-48).",
+    remediation: "Provide valid EU VAT identifiers for both Seller and Buyer.",
+  },
+  "BR-IC-11": {
+    btCode: "BT-72 / BG-14",
+    title: "Intra-Community Delivery Date or Invoicing Period Required",
+    standard: "EN 16931-1",
+    explanation: "An Intra-Community supply ('K') must specify Actual delivery date (BT-72) or Invoicing period (BG-14).",
+    remediation: "Supply actualDeliveryDate (YYYY-MM-DD) or delivery.invoicingPeriod.",
+  },
+  "BR-IC-12": {
+    btCode: "BT-80",
+    title: "Intra-Community Deliver-To Country Code Required",
+    standard: "EN 16931-1",
+    explanation: "An Intra-Community supply ('K') requires the Deliver-to country code (BT-80), which is distinct from Buyer postal address country (BT-55).",
+    remediation: "Provide delivery.countryCode (ISO 3166-1 alpha-2).",
+  },
+  "BR-O-02": {
+    btCode: "BT-31 / BT-48 / BT-63",
+    title: "VAT Identifiers Prohibited on Outside-Scope ('O') Invoices",
+    standard: "EN 16931-1",
+    explanation: "An invoice containing VAT category 'O' (Not subject to VAT) must not include Seller, Tax Representative, or Buyer VAT identifiers.",
+    remediation: "Remove VAT identifiers or assign the applicable VAT category.",
+  },
+  "BR-O-05": {
+    btCode: "BT-152",
+    title: "VAT Rate Prohibited for Category 'O'",
+    standard: "EN 16931-1",
+    explanation: "Invoice lines with VAT category 'O' must omit the VAT rate percentage element completely.",
+    remediation: "Remove taxPercent from category 'O' lines and VAT breakdown.",
+  },
+  "BR-56": {
+    btCode: "BT-63",
+    title: "Seller Tax Representative VAT Identifier Required",
+    standard: "EN 16931-1",
+    explanation: "Whenever Seller tax representative party (BG-11) is present, Seller tax representative VAT identifier (BT-63) is mandatory.",
+    remediation: "Supply sellerTaxRepresentative.vatId (BT-63) alongside name (BT-62) and address (BG-12).",
+  },
+  "PEPPOL-EN16931-R008": {
+    btCode: "XML",
+    title: "Empty or Whitespace-Only XML Elements Prohibited",
+    standard: "Peppol BIS Billing 3.0",
+    explanation: "Peppol rejects XML documents containing empty tags such as <cbc:Note/> or whitespace-only leaf elements.",
+    remediation: "Omit optional elements when they have no value instead of emitting empty tags.",
+  },
+  "PEPPOL-EN16931-R120": {
+    btCode: "BT-131",
+    title: "Invoice Line Net Amount Calculation Mismatch",
+    standard: "Peppol BIS Billing 3.0",
+    explanation: "Line net amount (BT-131) must reconcile with (quantity × unitPrice / priceBaseQuantity) − lineAllowance + lineCharge.",
+    remediation: "Recalculate lineNetAmount using exact decimal arithmetic.",
+  },
+  "PEPPOL-EN16931-R121": {
+    btCode: "BT-149",
+    title: "Invalid Price Base Quantity",
+    standard: "Peppol BIS Billing 3.0",
+    explanation: "Item price base quantity (BT-149) must be a positive number greater than zero.",
+    remediation: "Set priceBaseQuantity > 0 or omit when the unit price applies per 1 unit.",
+  },
+  "PEPPOL-EN16931-R130": {
+    btCode: "BT-150",
+    title: "Price Base Unit Code Must Match Invoiced Quantity Unit Code",
+    standard: "Peppol BIS Billing 3.0",
+    explanation: "When price base quantity unit code (BT-150) is provided, it must equal the invoiced quantity unit code (BT-130).",
+    remediation: "Align priceBaseUnitCode with the line's unitCode.",
   },
 };
 

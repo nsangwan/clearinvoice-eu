@@ -41,6 +41,10 @@
       {
         "name": "BILLING_LEDGER",
         "class_name": "BillingLedgerDO"
+      },
+      {
+        "name": "INVOICE_AGENT",
+        "class_name": "InvoiceAgent"
       }
     ]
   },
@@ -49,6 +53,12 @@
       "tag": "v1",
       "new_sqlite_classes": [
         "BillingLedgerDO"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "InvoiceAgent"
       ]
     }
   ],

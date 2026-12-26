@@ -7,20 +7,31 @@
   "scripts": {
     "dev": "wrangler dev --infer-origin-from-routes=false",
     "types": "wrangler types --strict-vars=false",
-    "typecheck": "tsc --noEmit",
+    "build:client": "esbuild src/client/chat-app.tsx --bundle --format=esm --target=es2022 --minify --define:process.env.NODE_ENV='\"production\"' --outfile=public/assets/chat-app.js",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "vitest run",
-    "build": "tsc --noEmit && wrangler deploy --dry-run --outdir=dist",
-    "deploy": "wrangler deploy"
+    "build": "npm run build:client && npm run typecheck && wrangler deploy --dry-run --outdir=dist",
+    "deploy": "npm run build:client && wrangler deploy"
   },
   "dependencies": {
+    "@ai-sdk/react": "^4.0.216",
+    "@cloudflare/ai-chat": "^0.13.0",
     "@pdf-lib/fontkit": "^1.1.1",
+    "agents": "^0.38.1",
+    "ai": "^7.1.20",
     "fast-xml-parser": "^5.12.1",
     "pdf-lib": "^1.17.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "workers-ai-provider": "^4.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.11.1",
     "@types/node": "^22.15.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.8.3",
     "vitest": "^5.1.2",
     "wrangler": "4.172.1"

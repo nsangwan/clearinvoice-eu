@@ -398,9 +398,10 @@ describe("MCP friction hardening & defensive normalization", () => {
       seller_country: "FR",
       customer_company: "Demo Client SAS",
       buyer_country: "FR",
+      due_date: "2026-05-01",
       line_items: [{ item_name: "Advisory", qty: 2, unit_code: "HUR", unit_price: 100, tax_percent: 20 }],
     };
-    const mapped = await call(map, { input: flatMap, profile: "FACTUR-X", outputFormat: "ubl" });
+    const mapped = await call(map, { input: flatMap, profile: "FACTUR-X", outputFormat: "cii" });
     expect(mapped.data.validation.errors).toEqual([]);
     expect(mapped.data.validation.valid).toBe(true);
     expect(mapped.data.invoice.invoiceNumber).toBe("INV-2026-100");
@@ -460,8 +461,8 @@ describe("MCP friction hardening & defensive normalization", () => {
   });
 
   it("maps CSV invoice_no / currency_code and plain-text slash invoice IDs while keeping missing IDs invalid", async () => {
-    const csv = "invoice_no,invoice_date,currency_code,seller_name,seller_vat_id,seller_country_code,buyer_name,buyer_country_code,item_name,qty,unit_price,tax_rate\nFA-99,2026-04-01,EUR,Example SAS,FR40303265045,FR,Demo SAS,FR,Audit,1,100,20";
-    const csvRes = await call(map, { input: csv, profile: "FACTUR-X", outputFormat: "ubl" });
+    const csv = "invoice_no,invoice_date,due_date,currency_code,seller_name,seller_vat_id,seller_country_code,buyer_name,buyer_country_code,item_name,qty,unit_price,tax_rate\nFA-99,2026-04-01,2026-05-01,EUR,Example SAS,FR40303265045,FR,Demo SAS,FR,Audit,1,100,20";
+    const csvRes = await call(map, { input: csv, profile: "FACTUR-X", outputFormat: "cii" });
     expect(csvRes.data.validation.valid).toBe(true);
     expect(csvRes.data.invoice.invoiceNumber).toBe("FA-99");
 
@@ -515,6 +516,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     const invoiceWithDocMeta = {
       invoice_number: "INV-2026-555",
       issue_date: "2026-05-01",
+      due_date: "2026-05-31",
       currency: "EUR",
       seller_name: "Example SAS",
       seller_vat_id: "FR40303265045",
@@ -524,7 +526,7 @@ describe("MCP friction hardening & defensive normalization", () => {
       document: { type: "pdf", version: 2 },
       lines: [{ name: "Audit", quantity: 1, unit_price: 100, tax_rate: 20 }],
     };
-    const { data } = await call(map, { input: invoiceWithDocMeta, profile: "FACTUR-X", outputFormat: "ubl" });
+    const { data } = await call(map, { input: invoiceWithDocMeta, profile: "FACTUR-X", outputFormat: "cii" });
     expect(data.validation.valid).toBe(true);
     expect(data.invoice.invoiceNumber).toBe("INV-2026-555");
     expect(data.invoice.seller.name).toBe("Example SAS");
@@ -653,7 +655,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     const innerInputMap = await call(map, {
       payload: { input: MCP_TOOLS_CATALOG[1].inputSchema.examples![0].input },
       profile: "FACTUR-X",
-      outputFormat: "ubl",
+      outputFormat: "cii",
     });
     expect(innerInputMap.data.validation.valid).toBe(true);
 
@@ -668,7 +670,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     const directMap = await call(map, {
       ...MCP_TOOLS_CATALOG[1].inputSchema.examples![0].input,
       profile: "FACTUR-X",
-      outputFormat: "ubl",
+      outputFormat: "cii",
       isSample: true,
     });
     expect(directMap.data.validation.valid).toBe(true);
@@ -692,13 +694,14 @@ describe("MCP friction hardening & defensive normalization", () => {
       input: {
         numero_facture: "FAC-2026-09",
         issue_date: "2026-05-01",
+        due_date: "2026-05-31",
         currency: "EUR",
         vendeur: { displayName: "Atelier Lumiere SAS", vat_id: "FR40303265045", address: { country: "FR" } },
         acheteur: { fullName: "Client Nord SAS", address: { country: "FR" } },
         lines: [{ name: "Consulting", quantity: 1, unit_price: 100, tax_rate: 20 }],
       },
       profile: "FACTUR-X",
-      outputFormat: "ubl",
+      outputFormat: "cii",
     });
     expect(frMap.data.validation.valid).toBe(true);
     expect(frMap.data.invoice.invoiceNumber).toBe("FAC-2026-09");
@@ -750,7 +753,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     expect(valRetry.data.report.valid).toBe(true);
 
     // 2) map_and_compile_einvoice missing BT-1 and BT-27
-    const mapFail = await call(map, { input: { currency: "EUR" }, profile: "FACTUR-X", outputFormat: "ubl" });
+    const mapFail = await call(map, { input: { currency: "EUR" }, profile: "FACTUR-X", outputFormat: "cii" });
     expect(mapFail.error.code).toBe(-32602);
     expect(mapFail.error.data.repairHint.minimalValidExample).toBeDefined();
     expect(mapFail.error.data.repairHint).toMatchObject({
@@ -762,7 +765,7 @@ describe("MCP friction hardening & defensive normalization", () => {
     const mapRetry = await call(map, {
       input: mapFail.error.data.repairHint.minimalValidExample,
       profile: "FACTUR-X",
-      outputFormat: "ubl",
+      outputFormat: "cii",
     });
     expect(mapRetry.data.validation.valid).toBe(true);
   });
@@ -851,7 +854,7 @@ describe.each([[validate, "invoice"], [map, "input"]])("%s probe filtering", (na
     for (const sample of [await call(name, { ...args, isSample: true }),
       await call(name, args, { "X-PiStack-Sample": "1" })]) {
       expect(sample.events).toEqual([expect.objectContaining({ stage: "sample_run" })]);
-      expect(sample.meterUnits).toBe(name === map ? 1 : 0);
+      expect(sample.meterUnits).toBe(0);
     }
   });
 });

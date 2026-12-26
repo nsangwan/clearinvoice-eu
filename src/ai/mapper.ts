@@ -15,16 +15,26 @@ import {
   InvoiceLine,
   InvoiceProfile,
   InvoiceTypeCode,
+  ReviewItem,
   TaxCategoryCode,
   ValidationIssue,
   ValidationReport,
   recalculateInvoiceTotals,
   round2,
 } from "../engine/model";
+import { mapSingleCsvInvoice } from "../engine/csv";
 import {
   normalizeCountryCode,
   normalizeUnitCode,
 } from "../engine/codes";
+import { parseExactDecimal } from "../engine/decimal";
+import {
+  AI_PER_CALL_BUDGET,
+  AI_USER_MESSAGE_MAX_BYTES,
+  sanitizeInvoiceProfile,
+  truncateUtf8Bytes,
+  utf8ByteLength,
+} from "./budget";
 import { validateInvoice } from "../engine/validator";
 import { parseXmlToInvoice } from "../engine/xml-parser";
 import { numeric, prestashopInput, vendorInput, VendorKind } from "./vendors";
@@ -51,9 +61,12 @@ export interface HumanInputGap {
 
 export interface MapInvoiceResult {
   invoice: EN16931Invoice;
+  originalInvoice?: EN16931Invoice;
   validation: ValidationReport;
   sourceKind: VendorKind | "stripe-json" | "shopify-json" | "erp-json" | "xml" | "csv" | "plain-text" | "pdf-text";
   usedWorkersAi: boolean;
+  aiAttempted?: boolean;
+  aiCallFailed?: boolean;
   aiTokensUsed: number;
   turnsExecuted: number;
   verificationTurns: VerificationTurnTrace[];
@@ -181,14 +194,54 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     ? obj.lines
     : [];
 
+  const reviewItems: ReviewItem[] = [];
   const lines: InvoiceLine[] = rawLines.map((item: any, idx: number) => {
-    const qty = Number(item.quantity ?? 1) || 1;
-    // Stripe stores amounts in minor currency units (cents for EUR/USD/GBP)
+    const rawQty = numeric(item.quantity);
+    const qty = rawQty !== undefined ? rawQty : 1;
+    // Preserve exact fractional Stripe unit_amount_decimal without premature 2-decimal rounding,
+    // and never clamp negative prices to 0 (preserve for BR-27 / human review).
     const rawUnitCents =
+      item.price?.unit_amount_decimal ??
+      item.unit_amount_decimal ??
       item.price?.unit_amount ??
       item.unit_amount ??
-      (item.amount !== undefined ? Number(item.amount) / qty : 0);
-    const unitPrice = round2(Number(rawUnitCents) / 100);
+      (item.amount !== undefined && qty !== 0 ? Number(item.amount) / qty : 0);
+    // Exact lexical minor-unit (/ 100) shift BEFORE numeric conversion to avoid both precision loss
+    // and IEEE-754 artifacts like 0.07 / 100 === 0.0007000000000000001 (R7-04)!
+    let unitPrice: number;
+    if (typeof rawUnitCents === "string" && rawUnitCents.trim()) {
+      const cleanStr = rawUnitCents.trim();
+      const dm = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(cleanStr);
+      if (dm) {
+        const sign = dm[1] === "-" ? "-" : "";
+        const intPart = dm[2];
+        const fracPart = dm[3] ?? "";
+        const paddedInt = intPart.padStart(3, "0");
+        const shiftedInt = paddedInt.slice(0, -2).replace(/^0+(?=\d)/, "") || "0";
+        const shiftedFrac = (paddedInt.slice(-2) + fracPart).replace(/0+$/, "");
+        const shiftedStr = shiftedFrac ? `${sign}${shiftedInt}.${shiftedFrac}` : `${sign}${shiftedInt}`;
+        const prec = parseExactDecimal(shiftedStr);
+        if (!prec.ok) {
+          reviewItems.push({
+            code: "PRECISION_EXCEEDED",
+            fieldPath: `lines[${idx}].unitPrice`,
+            message: `Stripe line ${idx + 1} unit_amount_decimal '${cleanStr}' exceeds 8 decimal places in major currency units.`,
+          });
+        }
+        unitPrice = Number(shiftedStr);
+      } else {
+        if (!parseExactDecimal(cleanStr).ok) {
+          reviewItems.push({
+            code: "PRECISION_EXCEEDED",
+            fieldPath: `lines[${idx}].unitPrice`,
+            message: `Stripe line ${idx + 1} unit_amount_decimal '${cleanStr}' has unsupported decimal syntax or precision.`,
+          });
+        }
+        unitPrice = Number(cleanStr) / 100;
+      }
+    } else {
+      unitPrice = Number(rawUnitCents) / 100;
+    }
     const rawUnitName =
       item.price?.transform_quantity?.divide_by_label ??
       item.price?.metadata?.unit ??
@@ -197,30 +250,66 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
       (/\bhours?\b/i.test(String(item.description ?? "")) ? "hours" : "C62");
     const unitCode = normalizeUnitCode(rawUnitName);
     const linePct = numeric(item.tax_rates?.[0]?.percentage) ?? defaultTaxRate;
-    const taxCategory: TaxCategoryCode = linePct === 0 ? "AE" : "S";
+    const explicitCat = String(item.metadata?.tax_category ?? "").trim().toUpperCase();
+    let taxCategory: TaxCategoryCode | "" = "";
+    if (["S", "Z", "E", "AE", "K", "G", "O"].includes(explicitCat)) {
+      taxCategory = explicitCat as TaxCategoryCode;
+    } else if (linePct === 0) {
+      reviewItems.push({
+        code: "AMBIGUOUS_ZERO_VAT",
+        fieldPath: `lines[${idx}].taxCategory`,
+        message: `Stripe line ${idx + 1} has 0% tax without an explicit VAT category. Confirm Z, E, AE, K, G, or O.`,
+        options: ["Z", "E", "AE", "K", "G", "O"],
+      });
+    } else {
+      taxCategory = "S";
+    }
 
     return {
       id: String(idx + 1),
       name: String(item.description ?? item.price?.nickname ?? `Item ${idx + 1}`).trim(),
       quantity: qty,
       unitCode,
-      unitPrice: Math.max(0, unitPrice),
-      lineNetAmount: round2(qty * Math.max(0, unitPrice)),
+      unitPrice,
+      lineNetAmount: round2(qty * unitPrice),
       taxCategory,
-      taxPercent: taxCategory === "S" ? linePct : 0,
+      ...(linePct !== undefined ? { taxPercent: linePct } : {}),
     };
   });
 
   const allowancesCharges: DocumentAllowanceCharge[] = [];
-  const discountCents =
-    Number(obj.total_discount_amounts?.[0]?.amount ?? obj.discount_amount ?? 0) || 0;
+  // Sum ALL entries of total_discount_amounts (never drop discounts after index 0!)
+  const discountCents = Array.isArray(obj.total_discount_amounts)
+    ? obj.total_discount_amounts.reduce((sum: number, d: any) => sum + (Number(d?.amount ?? 0) || 0), 0)
+    : Number(obj.discount_amount ?? 0) || 0;
   if (discountCents > 0) {
+    const distinctLineRates = new Set(lines.map((l) => `${l.taxCategory}:${l.taxPercent ?? ""}`));
+    const singleLine = distinctLineRates.size === 1 ? lines[0] : null;
+    const singleValidStandard =
+      singleLine && singleLine.taxCategory === "S" && Number(singleLine.taxPercent) > 0;
+    if (!singleValidStandard) {
+      reviewItems.push({
+        code: "AMBIGUOUS_DISCOUNT_TAX",
+        fieldPath: "allowancesCharges[0].taxCategory",
+        message: "Document-level Stripe discount tax allocation across VAT categories cannot be determined automatically. Confirm discount VAT category and rate.",
+      });
+    }
+    const discCat: TaxCategoryCode = singleValidStandard
+      ? "S"
+      : defaultTaxRate !== undefined && defaultTaxRate > 0
+      ? "S"
+      : "Z";
+    const discPct = singleValidStandard
+      ? singleLine!.taxPercent!
+      : discCat === "S"
+      ? defaultTaxRate!
+      : 0;
     allowancesCharges.push({
       isCharge: false,
       amount: round2(discountCents / 100),
       reason: String(obj.discount?.coupon?.name ?? "Promotional discount"),
-      taxCategory: defaultTaxRate === 0 ? "Z" : "S",
-      taxPercent: defaultTaxRate,
+      taxCategory: discCat,
+      taxPercent: discPct,
     });
   }
 
@@ -288,11 +377,16 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     },
     payment: {
       meansCode: iban ? "58" : "48",
-      paymentTerms: obj.due_date ? `Due by ${toIsoDate(obj.due_date)}` : "Net 30 days",
+      ...(obj.due_date
+        ? { paymentTerms: `Due by ${toIsoDate(obj.due_date)}` }
+        : obj.metadata?.payment_terms
+        ? { paymentTerms: String(obj.metadata.payment_terms) }
+        : {}),
       ...(iban ? { iban } : {}),
       ...(obj.metadata?.bic ? { bic: String(obj.metadata.bic).toUpperCase() } : {}),
     },
     lines,
+    ...(reviewItems.length ? { reviewItems } : {}),
     ...(allowancesCharges.length ? { allowancesCharges } : {}),
     taxBreakdown: [],
     totals: {
@@ -305,7 +399,22 @@ function mapStripeJson(obj: Record<string, any>, profile: InvoiceProfile): EN169
     },
   };
 
-  return recalculateInvoiceTotals(base);
+  const stripeResult = recalculateInvoiceTotals(base);
+  if (obj.total !== undefined && obj.total !== null && Number.isFinite(Number(obj.total))) {
+    const expectedTotalCents = Math.round(Number(obj.total));
+    const computedTotalCents = Math.round(stripeResult.totals.taxInclusiveAmount * 100);
+    if (Math.abs(computedTotalCents - expectedTotalCents) >= 1) {
+      stripeResult.reviewItems = [
+        ...(stripeResult.reviewItems ?? []),
+        {
+          code: "STRIPE_TOTAL_MISMATCH",
+          fieldPath: "totals.taxInclusiveAmount",
+          message: `Mapped gross total (${stripeResult.totals.taxInclusiveAmount.toFixed(2)}) differs from Stripe invoice total (${(expectedTotalCents / 100).toFixed(2)}). Confirm discounts or tax lines before export.`,
+        },
+      ];
+    }
+  }
+  return stripeResult;
 }
 
 /**
@@ -325,18 +434,90 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
   const orderTaxRate = shopifyRate(obj.tax_lines?.[0]?.rate);
   const taxesIncluded = Boolean(obj.taxes_included);
 
+  const gcdInt = (a: number, b: number): number => {
+    let x = Math.abs(Math.round(a));
+    let y = Math.abs(Math.round(b));
+    while (y !== 0) {
+      const t = y;
+      y = x % y;
+      x = t;
+    }
+    return x || 1;
+  };
+
+  let expectedSourceGrossCents = 0;
+  const reviewItems: ReviewItem[] = [];
   const lines: InvoiceLine[] = (Array.isArray(obj.line_items) ? obj.line_items : []).map(
     (item: any, idx: number) => {
-      const qty = Number(item.quantity ?? 1) || 1;
+      const rawQtyVal = item.quantity;
+      const qty =
+        rawQtyVal === undefined || rawQtyVal === null || rawQtyVal === ""
+          ? 1
+          : Number.isFinite(Number(rawQtyVal))
+          ? Number(rawQtyVal)
+          : 1;
+      if (qty <= 0) {
+        reviewItems.push({
+          code: "ZERO_OR_NEGATIVE_QUANTITY",
+          fieldPath: `lines[${idx}].quantity`,
+          message: `Shopify line ${idx + 1} has quantity ${qty}. Confirm whether this zero/refund line should be omitted or issued as a credit note.`,
+        });
+      }
+      if (typeof rawQtyVal === "string" && rawQtyVal.trim() && !parseExactDecimal(rawQtyVal).ok) {
+        reviewItems.push({
+          code: "PRECISION_EXCEEDED",
+          fieldPath: `lines[${idx}].quantity`,
+          message: `Shopify line ${idx + 1} quantity '${rawQtyVal}' exceeds 8 decimal places.`,
+        });
+      }
+      const rawPriceVal = item.price;
+      if (typeof rawPriceVal === "string" && rawPriceVal.trim() && !parseExactDecimal(rawPriceVal).ok) {
+        reviewItems.push({
+          code: "PRECISION_EXCEEDED",
+          fieldPath: `lines[${idx}].unitPrice`,
+          message: `Shopify line ${idx + 1} price '${rawPriceVal}' exceeds 8 decimal places.`,
+        });
+      }
       const lineTaxRate = shopifyRate(item.tax_lines?.[0]?.rate) ?? orderTaxRate;
-      const rawPrice = Number(item.price ?? 0) || 0;
-      const netUnitPrice =
-        taxesIncluded && lineTaxRate !== undefined && lineTaxRate > 0
-          ? round2(rawPrice / (1 + lineTaxRate / 100))
-          : round2(rawPrice);
+      const rawPrice = Number(rawPriceVal ?? 0) || 0;
       const discount = round2(Number(item.total_discount ?? 0));
       const unitCode = normalizeUnitCode(item.unit ?? item.fulfillment_unit ?? "pieces");
-      const taxCategory: TaxCategoryCode = lineTaxRate === 0 ? "K" : "S";
+      let unitPrice = rawPrice;
+      let priceBaseQuantity: number | undefined;
+      let priceBaseUnitCode: string | undefined;
+
+      if (taxesIncluded) {
+        expectedSourceGrossCents += Math.round((qty * rawPrice - discount) * 100);
+      }
+      if (taxesIncluded && lineTaxRate !== undefined && lineTaxRate > 0) {
+        // Exact rational net conversion: rawPrice * 10000 / ((100 + rate) * 100)
+        // Reduces to exact priceBaseQuantity (e.g. 20% VAT -> unitPrice = rawPrice * 5, priceBaseQuantity = 6)
+        const numScale = 10000;
+        const denScale = Math.round((100 + lineTaxRate) * 100);
+        const g = gcdInt(numScale, denScale);
+        const mul = numScale / g;
+        const base = denScale / g;
+        unitPrice = Number((rawPrice * mul).toFixed(8));
+        if (base > 1) {
+          priceBaseQuantity = base;
+          priceBaseUnitCode = unitCode;
+        }
+      }
+      let taxCategory: TaxCategoryCode | "" = "";
+      if (lineTaxRate === 0) {
+        reviewItems.push({
+          code: "AMBIGUOUS_ZERO_VAT",
+          fieldPath: `lines[${idx}].taxCategory`,
+          message: `Shopify line ${idx + 1} has 0% tax without an explicit VAT category. Confirm K (intra-EU), G (export), E, AE, or Z.`,
+          options: ["K", "G", "Z", "E", "AE"],
+        });
+      } else {
+        taxCategory = "S";
+      }
+
+      const lineNetAmount = round2(
+        (qty * unitPrice) / (priceBaseQuantity ?? 1) - discount
+      );
 
       return {
         id: String(idx + 1),
@@ -344,25 +525,47 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
         ...(item.sku ? { sellerItemId: String(item.sku) } : {}),
         quantity: qty,
         unitCode,
-        unitPrice: netUnitPrice,
+        unitPrice,
+        ...(priceBaseQuantity !== undefined ? { priceBaseQuantity, priceBaseUnitCode } : {}),
         ...(discount > 0 ? { allowanceAmount: discount } : {}),
-        lineNetAmount: round2(qty * netUnitPrice - discount),
+        lineNetAmount,
         taxCategory,
-        taxPercent: taxCategory === "S" ? lineTaxRate : 0,
+        ...(taxCategory === "S" ? { taxPercent: lineTaxRate } : {}),
       };
     }
   );
 
   const allowancesCharges: DocumentAllowanceCharge[] = [];
-  for (const ship of Array.isArray(obj.shipping_lines) ? obj.shipping_lines : []) {
-    const amt = round2(Number(ship.price ?? 0));
-    if (amt > 0) {
+  for (let sIdx = 0; sIdx < (Array.isArray(obj.shipping_lines) ? obj.shipping_lines.length : 0); sIdx++) {
+    const ship = obj.shipping_lines[sIdx];
+    const rawShipPrice = Number(ship.price ?? 0) || 0;
+    if (rawShipPrice > 0) {
+      const shipTaxRate = shopifyRate(ship.tax_lines?.[0]?.rate) ?? orderTaxRate;
+      if (taxesIncluded) {
+        expectedSourceGrossCents += Math.round(rawShipPrice * 100);
+      }
+      const amt =
+        taxesIncluded && shipTaxRate !== undefined && shipTaxRate > 0
+          ? round2(rawShipPrice / (1 + shipTaxRate / 100))
+          : round2(rawShipPrice);
+      let shipCat: TaxCategoryCode = "S";
+      let shipPct: number | undefined = shipTaxRate;
+      if (shipTaxRate === undefined || shipTaxRate === 0) {
+        shipCat = "Z";
+        shipPct = 0;
+        reviewItems.push({
+          code: "AMBIGUOUS_ZERO_VAT",
+          fieldPath: `allowancesCharges[${sIdx}].taxCategory`,
+          message: `Shopify shipping line ${sIdx + 1} has missing or 0% VAT rate without an explicit tax category. Confirm tax treatment before export.`,
+          options: ["S", "K", "G", "Z", "E", "AE"],
+        });
+      }
       allowancesCharges.push({
         isCharge: true,
         amount: amt,
         reason: String(ship.title ?? "Freight & Shipping"),
-        taxCategory: orderTaxRate === 0 ? "K" : "S",
-        taxPercent: orderTaxRate,
+        taxCategory: shipCat,
+        taxPercent: shipPct ?? 0,
       });
     }
   }
@@ -435,10 +638,13 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     },
     payment: {
       meansCode: iban ? "58" : "48",
-      paymentTerms: String(obj.payment_terms?.payment_terms_name ?? "Net 30 days"),
+      ...(obj.payment_terms?.payment_terms_name
+        ? { paymentTerms: String(obj.payment_terms.payment_terms_name) }
+        : {}),
       ...(iban ? { iban } : {}),
     },
     lines,
+    ...(reviewItems.length ? { reviewItems } : {}),
     ...(allowancesCharges.length ? { allowancesCharges } : {}),
     taxBreakdown: [],
     totals: {
@@ -450,7 +656,41 @@ function mapShopifyJson(obj: Record<string, any>, profile: InvoiceProfile): EN16
     },
   };
 
-  return recalculateInvoiceTotals(base);
+  const result = recalculateInvoiceTotals(base);
+  const rawSourceTotal = obj.total_price ?? obj.current_total_price;
+  const hasSourceTotal = rawSourceTotal !== undefined && rawSourceTotal !== null && String(rawSourceTotal).trim() !== "";
+  const parsedSourceTotal = hasSourceTotal ? Number(rawSourceTotal) : NaN;
+  const authoritativeGrossCents =
+    hasSourceTotal && Number.isFinite(parsedSourceTotal)
+      ? Math.round(parsedSourceTotal * 100)
+      : taxesIncluded
+      ? expectedSourceGrossCents
+      : null;
+  if (authoritativeGrossCents !== null) {
+    if (authoritativeGrossCents < 0) {
+      result.reviewItems = [
+        ...(result.reviewItems ?? []),
+        {
+          code: "NEGATIVE_SOURCE_TOTAL",
+          fieldPath: "totals.taxInclusiveAmount",
+          message: `Shopify source total is negative (${(authoritativeGrossCents / 100).toFixed(2)}). Confirm credit note (381) handling before export.`,
+        },
+      ];
+    } else {
+      const computedGrossCents = Math.round(result.totals.taxInclusiveAmount * 100);
+      if (Math.abs(computedGrossCents - authoritativeGrossCents) >= 1) {
+        result.reviewItems = [
+          ...(result.reviewItems ?? []),
+          {
+            code: "TAX_INCLUSIVE_ROUNDING_DRIFT",
+            fieldPath: "totals.taxInclusiveAmount",
+            message: `Mapped gross total (${result.totals.taxInclusiveAmount.toFixed(2)}) differs from Shopify source total (${(authoritativeGrossCents / 100).toFixed(2)}). Confirm net prices or rounding adjustment before export.`,
+          },
+        ];
+      }
+    }
+  }
+  return result;
 }
 
 /**
@@ -493,16 +733,62 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
   const rawLines: any[] =
     obj.lines ?? obj.items ?? obj.lineItems ?? obj.line_items ?? obj.rows ?? [];
 
+  const reviewItems: ReviewItem[] = [];
   const lines: InvoiceLine[] = (Array.isArray(rawLines) ? rawLines : []).map((ln: any, idx: number) => {
-    const qty = Number(ln.quantity ?? ln.qty ?? 1);
-    const unitPrice = Number(ln.unitPrice ?? ln.unit_price ?? ln.price ?? ln.rate ?? 0);
+    const rawQty = ln.quantity ?? ln.qty;
+    const rawPrice = ln.unitPrice ?? ln.unit_price ?? ln.price ?? ln.rate;
+    const rawBaseQty = ln.priceBaseQuantity ?? ln.price_base_quantity ?? ln.baseQuantity ?? ln.base_quantity;
+    const rawBaseUnit = ln.priceBaseUnitCode ?? ln.price_base_unit_code ?? ln.baseUnitCode ?? ln.base_unit_code;
+
+    // Validate raw string decimal precision BEFORE JS Number() coercion erases trailing digits!
+    for (const [fName, rawV] of [
+      ["quantity", rawQty],
+      ["unitPrice", rawPrice],
+      ["priceBaseQuantity", rawBaseQty],
+    ] as const) {
+      if (typeof rawV === "string" && rawV.trim()) {
+        const prec = parseExactDecimal(rawV);
+        if (!prec.ok) {
+          reviewItems.push({
+            code: "PRECISION_EXCEEDED",
+            fieldPath: `lines[${idx}].${fName}`,
+            message: prec.reason,
+          });
+        }
+      }
+    }
+
+    const qty = rawQty === undefined || rawQty === null || rawQty === "" ? 1 : Number(rawQty);
+    const unitPrice = Number(rawPrice ?? 0);
+    const priceBaseQuantity =
+      rawBaseQty !== undefined && rawBaseQty !== null && rawBaseQty !== "" && Number.isFinite(Number(rawBaseQty))
+        ? Number(rawBaseQty)
+        : undefined;
+    const priceBaseUnitCode =
+      typeof rawBaseUnit === "string" && rawBaseUnit.trim()
+        ? normalizeUnitCode(rawBaseUnit)
+        : undefined;
     const allowanceAmount = Number(ln.allowanceAmount ?? ln.allowance_amount ?? ln.discount ?? 0) || 0;
     const chargeAmount = Number(ln.chargeAmount ?? ln.charge_amount ?? ln.surcharge ?? 0) || 0;
     const pct = numeric(ln.taxPercent ?? ln.tax_percent ?? ln.vatRate ?? ln.vat_rate ?? ln.vat_percent ?? ln.tax_rate) ?? defaultVat;
-    const rawCat = String(ln.taxCategory ?? ln.tax_category ?? ln.vat_category ?? (pct === 0 ? "Z" : "S"))
-      .trim()
-      .toUpperCase() as TaxCategoryCode;
+    const explicitCat = String(ln.taxCategory ?? ln.tax_category ?? ln.vat_category ?? "").trim().toUpperCase();
+    let taxCategory: TaxCategoryCode | "" = "";
+    if (["S", "Z", "E", "AE", "K", "G", "O"].includes(explicitCat)) {
+      taxCategory = explicitCat as TaxCategoryCode;
+    } else if (pct !== undefined && pct > 0) {
+      taxCategory = "S";
+    } else if (pct === 0) {
+      reviewItems.push({
+        code: "AMBIGUOUS_ZERO_VAT",
+        fieldPath: `lines[${idx}].taxCategory`,
+        message: `Line ${idx + 1} has 0% VAT without an explicit VAT category. Confirm Z, E, AE, K, G, or O.`,
+        options: ["Z", "E", "AE", "K", "G", "O"],
+      });
+    } else {
+      taxCategory = "S";
+    }
     const rawNet = ln.lineNetAmount ?? ln.line_net_amount ?? ln.net_amount;
+    const denom = priceBaseQuantity && priceBaseQuantity > 0 ? priceBaseQuantity : 1;
 
     return {
       id: String(ln.id ?? ln.line_id ?? idx + 1),
@@ -512,14 +798,16 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
       quantity: Number.isFinite(qty) ? qty : 1,
       unitCode: normalizeUnitCode(ln.unitCode ?? ln.unit_code ?? ln.unit ?? ln.uom ?? "C62"),
       unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
-      ...(allowanceAmount > 0 ? { allowanceAmount } : {}),
-      ...(chargeAmount > 0 ? { chargeAmount } : {}),
+      ...(priceBaseQuantity !== undefined ? { priceBaseQuantity } : {}),
+      ...(priceBaseUnitCode ? { priceBaseUnitCode } : {}),
+      ...(allowanceAmount !== 0 ? { allowanceAmount } : {}),
+      ...(chargeAmount !== 0 ? { chargeAmount } : {}),
       lineNetAmount:
         rawNet !== undefined && Number.isFinite(Number(rawNet))
           ? Number(rawNet)
-          : round2(qty * unitPrice - allowanceAmount + chargeAmount),
-      taxCategory: rawCat,
-      taxPercent: rawCat === "S" ? pct : 0,
+          : round2((qty * unitPrice) / denom - allowanceAmount + chargeAmount),
+      taxCategory,
+      ...(pct !== undefined ? { taxPercent: pct } : {}),
     };
   });
 
@@ -645,9 +933,9 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
     },
     payment: {
       meansCode,
-      paymentTerms: String(
-        obj.payment?.paymentTerms ?? obj.paymentTerms ?? "Net 30 days"
-      ),
+      ...(obj.payment?.paymentTerms ?? obj.paymentTerms
+        ? { paymentTerms: String(obj.payment?.paymentTerms ?? obj.paymentTerms) }
+        : {}),
       ...(obj.payment?.remittanceInformation
         ? { remittanceInformation: String(obj.payment.remittanceInformation) }
         : {}),
@@ -656,6 +944,7 @@ function mapGenericErpJson(obj: Record<string, any>, profile: InvoiceProfile): E
       ...(obj.payment?.bic ?? obj.bic ? { bic: String(obj.payment?.bic ?? obj.bic).toUpperCase() } : {}),
     },
     lines,
+    ...(reviewItems.length ? { reviewItems } : {}),
     ...(Array.isArray(obj.allowancesCharges) ? { allowancesCharges: obj.allowancesCharges } : {}),
     taxBreakdown: Array.isArray(obj.taxBreakdown) ? obj.taxBreakdown : [],
     totals: obj.totals ?? {
@@ -688,115 +977,8 @@ function flatKeys(keys: string[]): string[] {
 const sellerHeaders = flatKeys(sellerKeys);
 const buyerHeaders = flatKeys(buyerKeys);
 
-/**
- * Deterministic CSV invoice mapper (header + line rows).
- */
 function mapCsvRows(csvText: string, profile: InvoiceProfile): EN16931Invoice {
-  const rows = csvText
-    .trim()
-    .split(/\r?\n/)
-    .map((r) => r.trim())
-    .filter(Boolean);
-  if (rows.length < 2) {
-    throw new Error("CSV input requires a header row and at least one item row.");
-  }
-  const splitCsv = (line: string): string[] => {
-    const res: string[] = [];
-    let cur = "";
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        inQuotes = !inQuotes;
-      } else if ((ch === "," || ch === ";") && !inQuotes) {
-        res.push(cur.trim());
-        cur = "";
-      } else {
-        cur += ch;
-      }
-    }
-    res.push(cur.trim());
-    return res;
-  };
-
-  const headers = splitCsv(rows[0]).map(normalizeHeader);
-  const records = rows.slice(1).map((line) => {
-    const cols = splitCsv(line);
-    const rec: Record<string, string> = {};
-    headers.forEach((h, i) => {
-      rec[h] = cols[i] ?? "";
-    });
-    return rec;
-  });
-
-  const first = records[0];
-  const sellerCC = normalizeCountryCode(first.seller_country || first.seller_country_code);
-  const buyerCC = normalizeCountryCode(first.buyer_country || first.buyer_country_code);
-
-  const lines: InvoiceLine[] = records.map((rec, idx) => {
-    const qty = Number(rec.quantity || rec.qty || 1) || 1;
-    const price = Number(rec.unit_price || rec.price || 0) || 0;
-    const pct = numeric(rec.vat_rate || rec.tax_percent || rec.tax_rate);
-    return {
-      id: String(idx + 1),
-      name: rec.item_name || rec.description || rec.item || `Item ${idx + 1}`,
-      quantity: qty,
-      unitCode: normalizeUnitCode(rec.unit || rec.unit_code || "C62"),
-      unitPrice: price,
-      lineNetAmount: round2(qty * price),
-      taxCategory: pct === 0 ? "Z" : "S",
-      taxPercent: pct,
-    };
-  });
-
-  const iban = first.iban || first.seller_iban;
-  return recalculateInvoiceTotals({
-    profile,
-    invoiceNumber: invoiceNumberOf(first),
-    issueDate: toIsoDate(issueDateOf(first)),
-    ...(first.due_date ? { dueDate: toIsoDate(first.due_date) } : {}),
-    typeCode: "380",
-    currencyCode: (first.currency_code || first.currency || "EUR").toUpperCase(),
-    ...(first.buyer_reference || first.leitweg_id
-      ? { buyerReference: first.buyer_reference || first.leitweg_id }
-      : {}),
-    seller: {
-      name: partyName(first, sellerHeaders, "seller"),
-      ...sellerIdentifiers(first, {}),
-      address: {
-        ...(first.seller_street ? { line1: first.seller_street } : {}),
-        ...(first.seller_city ? { city: first.seller_city } : {}),
-        ...(first.seller_zip ? { postalCode: first.seller_zip } : {}),
-        countryCode: sellerCC,
-      },
-    },
-    buyer: {
-      name: partyName(first, buyerHeaders, "buyer"),
-      ...(first.buyer_vat || first.buyer_vat_id
-        ? { vatId: (first.buyer_vat || first.buyer_vat_id).replace(/\s+/g, "").toUpperCase() }
-        : {}),
-      address: {
-        ...(first.buyer_street ? { line1: first.buyer_street } : {}),
-        ...(first.buyer_city ? { city: first.buyer_city } : {}),
-        ...(first.buyer_zip ? { postalCode: first.buyer_zip } : {}),
-        countryCode: buyerCC,
-      },
-    },
-    payment: {
-      meansCode: iban ? "58" : "48",
-      paymentTerms: "Net 30 days",
-      ...(iban ? { iban } : {}),
-    },
-    lines,
-    taxBreakdown: [],
-    totals: {
-      sumOfLineNetAmounts: 0,
-      taxExclusiveAmount: 0,
-      taxTotalAmount: 0,
-      taxInclusiveAmount: 0,
-      payableAmount: 0,
-    },
-  });
+  return mapSingleCsvInvoice(csvText, profile);
 }
 
 /**
@@ -831,6 +1013,25 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
   const vatPct = numeric(vatPctMatch?.[1]);
 
   // Match item patterns like "12 hours of Consulting at 150 EUR" or "5x Widget @ 49.90"
+  const reviewItems: ReviewItem[] = [];
+  const hasExplicitReverseCharge = /\b(?:reverse\s+charge|autoliquidation|§\s*13b\s*UStG)\b/i.test(text);
+  const hasExplicitKleinunternehmer = /\b(?:§\s*19\s*UStG|Kleinunternehmerregelung)\b/i.test(text);
+  const inferPlainTaxCat = (lineIdx: number): TaxCategoryCode | "" => {
+    if (hasExplicitReverseCharge) return "AE";
+    if (hasExplicitKleinunternehmer) return "E";
+    if (vatPct !== undefined && vatPct > 0) return "S";
+    if (vatPct === 0) {
+      reviewItems.push({
+        code: "AMBIGUOUS_ZERO_VAT",
+        fieldPath: `lines[${lineIdx}].taxCategory`,
+        message: "Plain-text invoice specifies 0% VAT without an explicit statutory basis. Confirm Z, E, AE, K, G, or O.",
+        options: ["Z", "E", "AE", "K", "G", "O"],
+      });
+      return "";
+    }
+    return "S";
+  };
+
   const lines: InvoiceLine[] = [];
   const lineRegex =
     /(\d+(?:\.\d+)?)\s*(hours?|hrs?|days?|pieces?|pcs|units?|months?|licenses?)?\s*(?:of|x|\*)?\s*([A-Za-z][A-Za-z0-9 &/_-]{2,50}?)\s*(?:at|@|for|-)\s*(?:€|EUR\s*)?(\d+(?:\.\d+)?)/gi;
@@ -840,6 +1041,7 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
     const unitCode = normalizeUnitCode(m[2] || "C62");
     const name = m[3].trim();
     const unitPrice = Number(m[4]) || 0;
+    const cat = inferPlainTaxCat(lines.length);
     lines.push({
       id: String(lines.length + 1),
       name,
@@ -847,8 +1049,8 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
       unitCode,
       unitPrice,
       lineNetAmount: round2(qty * unitPrice),
-      taxCategory: vatPct === 0 ? "AE" : "S",
-      taxPercent: vatPct,
+      taxCategory: cat,
+      ...(cat === "S" ? { taxPercent: vatPct } : cat && cat !== "O" ? { taxPercent: 0 } : {}),
     });
   }
 
@@ -857,16 +1059,19 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
       text
     );
     const price = numeric(amtMatch?.[1]);
-    if (price !== undefined) lines.push({
-      id: "1",
-      name: "Professional Services",
-      quantity: 1,
-      unitCode: "C62",
-      unitPrice: price,
-      lineNetAmount: round2(price),
-      taxCategory: vatPct === 0 ? "AE" : "S",
-      taxPercent: vatPct,
-    });
+    if (price !== undefined) {
+      const cat = inferPlainTaxCat(0);
+      lines.push({
+        id: "1",
+        name: "Professional Services",
+        quantity: 1,
+        unitCode: "C62",
+        unitPrice: price,
+        lineNetAmount: round2(price),
+        taxCategory: cat,
+        ...(cat === "S" ? { taxPercent: vatPct } : cat && cat !== "O" ? { taxPercent: 0 } : {}),
+      });
+    }
   }
 
   const sellerCC = sellerVatId ? sellerVatId.slice(0, 2).toUpperCase() : "";
@@ -890,10 +1095,10 @@ function mapPlainTextHeuristic(text: string, profile: InvoiceProfile): EN16931In
     },
     payment: {
       meansCode: iban ? "58" : "48",
-      paymentTerms: "Net 30 days",
       ...(iban ? { iban } : {}),
     },
     lines,
+    ...(reviewItems.length ? { reviewItems } : {}),
     taxBreakdown: [],
     totals: {
       sumOfLineNetAmounts: 0,
@@ -923,14 +1128,8 @@ async function runWorkersAiExtraction(
   rawText: string,
   profile: InvoiceProfile,
   priorIssues?: ValidationIssue[]
-): Promise<{ parsed: Record<string, any> | null; tokensUsed: number }> {
-  const truncatedInput = rawText.slice(0, 7000);
-  const errorFeedback = priorIssues?.length
-    ? `\nFix these EN 16931 validation issues using ONLY facts present in the source input (do NOT invent fake VAT IDs or IBANs):\n${priorIssues
-        .map((e) => `- [${e.ruleId} / ${e.btCode}] ${e.fieldPath}: ${e.message}`)
-        .join("\n")}`
-    : "";
-
+): Promise<{ parsed: Record<string, any> | null; tokensUsed: number; failed: boolean }> {
+  const safeProfile = sanitizeInvoiceProfile(profile, "EN16931");
   const systemPrompt = [
     "You are ClearInvoice EU's deterministic EN 16931 semantic invoice extractor.",
     "Extract the input into a strict JSON object matching EN16931Invoice:",
@@ -939,16 +1138,45 @@ async function runWorkersAiExtraction(
     `"buyer": { "name": string, "vatId"?: string, "legalRegistrationId"?: string, "address": { "line1"?: string, "city"?: string, "postalCode"?: string, "countryCode": "ISO-2" } },`,
     `"payment": { "meansCode": "58"|"30"|"48", "paymentTerms"?: string, "iban"?: string, "bic"?: string },`,
     `"lines": [{ "id": string, "name": string, "quantity": number, "unitCode": "C62"|"HUR"|"DAY"|"MON"|"KGM"|"LS", "unitPrice": number, "taxCategory": "S"|"Z"|"E"|"AE"|"K", "taxPercent": number }] }`,
-    `Target profile: ${profile}. Convert Stripe cent integers to major decimal units (e.g. 15000 -> 150.00). Never invent VAT IDs or IBANs not present in the input. Respond with JSON ONLY.`,
+    `Target profile: ${safeProfile}. Convert Stripe cent integers to major decimal units (e.g. 15000 -> 150.00). Never invent VAT IDs or IBANs not present in the input. Respond with JSON ONLY.`,
   ].join(" ");
+
+  const maxOutputTokens = 1024;
+  const sysBytes = utf8ByteLength(systemPrompt);
+  if (sysBytes + maxOutputTokens >= AI_PER_CALL_BUDGET) {
+    return { parsed: null, tokensUsed: 0, failed: true };
+  }
+  // Per-call reservation share is 4096 tokens (8192 covers up to 2 extraction calls even at 1 token/byte).
+  const maxUserBytes = Math.min(
+    AI_USER_MESSAGE_MAX_BYTES,
+    AI_PER_CALL_BUDGET - sysBytes - maxOutputTokens
+  );
+  const prefix = "SOURCE INPUT:\n";
+  let userContent: string;
+  if (priorIssues?.length) {
+    const inputBudget = Math.min(1150, Math.floor(maxUserBytes * 0.6));
+    const truncatedInput = truncateUtf8Bytes(rawText, inputBudget);
+    const rawFeedback = `\nFix these EN 16931 validation issues using ONLY facts present in the source input (do NOT invent fake VAT IDs or IBANs):\n${priorIssues
+      .slice(0, 12)
+      .map((e) => `- [${e.ruleId} / ${e.btCode}] ${e.fieldPath}: ${e.message}`)
+      .join("\n")}`;
+    const remainingForFeedback = Math.max(
+      0,
+      maxUserBytes - utf8ByteLength(prefix) - utf8ByteLength(truncatedInput)
+    );
+    const errorFeedback = truncateUtf8Bytes(rawFeedback, remainingForFeedback);
+    userContent = truncateUtf8Bytes(`${prefix}${truncatedInput}${errorFeedback}`, maxUserBytes);
+  } else {
+    userContent = truncateUtf8Bytes(`${prefix}${rawText}`, maxUserBytes);
+  }
 
   try {
     const resp = (await ai.run(WORKERS_AI_MODEL as any, {
       messages: [
         { role: "system", content: systemPrompt },
-        { role: "user", content: `SOURCE INPUT:\n${truncatedInput}${errorFeedback}` },
+        { role: "user", content: userContent },
       ],
-      max_tokens: 1400,
+      max_tokens: maxOutputTokens,
       temperature: 0,
     })) as any;
 
@@ -960,22 +1188,24 @@ async function runWorkersAiExtraction(
         : JSON.stringify(resp?.response ?? "");
     const usageTokens =
       Number(resp?.usage?.total_tokens) ||
-      Math.ceil((systemPrompt.length + truncatedInput.length + text.length) / 4);
+      Math.ceil((utf8ByteLength(systemPrompt) + utf8ByteLength(userContent) + utf8ByteLength(text)) / 4);
     return {
       parsed: extractFirstJsonObject(text),
       tokensUsed: usageTokens,
+      failed: false,
     };
   } catch {
-    return { parsed: null, tokensUsed: 0 };
+    return { parsed: null, tokensUsed: 0, failed: true };
   }
 }
 
 /**
- * Deterministic normalization & arithmetic repair pass used inside the 3-turn verifier loop.
- * Fixes normalizable code lists, currency casing, unit names, country names, and penny totals
- * WITHOUT fabricating missing legal/tax identifiers.
+ * Safe automatic normalization & arithmetic repair pass.
+ * Fixes unambiguous code lists (country capitalization, UN/ECE unit aliases, currency casing)
+ * and recalculates undisputed penny totals WITHOUT fabricating payment terms, flipping negative
+ * prices, guessing missing VAT categories, or fabricating legal/tax identifiers.
  */
-export function applyDeterministicSelfRepair(
+export function applySafeAutoRepair(
   invoice: EN16931Invoice,
   profile: InvoiceProfile
 ): EN16931Invoice {
@@ -1000,32 +1230,37 @@ export function applyDeterministicSelfRepair(
   }
 
   next.lines = (next.lines || []).map((line, idx) => {
-    const unitPrice = line.unitPrice < 0 ? Math.abs(line.unitPrice) : line.unitPrice;
-    const taxCategory = (line.taxCategory ? String(line.taxCategory).trim().toUpperCase() : "S") as TaxCategoryCode;
+    // NEVER apply Math.abs() to negative unitPrice! Preserve negative prices for BR-27 / review.
+    const rawCat = String(line.taxCategory ?? "").trim().toUpperCase();
     return {
       ...line,
       id: line.id?.trim() || String(idx + 1),
       unitCode: normalizeUnitCode(line.unitCode),
-      unitPrice,
-      taxCategory,
+      taxCategory: rawCat as TaxCategoryCode | "",
     };
   });
 
   if (Array.isArray(next.allowancesCharges)) {
     next.allowancesCharges = next.allowancesCharges.map((ac) => ({
       ...ac,
-      taxCategory: (ac.taxCategory ? String(ac.taxCategory).trim().toUpperCase() : "S") as TaxCategoryCode,
+      taxCategory: (ac.taxCategory ? String(ac.taxCategory).trim().toUpperCase() : "") as TaxCategoryCode,
     }));
   }
 
+  // Never fabricate paymentTerms = "Net 30 days"!
   if (!next.payment) {
-    next.payment = { meansCode: "48", paymentTerms: "Net 30 days" };
-  }
-  if (!next.dueDate && !next.payment.paymentTerms?.trim()) {
-    next.payment.paymentTerms = "Net 30 days";
+    next.payment = {};
   }
 
   return recalculateInvoiceTotals(next);
+}
+
+/** Backwards-compatible alias delegating to applySafeAutoRepair. */
+export function applyDeterministicSelfRepair(
+  invoice: EN16931Invoice,
+  profile: InvoiceProfile
+): EN16931Invoice {
+  return applySafeAutoRepair(invoice, profile);
 }
 
 function collectHumanInputGaps(report: ValidationReport, invoice: EN16931Invoice): HumanInputGap[] {
@@ -1092,10 +1327,12 @@ export async function mapMessyInputToEn16931(
   rawInput: unknown,
   options: MapInvoiceOptions = {}
 ): Promise<MapInvoiceResult> {
-  const profile: InvoiceProfile = options.profile ?? "EN16931";
+  const profile: InvoiceProfile = sanitizeInvoiceProfile(options.profile, "EN16931");
   const verificationTurns: VerificationTurnTrace[] = [];
   let aiTokensUsed = 0;
   let usedWorkersAi = false;
+  let aiAttempted = false;
+  let aiCallFailed = false;
 
   let rawString = "";
   let parsedJson: Record<string, any> | null = null;
@@ -1177,15 +1414,18 @@ export async function mapMessyInputToEn16931(
     }
   } else if (
     rawString.includes("\n") &&
-    /^[\w" -]+[,;][\w" -]+(?:[,;]|$)/.test(rawString.split(/\r?\n/)[0] ?? "")
+    /^(?:sep=[,;\t]\r?\n)?[^\r\n]+[,;\t][^\r\n]+/.test(rawString.replace(/^\uFEFF/, "").split(/\r?\n/)[0] ?? "") &&
+    !/^(?:invoice|facture|rechnung)\s*[:#]/i.test(rawString.replace(/^\uFEFF/, "").trim())
   ) {
     sourceKind = "csv";
     candidate = mapCsvRows(rawString, profile);
   } else {
     sourceKind = "plain-text";
     if (options.ai && options.allowAi !== false) {
+      aiAttempted = true;
       const aiRes = await runWorkersAiExtraction(options.ai, rawString, profile);
       aiTokensUsed += aiRes.tokensUsed;
+      if (aiRes.failed) aiCallFailed = true;
       if (aiRes.parsed) {
         usedWorkersAi = true;
         candidate = mapGenericErpJson(aiRes.parsed, profile);
@@ -1208,6 +1448,9 @@ export async function mapMessyInputToEn16931(
   // Normalize before the first validation, including drafts that never need a repair turn.
   if (candidate.seller.vatId) candidate.seller.vatId = candidate.seller.vatId.replace(/[\s-]+/g, "").toUpperCase();
   if (candidate.payment.iban) candidate.payment.iban = candidate.payment.iban.replace(/[\s-]+/g, "").toUpperCase();
+
+  // Capture immutable pre-repair baseline before any self-repair turns
+  const originalInvoice = structuredClone(candidate);
 
   // Verifier Turn 1
   let report = validateInvoice(candidate, { profile: candidate.profile ?? profile });
@@ -1254,6 +1497,7 @@ export async function mapMessyInputToEn16931(
   // Verifier Turn 3: Workers AI Self-Correction Turn (if env.AI is enabled and semantic gaps might hide in raw payload)
   if (shouldRepair && !report.valid && options.ai && options.allowAi !== false) {
     const prevRuleIds = new Set(report.errors.map((e) => e.ruleId));
+    aiAttempted = true;
     const aiRetry = await runWorkersAiExtraction(
       options.ai,
       rawString,
@@ -1261,6 +1505,7 @@ export async function mapMessyInputToEn16931(
       report.errors
     );
     aiTokensUsed += aiRetry.tokensUsed;
+    if (aiRetry.failed) aiCallFailed = true;
     if (aiRetry.parsed) {
       usedWorkersAi = true;
       const aiCandidate = applyDeterministicSelfRepair(
@@ -1295,9 +1540,12 @@ export async function mapMessyInputToEn16931(
 
   return {
     invoice: candidate,
+    originalInvoice,
     validation: report,
     sourceKind,
     usedWorkersAi,
+    aiAttempted,
+    aiCallFailed,
     aiTokensUsed,
     turnsExecuted: verificationTurns.length,
     verificationTurns,

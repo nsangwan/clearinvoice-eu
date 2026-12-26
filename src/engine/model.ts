@@ -1,3 +1,5 @@
+import { computeLineNetCentsExact, computeVatCentsExact, fmtDecimal, fmtPrice, parseExactDecimal } from "./decimal";
+
 /**
  * Canonical EN 16931 Semantic Data Model (CEN/TC 434)
  * Covers Factur-X 1.0.07 (EN 16931 profile), XRechnung 3.0, and Peppol BIS Billing 3.0.
@@ -129,6 +131,56 @@ export interface DocumentAllowanceCharge {
   taxPercent?: number;
 }
 
+export interface SellerTaxRepresentative {
+  /** BT-62: Seller tax representative name (BR-18) */
+  name?: string;
+  /** BT-63: Seller tax representative VAT identifier (BR-56) */
+  vatId?: string;
+  /** BG-12: Seller tax representative postal address (BR-19 / BR-20) */
+  address?: PostalAddress;
+}
+
+export interface InvoicingPeriod {
+  /** BT-73: Invoicing period start date (YYYY-MM-DD) */
+  startDate?: string;
+  /** BT-74: Invoicing period end date (YYYY-MM-DD) */
+  endDate?: string;
+}
+
+export interface DeliveryInformation {
+  /** BT-72: Actual delivery date (YYYY-MM-DD) */
+  actualDeliveryDate?: string;
+  /** BT-80: Deliver-to country code (ISO 3166-1 alpha-2, distinct from buyer BT-55) */
+  countryCode?: string;
+  /** BG-14: Invoicing period */
+  invoicingPeriod?: InvoicingPeriod;
+}
+
+export interface ReviewItem {
+  code: string;
+  fieldPath: string;
+  message: string;
+  options?: string[];
+}
+
+export interface SourceXmlNegativeAdjustment {
+  ruleId: "BR-41" | "BR-42";
+  btCode: "BT-136" | "BT-141";
+  fieldPath: string;
+  amount: number;
+  message: string;
+}
+
+export interface SourceXmlDiagnostics {
+  emptyElements: string[];
+  currencyMismatch?: string;
+  namespaceError?: string;
+  duplicateTotals?: string[];
+  negativeLineAdjustments?: SourceXmlNegativeAdjustment[];
+}
+
+export type InvoiceVerificationStatus = "FAILED" | "REVIEW_REQUIRED" | "INTERNAL_CHECKS_PASSED";
+
 export interface InvoiceLine {
   /** BT-126: Invoice line identifier */
   id: string;
@@ -144,23 +196,27 @@ export interface InvoiceLine {
   unitCode: string;
   /** BT-146: Item net price (must be >= 0 per BR-27) */
   unitPrice: number;
+  /** BT-149: Item price base quantity (defaults to 1 when omitted) */
+  priceBaseQuantity?: number;
+  /** BT-150: Item price base quantity unit of measure code */
+  priceBaseUnitCode?: string;
   /** BT-136: Line allowance amount (optional discount) */
   allowanceAmount?: number;
   /** BT-141: Line charge amount (optional surcharge) */
   chargeAmount?: number;
   /** BT-131: Invoice line net amount (2 decimals) */
   lineNetAmount: number;
-  /** BT-151: Invoiced item VAT category code */
-  taxCategory: TaxCategoryCode;
-  /** BT-152: Invoiced item VAT rate percentage */
+  /** BT-151: Invoiced item VAT category code (may be empty/undefined when source is ambiguous) */
+  taxCategory: TaxCategoryCode | "";
+  /** BT-152: Invoiced item VAT rate percentage (undefined when absent, e.g. category O) */
   taxPercent?: number;
 }
 
 export interface VatBreakdown {
   /** BT-118: VAT category code */
   taxCategory: TaxCategoryCode;
-  /** BT-119: VAT category rate percentage */
-  taxPercent: number;
+  /** BT-119: VAT category rate percentage (omitted for category O) */
+  taxPercent?: number;
   /** BT-116: VAT category taxable amount (2 decimals) */
   taxableAmount: number;
   /** BT-117: VAT category tax amount (2 decimals) */
@@ -205,6 +261,14 @@ export interface EN16931Invoice {
   dueDate?: string;
   /** BT-72: Actual delivery date (YYYY-MM-DD) */
   actualDeliveryDate?: string;
+  /** BG-13 / BG-14 / BT-80: Delivery information & invoicing period */
+  delivery?: DeliveryInformation;
+  /** BG-11: Seller tax representative party (BT-62, BT-63, BG-12) */
+  sellerTaxRepresentative?: SellerTaxRepresentative;
+  /** Unresolved material commercial review items (forces REVIEW_REQUIRED status) */
+  reviewItems?: ReviewItem[];
+  /** Source-level XML diagnostics preserved before normalization */
+  sourceDiagnostics?: SourceXmlDiagnostics;
   /** BT-3: Invoice type code ("380" Commercial invoice, "381" Credit note) */
   typeCode: InvoiceTypeCode;
   /** BT-5: Invoice currency code (ISO 4217) */
@@ -256,12 +320,23 @@ export interface ValidationIssue {
 
 export interface ValidationReport {
   valid: boolean;
+  status?: InvoiceVerificationStatus;
   profile: InvoiceProfile;
   rulesChecked: number;
   passedRules: string[];
   errors: ValidationIssue[];
   warnings: ValidationIssue[];
+  reviewItems?: ReviewItem[];
   checkedAt: string;
+}
+
+export function computeInvoiceStatus(
+  validation: Pick<ValidationReport, "errors">,
+  reviewItems?: ReviewItem[]
+): InvoiceVerificationStatus {
+  if (validation.errors.length > 0) return "FAILED";
+  if (reviewItems && reviewItems.length > 0) return "REVIEW_REQUIRED";
+  return "INTERNAL_CHECKS_PASSED";
 }
 
 /**
@@ -294,18 +369,20 @@ export function fmt2(value: number): string {
   return round2(value).toFixed(2);
 }
 
-/** Format quantity/price up to 4 decimal places trimming trailing zeros after 2 decimals */
+/** Format quantity/price losslessly up to 8 decimal places trimming trailing zeros */
 export function fmtQty(value: number | undefined): string {
   if (value === undefined) return "";
   if (!Number.isFinite(value)) return "0";
-  const fixed4 = value.toFixed(4);
-  return fixed4.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0000$/, "");
+  return fmtDecimal(value);
 }
+
+export { fmtPrice, computeLineNetCentsExact, parseExactDecimal };
 
 /**
  * Deterministically recomputes line net amounts, VAT breakdown (BG-23), and document totals (BG-22)
- * from line quantities, unit prices, allowances/charges, and prepaid amounts.
- * Uses integer-cent accumulation so BR-CO-10..BR-CO-17 and BR-S-08..BR-S-09 hold without float drift.
+ * from line quantities, unit prices, priceBaseQuantity (BT-149), allowances/charges, and prepaid amounts.
+ * Uses exact BigInt rational arithmetic so BR-CO-10..BR-CO-17 and BR-S-08..BR-S-09 hold without float drift.
+ * Never fabricates a missing taxCategory (preserves empty taxCategory for REVIEW_REQUIRED).
  */
 export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoice {
   const clone: EN16931Invoice = structuredClone(invoice);
@@ -313,17 +390,28 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
   const lines = clone.lines.map((line, idx) => {
     const qty = Number(line.quantity) || 0;
     const price = Number(line.unitPrice) || 0;
+    const baseQty = line.priceBaseQuantity !== undefined ? Number(line.priceBaseQuantity) : undefined;
     const allowanceCents = toCents(Number(line.allowanceAmount) || 0);
     const chargeCents = toCents(Number(line.chargeAmount) || 0);
     const allowance = fromCents(allowanceCents);
     const charge = fromCents(chargeCents);
-    const lineNetCents = toCents(qty * price) - allowanceCents + chargeCents;
+    const exact = computeLineNetCentsExact({
+      quantity: qty,
+      unitPrice: price,
+      priceBaseQuantity: baseQty && baseQty > 0 ? baseQty : 1,
+      allowanceAmount: allowance,
+      chargeAmount: charge,
+    });
+    const lineNetCents = exact.ok
+      ? exact.cents
+      : toCents((qty * price) / (baseQty && baseQty > 0 ? baseQty : 1)) - allowanceCents + chargeCents;
     const lineNetAmount = fromCents(lineNetCents);
     return {
       ...line,
       id: line.id?.trim() || String(idx + 1),
       quantity: qty,
       unitPrice: price,
+      ...(baseQty !== undefined ? { priceBaseQuantity: baseQty } : {}),
       ...(allowance ? { allowanceAmount: allowance } : {}),
       ...(charge ? { chargeAmount: charge } : {}),
       lineNetAmount,
@@ -346,34 +434,38 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
 
   const taxMap = new Map<
     string,
-    { category: TaxCategoryCode; percent: number; taxableCents: number; exemptionReason?: string; exemptionReasonCode?: string }
+    { category: TaxCategoryCode; percent?: number; taxableCents: number; exemptionReason?: string; exemptionReasonCode?: string }
   >();
 
+  const canonicalRateKey = (pct: number | undefined): string => {
+    if (pct === undefined || !Number.isFinite(pct)) return "NONE";
+    return String(pct);
+  };
+
   for (const line of lines) {
-    const cat = (String(line.taxCategory || "S").trim().toUpperCase() || "S") as TaxCategoryCode;
+    const rawCat = String(line.taxCategory ?? "").trim().toUpperCase();
+    if (!rawCat) continue; // Do NOT fabricate "S" when taxCategory is missing/ambiguous!
+    const cat = rawCat as TaxCategoryCode;
     line.taxCategory = cat;
-    const pct =
-      cat === "Z" ||
-      cat === "E" ||
-      cat === "AE" ||
-      cat === "K" ||
-      cat === "G" ||
-      cat === "O"
-        ? 0
-        : Number(line.taxPercent) || 0;
-    if (line.taxPercent != null) line.taxPercent = pct;
-    const key = `${cat}:${pct.toFixed(2)}`;
+    // Preserve supplied taxPercent faithfully so validator catches contradictory category/rate pairs (R6-03)!
+    const pct = line.taxPercent !== undefined && Number.isFinite(Number(line.taxPercent))
+      ? Number(line.taxPercent)
+      : undefined;
+    const key = `${cat}:${canonicalRateKey(pct)}`;
     const existing = taxMap.get(key) ?? { category: cat, percent: pct, taxableCents: 0 };
     existing.taxableCents += toCents(line.lineNetAmount);
     taxMap.set(key, existing);
   }
 
   for (const ac of docItems) {
-    const cat = (String(ac.taxCategory || "S").trim().toUpperCase() || "S") as TaxCategoryCode;
+    const rawCat = String(ac.taxCategory ?? "").trim().toUpperCase();
+    if (!rawCat) continue;
+    const cat = rawCat as TaxCategoryCode;
     ac.taxCategory = cat;
-    const pct = cat === "S" ? Number(ac.taxPercent) || 0 : 0;
-    if (ac.taxPercent != null) ac.taxPercent = pct;
-    const key = `${cat}:${pct.toFixed(2)}`;
+    const pct = ac.taxPercent !== undefined && Number.isFinite(Number(ac.taxPercent))
+      ? Number(ac.taxPercent)
+      : undefined;
+    const key = `${cat}:${canonicalRateKey(pct)}`;
     const existing = taxMap.get(key) ?? { category: cat, percent: pct, taxableCents: 0 };
     const deltaCents = ac.isCharge ? toCents(Number(ac.amount) || 0) : -toCents(Number(ac.amount) || 0);
     existing.taxableCents += deltaCents;
@@ -383,40 +475,57 @@ export function recalculateInvoiceTotals(invoice: EN16931Invoice): EN16931Invoic
   // Preserve any existing exemptionReason on matching categories
   const oldReasons = new Map<string, { reason?: string; code?: string }>();
   for (const tb of clone.taxBreakdown ?? []) {
-    oldReasons.set(`${tb.taxCategory}:${(Number(tb.taxPercent) || 0).toFixed(2)}`, {
+    const pctKey = canonicalRateKey(tb.taxPercent);
+    oldReasons.set(`${tb.taxCategory}:${pctKey}`, {
       reason: tb.exemptionReason,
       code: tb.exemptionReasonCode,
     });
   }
 
-  const taxBreakdown: VatBreakdown[] = Array.from(taxMap.entries()).map(([key, bucket]) => {
+  // Deterministic permutation-invariant sort by (category, numeric percent descending)
+  const sortedEntries = Array.from(taxMap.entries()).sort((a, b) => {
+    const cCmp = a[1].category.localeCompare(b[1].category);
+    if (cCmp !== 0) return cCmp;
+    return (b[1].percent ?? -1) - (a[1].percent ?? -1);
+  });
+
+  const precisionReviews: ReviewItem[] = [];
+  const taxBreakdown: VatBreakdown[] = sortedEntries.map(([key, bucket], bIdx) => {
     const taxableAmount = fromCents(bucket.taxableCents);
-    const taxAmount = round2((taxableAmount * bucket.percent) / 100);
+    let taxAmount = 0;
+    if (bucket.percent) {
+      const vatRes = computeVatCentsExact(bucket.taxableCents, bucket.percent);
+      if (vatRes.ok) {
+        taxAmount = fromCents(vatRes.cents);
+      } else {
+        taxAmount = round2((taxableAmount * bucket.percent) / 100);
+        precisionReviews.push({
+          code: "PRECISION_EXCEEDED",
+          fieldPath: `taxBreakdown[${bIdx}].taxPercent`,
+          message: vatRes.reason,
+        });
+      }
+    }
     const prev = oldReasons.get(key);
-    const defaultExemptionReason =
-      bucket.category === "AE"
-        ? "Reverse charge — Article 196 Council Directive 2006/112/EC"
-        : bucket.category === "K"
-        ? "Intra-community supply — Article 138 Council Directive 2006/112/EC"
-        : bucket.category === "E"
-        ? "Exempt from VAT — Council Directive 2006/112/EC"
-        : bucket.category === "G"
-        ? "Export outside the EU — Article 146 Council Directive 2006/112/EC"
-        : bucket.category === "O"
-        ? "Outside scope of VAT"
-        : undefined;
+    // Never invent statutory VAT exemption reasons during recalculation; preserve only supplied legal text.
     return {
       taxCategory: bucket.category,
-      taxPercent: bucket.percent,
+      ...(bucket.percent !== undefined ? { taxPercent: bucket.percent } : {}),
       taxableAmount,
       taxAmount,
-      ...(prev?.reason || defaultExemptionReason
-        ? { exemptionReason: prev?.reason ?? defaultExemptionReason }
-        : {}),
+      ...(prev?.reason ? { exemptionReason: prev.reason } : {}),
       ...(prev?.code ? { exemptionReasonCode: prev.code } : {}),
     };
   });
   clone.taxBreakdown = taxBreakdown;
+  if (precisionReviews.length > 0) {
+    const existingKeys = new Set((clone.reviewItems ?? []).map((r) => `${r.code}:${r.fieldPath}`));
+    const merged = [...(clone.reviewItems ?? [])];
+    for (const pr of precisionReviews) {
+      if (!existingKeys.has(`${pr.code}:${pr.fieldPath}`)) merged.push(pr);
+    }
+    clone.reviewItems = merged;
+  }
 
   const taxExclusiveCents = sumLineCents - allowancesCents + chargesCents;
   const taxTotalCents = taxBreakdown.reduce((acc, tb) => acc + toCents(tb.taxAmount), 0);

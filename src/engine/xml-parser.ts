@@ -1,15 +1,30 @@
 import { XMLParser } from "fast-xml-parser";
 import {
   specificationIds,
+  DeliveryInformation,
   DocumentAllowanceCharge,
   EN16931Invoice,
   InvoiceLine,
   InvoiceProfile,
   InvoiceTypeCode,
+  ReviewItem,
+  SellerTaxRepresentative,
+  SourceXmlDiagnostics,
   TaxCategoryCode,
   VatBreakdown,
 } from "./model";
+import { parseExactDecimal } from "./decimal";
 import { validateInvoice } from "./validator";
+
+const MAX_XML_BYTES = 2 * 1024 * 1024; // 2 MB
+
+const SUPPORTED_UBL_NS = new Set([
+  "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2",
+  "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2",
+]);
+const SUPPORTED_CII_NS = new Set([
+  "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
+]);
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -17,8 +32,61 @@ const xmlParser = new XMLParser({
   removeNSPrefix: true,
   parseTagValue: false,
   parseAttributeValue: false,
-  trimValues: true,
+  trimValues: false,
 });
+
+/**
+ * Scans raw XML for empty or whitespace-only leaf elements (PEPPOL-EN16931-R008),
+ * ignoring legitimate CII empty structural wrappers like <ram:ApplicableHeaderTradeDelivery/>.
+ */
+function findEmptyXmlElements(xml: string): string[] {
+  const found: string[] = [];
+  const ignoredWrappers = new Set(["ApplicableHeaderTradeDelivery"]);
+  // Self-closing leaf tags: <ns:Tag/> or <ns:Tag attr="..."/>
+  const selfCloseRe = /<([A-Za-z0-9_:-]+)(?:\s+[^>]*)?\s*\/>/g;
+  let m: RegExpExecArray | null;
+  while ((m = selfCloseRe.exec(xml)) !== null) {
+    const local = m[1].includes(":") ? m[1].split(":")[1] : m[1];
+    if (!ignoredWrappers.has(local)) found.push(m[1]);
+    if (found.length >= 20) return found;
+  }
+  // Open+close with only whitespace between them: <ns:Tag>   </ns:Tag>
+  const wsOnlyRe = /<([A-Za-z0-9_:-]+)(?:\s+[^>]*)?>([\s]*)<\/\1>/g;
+  while ((m = wsOnlyRe.exec(xml)) !== null) {
+    const local = m[1].includes(":") ? m[1].split(":")[1] : m[1];
+    if (!ignoredWrappers.has(local)) found.push(m[1]);
+    if (found.length >= 20) return found;
+  }
+  return found;
+}
+
+function rawTextOf(node: unknown): string {
+  if (node === undefined || node === null) return "";
+  if (typeof node === "string" || typeof node === "number" || typeof node === "boolean") {
+    return String(node);
+  }
+  if (typeof node === "object" && "#text" in (node as Record<string, unknown>)) {
+    return String((node as Record<string, unknown>)["#text"] ?? "");
+  }
+  return "";
+}
+
+function preserveSkontoTerms(raw: string): string {
+  if (!raw) return "";
+  if (/#SKONTO#/i.test(raw)) {
+    // Preserve intentional trailing newline required by XRechnung DE-R-018
+    const normalized = raw.replace(/\r\n/g, "\n").replace(/^\n+/, "");
+    return normalized.endsWith("\n") ? normalized : normalized + "\n";
+  }
+  return raw.trim();
+}
+
+function optionalNumOf(node: unknown): number | undefined {
+  const txt = textOf(node);
+  if (!txt) return undefined;
+  const parsed = Number(txt);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
 
 function asArray<T>(val: T | T[] | undefined | null): T[] {
   if (val === undefined || val === null) return [];
@@ -42,6 +110,26 @@ function attrOf(node: unknown, attrName: string): string {
     return raw !== undefined && raw !== null ? String(raw).trim() : "";
   }
   return "";
+}
+
+function checkXmlPrecision(node: unknown, fieldPath: string, reviewItems: ReviewItem[]): void {
+  const txt = textOf(node);
+  if (!txt) return;
+  const prec = parseExactDecimal(txt);
+  if (!prec.ok) {
+    reviewItems.push({ code: "PRECISION_EXCEEDED", fieldPath, message: prec.reason });
+  }
+}
+
+/**
+ * Strict W3C XML Schema Part 2 §3.2.2 lexical boolean parser:
+ * accepts "true" | "1" -> true, "false" | "0" -> false; rejects all other values (returns undefined).
+ */
+function parseXmlBoolean(node: unknown): boolean | undefined {
+  const txt = textOf(node);
+  if (txt === "true" || txt === "1") return true;
+  if (txt === "false" || txt === "0") return false;
+  return undefined;
 }
 
 function numOf(node: unknown, fallback = NaN): number {
@@ -77,18 +165,31 @@ export function parseXmlToInvoice(xml: string): {
   format: "UBL" | "CII";
   invoice: EN16931Invoice;
 } {
+  if (new TextEncoder().encode(xml).byteLength > MAX_XML_BYTES) {
+    throw new Error("XML document exceeds maximum allowed size of 2 MB.");
+  }
   const trimmed = xml.trim();
   if (!trimmed.startsWith("<")) {
     throw new Error("Invalid XML input: document does not start with '<'.");
   }
+  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(trimmed)) {
+    throw new Error("XML documents containing DOCTYPE or ENTITY declarations are rejected for security.");
+  }
 
+  const emptyElements = findEmptyXmlElements(trimmed);
   const parsed = xmlParser.parse(trimmed) as Record<string, unknown>;
 
   if (parsed.Invoice || parsed.CreditNote) {
     const isCredit = Boolean(parsed.CreditNote);
     const root = (parsed.Invoice ?? parsed.CreditNote) as Record<string, any>;
+    const rootNs = attrOf(root, "xmlns");
+    const sourceDiagnostics: SourceXmlDiagnostics = { emptyElements };
+    if (rootNs && !SUPPORTED_UBL_NS.has(rootNs)) {
+      sourceDiagnostics.namespaceError = `Unsupported UBL root namespace '${rootNs}'.`;
+    }
     const customizationId = textOf(root.CustomizationID);
     const profile = detectProfileFromCustomization(customizationId, "PEPPOL-BIS-3");
+    const docCurrency = textOf(root.DocumentCurrencyCode).toUpperCase();
 
     const supplierParty = root.AccountingSupplierParty?.Party ?? {};
     const customerParty = root.AccountingCustomerParty?.Party ?? {};
@@ -107,44 +208,146 @@ export function parseXmlToInvoice(xml: string): {
     const customerTaxSchemes = asArray(customerParty.PartyTaxScheme);
     const buyerVatId = textOf(customerTaxSchemes[0]?.CompanyID) || undefined;
 
+    // BG-11: TaxRepresentativeParty
+    let sellerTaxRepresentative: SellerTaxRepresentative | undefined;
+    if (root.TaxRepresentativeParty) {
+      const rep = root.TaxRepresentativeParty;
+      const repAddr = rep.PostalAddress;
+      sellerTaxRepresentative = {
+        ...(textOf(rep.PartyName?.Name) ? { name: textOf(rep.PartyName?.Name) } : {}),
+        ...(textOf(rep.PartyTaxScheme?.CompanyID) ? { vatId: textOf(rep.PartyTaxScheme?.CompanyID) } : {}),
+        ...(repAddr
+          ? {
+              address: {
+                ...(textOf(repAddr.StreetName) ? { line1: textOf(repAddr.StreetName) } : {}),
+                ...(textOf(repAddr.CityName) ? { city: textOf(repAddr.CityName) } : {}),
+                ...(textOf(repAddr.PostalZone) ? { postalCode: textOf(repAddr.PostalZone) } : {}),
+                countryCode: textOf(repAddr.Country?.IdentificationCode),
+              },
+            }
+          : {}),
+      };
+    }
+
+    // BG-13 / BG-14 / BT-80: Delivery & InvoicePeriod
+    const deliveryDate = textOf(root.Delivery?.ActualDeliveryDate);
+    const deliverToCountry = textOf(
+      root.Delivery?.DeliveryLocation?.Address?.Country?.IdentificationCode
+    );
+    const periodStart = textOf(root.InvoicePeriod?.StartDate);
+    const periodEnd = textOf(root.InvoicePeriod?.EndDate);
+    const delivery: DeliveryInformation | undefined =
+      deliveryDate || deliverToCountry || periodStart || periodEnd
+        ? {
+            ...(deliveryDate ? { actualDeliveryDate: deliveryDate } : {}),
+            ...(deliverToCountry ? { countryCode: deliverToCountry } : {}),
+            ...(periodStart || periodEnd
+              ? {
+                  invoicingPeriod: {
+                    ...(periodStart ? { startDate: periodStart } : {}),
+                    ...(periodEnd ? { endDate: periodEnd } : {}),
+                  },
+                }
+              : {}),
+          }
+        : undefined;
+
     const paymentMeans = asArray(root.PaymentMeans)[0] ?? {};
     const paymentTerms = asArray(root.PaymentTerms)[0] ?? {};
 
     const docAllowancesCharges: DocumentAllowanceCharge[] = asArray(root.AllowanceCharge).map(
-      (ac: any) => ({
-        isCharge: textOf(ac?.ChargeIndicator).toLowerCase() === "true",
-        amount: numOf(ac?.Amount, 0),
-        reason: textOf(ac?.AllowanceChargeReason) || "Adjustment",
-        taxCategory: (textOf(ac?.TaxCategory?.ID) || "S") as TaxCategoryCode,
-        taxPercent: numOf(ac?.TaxCategory?.Percent, 0),
-      })
+      (ac: any) => {
+        const pct = optionalNumOf(ac?.TaxCategory?.Percent);
+        const parsedCharge = parseXmlBoolean(ac?.ChargeIndicator);
+        return {
+          isCharge: parsedCharge as boolean,
+          amount: numOf(ac?.Amount, 0),
+          reason: textOf(ac?.AllowanceChargeReason) || "Adjustment",
+          taxCategory: (textOf(ac?.TaxCategory?.ID) || "") as TaxCategoryCode,
+          ...(pct !== undefined ? { taxPercent: pct } : {}),
+        };
+      }
     );
 
-    const taxTotalNode = asArray(root.TaxTotal)[0] ?? {};
-    const taxBreakdown: VatBreakdown[] = asArray(taxTotalNode.TaxSubtotal).map((sub: any) => ({
-      taxCategory: (textOf(sub?.TaxCategory?.ID) || "S") as TaxCategoryCode,
-      taxPercent: numOf(sub?.TaxCategory?.Percent, 0),
-      taxableAmount: numOf(sub?.TaxableAmount, 0),
-      taxAmount: numOf(sub?.TaxAmount, 0),
-      ...(textOf(sub?.TaxCategory?.TaxExemptionReason)
-        ? { exemptionReason: textOf(sub?.TaxCategory?.TaxExemptionReason) }
-        : {}),
-      ...(textOf(sub?.TaxCategory?.TaxExemptionReasonCode)
-        ? { exemptionReasonCode: textOf(sub?.TaxCategory?.TaxExemptionReasonCode) }
-        : {}),
-    }));
+    // Select TaxTotal matching DocumentCurrencyCode (never blindly pick accounting currency!)
+    const allTaxTotals = asArray(root.TaxTotal);
+    let taxTotalNode: Record<string, any> = {};
+    if (allTaxTotals.length > 0) {
+      const matched = allTaxTotals.find(
+        (tt: any) => !docCurrency || attrOf(tt?.TaxAmount, "currencyID").toUpperCase() === docCurrency
+      );
+      if (matched) {
+        taxTotalNode = matched;
+      } else {
+        const foundCcy = attrOf(allTaxTotals[0]?.TaxAmount, "currencyID") || "unknown";
+        sourceDiagnostics.currencyMismatch = `No TaxTotal matched document currency '${docCurrency}' (found '${foundCcy}').`;
+        taxTotalNode = allTaxTotals[0];
+      }
+    }
+
+    const taxBreakdown: VatBreakdown[] = asArray(taxTotalNode.TaxSubtotal).map((sub: any) => {
+      const cat = (textOf(sub?.TaxCategory?.ID) || "S") as TaxCategoryCode;
+      const pct = optionalNumOf(sub?.TaxCategory?.Percent);
+      return {
+        taxCategory: cat,
+        ...(pct !== undefined ? { taxPercent: pct } : {}),
+        taxableAmount: numOf(sub?.TaxableAmount, 0),
+        taxAmount: numOf(sub?.TaxAmount, 0),
+        ...(textOf(sub?.TaxCategory?.TaxExemptionReason)
+          ? { exemptionReason: textOf(sub?.TaxCategory?.TaxExemptionReason) }
+          : {}),
+        ...(textOf(sub?.TaxCategory?.TaxExemptionReasonCode)
+          ? { exemptionReasonCode: textOf(sub?.TaxCategory?.TaxExemptionReasonCode) }
+          : {}),
+      };
+    });
 
     const lmt = root.LegalMonetaryTotal ?? {};
+    const xmlReviewItems: ReviewItem[] = [];
     const rawLines = asArray(isCredit ? root.CreditNoteLine : root.InvoiceLine);
     const lines: InvoiceLine[] = rawLines.map((ln: any, index: number) => {
       const qtyNode = isCredit ? ln?.CreditedQuantity : ln?.InvoicedQuantity;
+      const baseQtyNode = ln?.Price?.BaseQuantity;
+      checkXmlPrecision(qtyNode, `lines[${index}].quantity`, xmlReviewItems);
+      checkXmlPrecision(ln?.Price?.PriceAmount, `lines[${index}].unitPrice`, xmlReviewItems);
+      checkXmlPrecision(baseQtyNode, `lines[${index}].priceBaseQuantity`, xmlReviewItems);
+      const baseQty = optionalNumOf(baseQtyNode);
+      const baseQtyUnit = attrOf(baseQtyNode, "unitCode") || undefined;
+      const linePct = optionalNumOf(ln?.Item?.ClassifiedTaxCategory?.Percent);
       let allowanceAmount: number | undefined;
       let chargeAmount: number | undefined;
       for (const lac of asArray(ln?.AllowanceCharge)) {
-        const isCharge = textOf(lac?.ChargeIndicator).toLowerCase() === "true";
+        const isCharge = parseXmlBoolean(lac?.ChargeIndicator);
         const amt = numOf(lac?.Amount, 0);
-        if (isCharge) chargeAmount = (chargeAmount ?? 0) + amt;
-        else allowanceAmount = (allowanceAmount ?? 0) + amt;
+        if (isCharge === true) {
+          if (!Number.isFinite(amt) || amt < 0) {
+            (sourceDiagnostics.negativeLineAdjustments ??= []).push({
+              ruleId: "BR-42",
+              btCode: "BT-141",
+              fieldPath: `lines[${index}].chargeAmount`,
+              amount: amt,
+              message: `Individual XML line charge amount (BT-141: ${amt}) on line ${index + 1} shall NOT be negative.`,
+            });
+          }
+          chargeAmount = (chargeAmount ?? 0) + amt;
+        } else if (isCharge === false) {
+          if (!Number.isFinite(amt) || amt < 0) {
+            (sourceDiagnostics.negativeLineAdjustments ??= []).push({
+              ruleId: "BR-41",
+              btCode: "BT-136",
+              fieldPath: `lines[${index}].allowanceAmount`,
+              amount: amt,
+              message: `Individual XML line allowance amount (BT-136: ${amt}) on line ${index + 1} shall NOT be negative.`,
+            });
+          }
+          allowanceAmount = (allowanceAmount ?? 0) + amt;
+        } else {
+          xmlReviewItems.push({
+            code: "INVALID_CHARGE_INDICATOR",
+            fieldPath: `lines[${index}].AllowanceCharge`,
+            message: `Invalid XML ChargeIndicator '${textOf(lac?.ChargeIndicator)}' on line ${index + 1}.`,
+          });
+        }
       }
       return {
         id: textOf(ln?.ID) || String(index + 1),
@@ -156,11 +359,13 @@ export function parseXmlToInvoice(xml: string): {
         quantity: numOf(qtyNode, NaN),
         unitCode: attrOf(qtyNode, "unitCode") || "C62",
         unitPrice: numOf(ln?.Price?.PriceAmount, NaN),
+        ...(baseQty !== undefined ? { priceBaseQuantity: baseQty } : {}),
+        ...(baseQtyUnit ? { priceBaseUnitCode: baseQtyUnit } : {}),
         ...(allowanceAmount ? { allowanceAmount } : {}),
         ...(chargeAmount ? { chargeAmount } : {}),
         lineNetAmount: numOf(ln?.LineExtensionAmount, NaN),
-        taxCategory: (textOf(ln?.Item?.ClassifiedTaxCategory?.ID) || "S") as TaxCategoryCode,
-        taxPercent: numOf(ln?.Item?.ClassifiedTaxCategory?.Percent, 0),
+        taxCategory: (textOf(ln?.Item?.ClassifiedTaxCategory?.ID) || "") as TaxCategoryCode | "",
+        ...(linePct !== undefined ? { taxPercent: linePct } : {}),
       };
     });
 
@@ -170,14 +375,24 @@ export function parseXmlToInvoice(xml: string): {
 
     const sellerContactNode = supplierParty.Contact;
     const buyerContactNode = customerParty.Contact;
+    const rawPayTermsNote = rawTextOf(paymentTerms.Note);
+    const payTermsText = preserveSkontoTerms(rawPayTermsNote);
+    const hasDiag =
+      sourceDiagnostics.emptyElements.length > 0 ||
+      Boolean(sourceDiagnostics.currencyMismatch) ||
+      Boolean(sourceDiagnostics.namespaceError) ||
+      Boolean(sourceDiagnostics.negativeLineAdjustments?.length);
 
     const invoice: EN16931Invoice = {
       profile,
       sourceCustomizationId: customizationId,
       invoiceNumber: textOf(root.ID),
       issueDate: textOf(root.IssueDate),
-      ...(textOf(root.Delivery?.ActualDeliveryDate)
-        ? { actualDeliveryDate: textOf(root.Delivery.ActualDeliveryDate) } : {}),
+      ...(deliveryDate ? { actualDeliveryDate: deliveryDate } : {}),
+      ...(delivery ? { delivery } : {}),
+      ...(sellerTaxRepresentative ? { sellerTaxRepresentative } : {}),
+      ...(hasDiag ? { sourceDiagnostics } : {}),
+      ...(xmlReviewItems.length > 0 ? { reviewItems: xmlReviewItems } : {}),
       ...(textOf(root.DueDate) ? { dueDate: textOf(root.DueDate) } : {}),
       typeCode: (textOf(isCredit ? root.CreditNoteTypeCode : root.InvoiceTypeCode) ||
         (isCredit ? "381" : "380")) as InvoiceTypeCode,
@@ -308,7 +523,7 @@ export function parseXmlToInvoice(xml: string): {
       },
       payment: {
         ...(root.PaymentMeans !== undefined ? { meansCode: textOf(paymentMeans.PaymentMeansCode) } : {}),
-        ...(textOf(paymentTerms.Note) ? { paymentTerms: textOf(paymentTerms.Note) } : {}),
+        ...(payTermsText ? { paymentTerms: payTermsText } : {}),
         ...(textOf(paymentMeans.PaymentID)
           ? { remittanceInformation: textOf(paymentMeans.PaymentID) }
           : {}),
@@ -349,6 +564,11 @@ export function parseXmlToInvoice(xml: string): {
 
   if (parsed.CrossIndustryInvoice) {
     const root = parsed.CrossIndustryInvoice as Record<string, any>;
+    const rootNs = attrOf(root, "xmlns:rsm");
+    const sourceDiagnostics: SourceXmlDiagnostics = { emptyElements };
+    if (rootNs && !SUPPORTED_CII_NS.has(rootNs)) {
+      sourceDiagnostics.namespaceError = `Unsupported CII root namespace '${rootNs}'.`;
+    }
     const guidelineId = textOf(
       root.ExchangedDocumentContext?.GuidelineSpecifiedDocumentContextParameter?.ID
     );
@@ -357,9 +577,34 @@ export function parseXmlToInvoice(xml: string): {
     const tx = root.SupplyChainTradeTransaction ?? {};
     const agreement = tx.ApplicableHeaderTradeAgreement ?? {};
     const settlement = tx.ApplicableHeaderTradeSettlement ?? {};
+    const docCurrency = textOf(settlement.InvoiceCurrencyCode).toUpperCase();
 
     const sellerNode = agreement.SellerTradeParty ?? {};
     const buyerNode = agreement.BuyerTradeParty ?? {};
+
+    // BG-11: SellerTaxRepresentativeTradeParty
+    let sellerTaxRepresentative: SellerTaxRepresentative | undefined;
+    if (agreement.SellerTaxRepresentativeTradeParty) {
+      const rep = agreement.SellerTaxRepresentativeTradeParty;
+      const repAddr = rep.PostalTradeAddress;
+      const repVat = asArray(rep.SpecifiedTaxRegistration)
+        .map((tr: any) => textOf(tr?.ID))
+        .find(Boolean);
+      sellerTaxRepresentative = {
+        ...(textOf(rep.Name) ? { name: textOf(rep.Name) } : {}),
+        ...(repVat ? { vatId: repVat } : {}),
+        ...(repAddr
+          ? {
+              address: {
+                ...(textOf(repAddr.LineOne) ? { line1: textOf(repAddr.LineOne) } : {}),
+                ...(textOf(repAddr.CityName) ? { city: textOf(repAddr.CityName) } : {}),
+                ...(textOf(repAddr.PostcodeCode) ? { postalCode: textOf(repAddr.PostcodeCode) } : {}),
+                countryCode: textOf(repAddr.CountryID),
+              },
+            }
+          : {}),
+      };
+    }
 
     let sellerVatId: string | undefined;
     let sellerTaxRegId: string | undefined;
@@ -379,40 +624,101 @@ export function parseXmlToInvoice(xml: string): {
     const payMeans = asArray(settlement.SpecifiedTradeSettlementPaymentMeans)[0] ?? {};
     const payTerms = asArray(settlement.SpecifiedTradePaymentTerms)[0] ?? {};
     const deliveryDate = textOf(tx.ApplicableHeaderTradeDelivery?.ActualDeliverySupplyChainEvent?.OccurrenceDateTime?.DateTimeString);
+    const deliverToCountry = textOf(tx.ApplicableHeaderTradeDelivery?.ShipToTradeParty?.PostalTradeAddress?.CountryID);
+    const periodStart = textOf(settlement.BillingSpecifiedPeriod?.StartDateTime?.DateTimeString);
+    const periodEnd = textOf(settlement.BillingSpecifiedPeriod?.EndDateTime?.DateTimeString);
+    const delivery: DeliveryInformation | undefined =
+      deliveryDate || deliverToCountry || periodStart || periodEnd
+        ? {
+            ...(deliveryDate ? { actualDeliveryDate: parseCiiDate(deliveryDate) } : {}),
+            ...(deliverToCountry ? { countryCode: deliverToCountry } : {}),
+            ...(periodStart || periodEnd
+              ? {
+                  invoicingPeriod: {
+                    ...(periodStart ? { startDate: parseCiiDate(periodStart) } : {}),
+                    ...(periodEnd ? { endDate: parseCiiDate(periodEnd) } : {}),
+                  },
+                }
+              : {}),
+          }
+        : undefined;
     const dueDateRaw = textOf(payTerms?.DueDateDateTime?.DateTimeString);
 
     const docAllowancesCharges: DocumentAllowanceCharge[] = asArray(
       settlement.SpecifiedTradeAllowanceCharge
-    ).map((ac: any) => ({
-      isCharge: textOf(ac?.ChargeIndicator?.Indicator).toLowerCase() === "true",
-      amount: numOf(ac?.ActualAmount, 0),
-      reason: textOf(ac?.Reason) || "Adjustment",
-      taxCategory: (textOf(ac?.CategoryTradeTax?.CategoryCode) || "S") as TaxCategoryCode,
-      taxPercent: numOf(ac?.CategoryTradeTax?.RateApplicablePercent, 0),
-    }));
+    ).map((ac: any) => {
+      const pct = optionalNumOf(ac?.CategoryTradeTax?.RateApplicablePercent);
+      const parsedCharge = parseXmlBoolean(ac?.ChargeIndicator?.Indicator);
+      return {
+        isCharge: parsedCharge as boolean,
+        amount: numOf(ac?.ActualAmount, 0),
+        reason: textOf(ac?.Reason) || "Adjustment",
+        taxCategory: (textOf(ac?.CategoryTradeTax?.CategoryCode) || "") as TaxCategoryCode,
+        ...(pct !== undefined ? { taxPercent: pct } : {}),
+      };
+    });
 
-    const taxBreakdown: VatBreakdown[] = asArray(settlement.ApplicableTradeTax).map((tb: any) => ({
-      taxCategory: (textOf(tb?.CategoryCode) || "S") as TaxCategoryCode,
-      taxPercent: numOf(tb?.RateApplicablePercent, 0),
-      taxableAmount: numOf(tb?.BasisAmount, 0),
-      taxAmount: numOf(tb?.CalculatedAmount, 0),
-      ...(textOf(tb?.ExemptionReason) ? { exemptionReason: textOf(tb?.ExemptionReason) } : {}),
-      ...(textOf(tb?.ExemptionReasonCode)
-        ? { exemptionReasonCode: textOf(tb?.ExemptionReasonCode) }
-        : {}),
-    }));
+    const taxBreakdown: VatBreakdown[] = asArray(settlement.ApplicableTradeTax).map((tb: any) => {
+      const pct = optionalNumOf(tb?.RateApplicablePercent);
+      return {
+        taxCategory: (textOf(tb?.CategoryCode) || "S") as TaxCategoryCode,
+        ...(pct !== undefined ? { taxPercent: pct } : {}),
+        taxableAmount: numOf(tb?.BasisAmount, 0),
+        taxAmount: numOf(tb?.CalculatedAmount, 0),
+        ...(textOf(tb?.ExemptionReason) ? { exemptionReason: textOf(tb?.ExemptionReason) } : {}),
+        ...(textOf(tb?.ExemptionReasonCode)
+          ? { exemptionReasonCode: textOf(tb?.ExemptionReasonCode) }
+          : {}),
+      };
+    });
 
+    const xmlReviewItems: ReviewItem[] = [];
     const lines: InvoiceLine[] = asArray(tx.IncludedSupplyChainTradeLineItem).map(
       (ln: any, index: number) => {
         const qtyNode = ln?.SpecifiedLineTradeDelivery?.BilledQuantity;
+        const priceNode = ln?.SpecifiedLineTradeAgreement?.NetPriceProductTradePrice?.ChargeAmount;
+        const baseQtyNode = ln?.SpecifiedLineTradeAgreement?.NetPriceProductTradePrice?.BasisQuantity;
+        checkXmlPrecision(qtyNode, `lines[${index}].quantity`, xmlReviewItems);
+        checkXmlPrecision(priceNode, `lines[${index}].unitPrice`, xmlReviewItems);
+        checkXmlPrecision(baseQtyNode, `lines[${index}].priceBaseQuantity`, xmlReviewItems);
+        const baseQty = optionalNumOf(baseQtyNode);
+        const baseQtyUnit = attrOf(baseQtyNode, "unitCode") || undefined;
         const lineSettle = ln?.SpecifiedLineTradeSettlement ?? {};
+        const linePct = optionalNumOf(lineSettle.ApplicableTradeTax?.RateApplicablePercent);
         let allowanceAmount: number | undefined;
         let chargeAmount: number | undefined;
         for (const lac of asArray(lineSettle.SpecifiedTradeAllowanceCharge)) {
-          const isCharge = textOf(lac?.ChargeIndicator?.Indicator).toLowerCase() === "true";
+          const isCharge = parseXmlBoolean(lac?.ChargeIndicator?.Indicator);
           const amt = numOf(lac?.ActualAmount, 0);
-          if (isCharge) chargeAmount = (chargeAmount ?? 0) + amt;
-          else allowanceAmount = (allowanceAmount ?? 0) + amt;
+          if (isCharge === true) {
+            if (!Number.isFinite(amt) || amt < 0) {
+              (sourceDiagnostics.negativeLineAdjustments ??= []).push({
+                ruleId: "BR-42",
+                btCode: "BT-141",
+                fieldPath: `lines[${index}].chargeAmount`,
+                amount: amt,
+                message: `Individual XML line charge amount (BT-141: ${amt}) on line ${index + 1} shall NOT be negative.`,
+              });
+            }
+            chargeAmount = (chargeAmount ?? 0) + amt;
+          } else if (isCharge === false) {
+            if (!Number.isFinite(amt) || amt < 0) {
+              (sourceDiagnostics.negativeLineAdjustments ??= []).push({
+                ruleId: "BR-41",
+                btCode: "BT-136",
+                fieldPath: `lines[${index}].allowanceAmount`,
+                amount: amt,
+                message: `Individual XML line allowance amount (BT-136: ${amt}) on line ${index + 1} shall NOT be negative.`,
+              });
+            }
+            allowanceAmount = (allowanceAmount ?? 0) + amt;
+          } else {
+            xmlReviewItems.push({
+              code: "INVALID_CHARGE_INDICATOR",
+              fieldPath: `lines[${index}].SpecifiedTradeAllowanceCharge`,
+              message: `Invalid XML ChargeIndicator '${textOf(lac?.ChargeIndicator?.Indicator)}' on line ${index + 1}.`,
+            });
+          }
         }
         return {
           id: textOf(ln?.AssociatedDocumentLineDocument?.LineID) || String(index + 1),
@@ -429,6 +735,8 @@ export function parseXmlToInvoice(xml: string): {
             ln?.SpecifiedLineTradeAgreement?.NetPriceProductTradePrice?.ChargeAmount,
             NaN
           ),
+          ...(baseQty !== undefined ? { priceBaseQuantity: baseQty } : {}),
+          ...(baseQtyUnit ? { priceBaseUnitCode: baseQtyUnit } : {}),
           ...(allowanceAmount ? { allowanceAmount } : {}),
           ...(chargeAmount ? { chargeAmount } : {}),
           lineNetAmount: numOf(
@@ -436,18 +744,38 @@ export function parseXmlToInvoice(xml: string): {
             NaN
           ),
           taxCategory: (textOf(lineSettle.ApplicableTradeTax?.CategoryCode) ||
-            "S") as TaxCategoryCode,
-          taxPercent: numOf(lineSettle.ApplicableTradeTax?.RateApplicablePercent, 0),
+            "") as TaxCategoryCode | "",
+          ...(linePct !== undefined ? { taxPercent: linePct } : {}),
         };
       }
     );
 
     const summation = settlement.SpecifiedTradeSettlementHeaderMonetarySummation ?? {};
+    const allCiiTaxTotals = asArray(summation.TaxTotalAmount);
+    let ciiTaxTotalNode: unknown = allCiiTaxTotals[0];
+    if (allCiiTaxTotals.length > 0 && docCurrency) {
+      const matched = allCiiTaxTotals.find((t: any) => {
+        const c = attrOf(t, "currencyID").toUpperCase();
+        return !c || c === docCurrency;
+      });
+      if (matched) {
+        ciiTaxTotalNode = matched;
+      } else {
+        sourceDiagnostics.currencyMismatch = `No TaxTotalAmount matched document currency '${docCurrency}'.`;
+      }
+    }
+
     const notes = asArray(exDoc.IncludedNote)
       .map((n: any) => textOf(n?.Content))
       .filter(Boolean);
 
     const sellerContact = sellerNode.DefinedTradeContact;
+    const payTermsText = preserveSkontoTerms(rawTextOf(payTerms.Description));
+    const hasDiag =
+      sourceDiagnostics.emptyElements.length > 0 ||
+      Boolean(sourceDiagnostics.currencyMismatch) ||
+      Boolean(sourceDiagnostics.namespaceError) ||
+      Boolean(sourceDiagnostics.negativeLineAdjustments?.length);
 
     const invoice: EN16931Invoice = {
       profile,
@@ -455,6 +783,10 @@ export function parseXmlToInvoice(xml: string): {
       invoiceNumber: textOf(exDoc.ID),
       issueDate: parseCiiDate(textOf(exDoc.IssueDateTime?.DateTimeString)),
       ...(deliveryDate ? { actualDeliveryDate: parseCiiDate(deliveryDate) } : {}),
+      ...(delivery ? { delivery } : {}),
+      ...(sellerTaxRepresentative ? { sellerTaxRepresentative } : {}),
+      ...(hasDiag ? { sourceDiagnostics } : {}),
+      ...(xmlReviewItems.length > 0 ? { reviewItems: xmlReviewItems } : {}),
       ...(dueDateRaw ? { dueDate: parseCiiDate(dueDateRaw) } : {}),
       typeCode: (textOf(exDoc.TypeCode) || "380") as InvoiceTypeCode,
       currencyCode: textOf(settlement.InvoiceCurrencyCode),
@@ -573,7 +905,7 @@ export function parseXmlToInvoice(xml: string): {
       payment: {
         ...(settlement.SpecifiedTradeSettlementPaymentMeans !== undefined
           ? { meansCode: textOf(payMeans.TypeCode) } : {}),
-        ...(textOf(payTerms.Description) ? { paymentTerms: textOf(payTerms.Description) } : {}),
+        ...(payTermsText ? { paymentTerms: payTermsText } : {}),
         ...(textOf(settlement.PaymentReference)
           ? { remittanceInformation: textOf(settlement.PaymentReference) }
           : {}),
@@ -599,7 +931,7 @@ export function parseXmlToInvoice(xml: string): {
           ? { chargesTotal: numOf(summation.ChargeTotalAmount, 0) }
           : {}),
         taxExclusiveAmount: numOf(summation.TaxBasisTotalAmount, NaN),
-        taxTotalAmount: numOf(asArray(summation.TaxTotalAmount)[0], 0),
+        taxTotalAmount: numOf(ciiTaxTotalNode, 0),
         taxInclusiveAmount: numOf(summation.GrandTotalAmount, NaN),
         ...(textOf(summation.TotalPrepaidAmount)
           ? { prepaidAmount: numOf(summation.TotalPrepaidAmount, 0) }

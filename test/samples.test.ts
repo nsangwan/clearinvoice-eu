@@ -106,7 +106,13 @@ it.each(Object.entries(packs))("reproduces the verified %s invoice from its fixt
     veraPDF: { version: "1.30.4", compliant: true, failedChecks: 0, failedRules: 0 },
   });
   expect(report.veraPDF.passedChecks).toBeGreaterThan(0);
-  const { invoice, validation } = await mapMessyInputToEn16931(pack.input, { profile: "XRECHNUNG", allowAi: false });
+  const inputWithTerms =
+    typeof pack.input === "object" && pack.input !== null && !Array.isArray(pack.input)
+      ? slug === "shopify"
+        ? { ...pack.input, payment_terms: (pack.input as any).payment_terms ?? { payment_terms_name: "Net 30 days" } }
+        : { ...pack.input, paymentTerms: (pack.input as any).paymentTerms ?? ((pack.input as any).payment?.paymentTerms ? undefined : "Net 30 days") }
+      : pack.input;
+  const { invoice, validation } = await mapMessyInputToEn16931(inputWithTerms, { profile: "XRECHNUNG", allowAi: false });
   expect(validation.errors).toEqual([]);
   expect(invoice.totals).toMatchObject({ taxInclusiveAmount: pack.gross, taxExclusiveAmount: pack.net });
   expect(invoice.totals.payableAmount).toBe(slug === "tito" ? 0 : pack.gross);

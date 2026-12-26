@@ -129,12 +129,16 @@ describe("EN 16931 Arithmetic & Business Rules (BR-* / BR-CO-* / BR-S-*)", () =>
     expect(inv.totals.payableAmount).toBe(1872);
   });
 
-  it("3. catches BR-24 when a line item net amount drifts by 1 cent", () => {
+  it("3. catches PEPPOL-EN16931-R120 when a line item net amount drifts by 1 cent and BR-24 when missing", () => {
     const inv = makeValidFrenchInvoice();
     inv.lines[0].lineNetAmount = 900.01;
     const report = validateInvoice(inv);
     expect(report.valid).toBe(false);
-    expect(report.errors.map((e) => e.ruleId)).toContain("BR-24");
+    expect(report.errors.map((e) => e.ruleId)).toContain("PEPPOL-EN16931-R120");
+
+    inv.lines[0].lineNetAmount = NaN;
+    const missing = validateInvoice(inv);
+    expect(missing.errors.map((e) => e.ruleId)).toContain("BR-24");
   });
 
   it("4. catches BR-27 when item net unitPrice is negative", () => {
@@ -247,6 +251,8 @@ describe("EN 16931 Arithmetic & Business Rules (BR-* / BR-CO-* / BR-S-*)", () =>
       l.taxPercent = 0;
     });
     const recalcAe = recalculateInvoiceTotals(aeInv);
+    expect(validateInvoice(recalcAe).errors.map((e) => e.ruleId)).toContain("BR-AE-10");
+    recalcAe.taxBreakdown[0].exemptionReason = "Reverse charge — Article 196 Council Directive 2006/112/EC";
     expect(validateInvoice(recalcAe).valid).toBe(true);
     delete recalcAe.taxBreakdown[0].exemptionReason;
     expect(validateInvoice(recalcAe).errors.map((e) => e.ruleId)).toContain("BR-AE-10");
@@ -430,9 +436,9 @@ describe("Messy Input Auto-Mapper & Plain-English Steering Engine", () => {
 
   it("27. auto-maps CSV invoice rows into verified EN 16931 JSON", async () => {
     const csv = [
-      "invoice_number,issue_date,seller_name,seller_vat,seller_country,buyer_name,buyer_country,item_name,quantity,unit,unit_price,vat_rate,iban",
-      "CSV-2026-09,2026-10-22,Nordic Steel AB,SE556012345601,Sweden,Baltic Marine OÜ,Estonia,Laser Cut Flange,10,pieces,84.50,25,DE89370400440532013000",
-      "CSV-2026-09,2026-10-22,Nordic Steel AB,SE556012345601,Sweden,Baltic Marine OÜ,Estonia,CAD Programming,4,hours,110.00,25,DE89370400440532013000",
+      "invoice_number,issue_date,payment_terms,seller_name,seller_vat,seller_country,buyer_name,buyer_country,item_name,quantity,unit,unit_price,vat_rate,iban",
+      "CSV-2026-09,2026-10-22,Net 30 days,Nordic Steel AB,SE556012345601,Sweden,Baltic Marine OÜ,Estonia,Laser Cut Flange,10,pieces,84.50,25,DE89370400440532013000",
+      "CSV-2026-09,2026-10-22,Net 30 days,Nordic Steel AB,SE556012345601,Sweden,Baltic Marine OÜ,Estonia,CAD Programming,4,hours,110.00,25,DE89370400440532013000",
     ].join("\n");
 
     const res = await mapMessyInputToEn16931(csv, { profile: "EN16931", allowAi: false });
@@ -450,7 +456,7 @@ describe("Messy Input Auto-Mapper & Plain-English Steering Engine", () => {
       currencyCode: "eur",
       seller: { name: "Alpha SARL", vatId: "FR40303265045", address: { countryCode: "France" } },
       buyer: { name: "Beta GmbH", address: { countryCode: "Germany" } },
-      payment: { meansCode: "58" },
+      payment: { meansCode: "58", paymentTerms: "Net 30 days" },
       lines: [
         { id: "1", name: "Audit", quantity: 3, unitCode: "HUR", unitPrice: 100, lineNetAmount: 299.99, taxCategory: "S", taxPercent: 20 },
       ],

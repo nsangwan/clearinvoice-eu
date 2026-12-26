@@ -100,6 +100,7 @@ describe("BR-CO-15 deterministic rounding & reconciliation on /api/v1/map", () =
       },
       buyer: {
         name: "Mittelstand AG",
+        vatId: "DE298410557",
         address: { city: "Munich", postalCode: "80331", countryCode: "DE" },
       },
       payment: { meansCode: "58", iban: "DE89370400440532013000", paymentTerms: "Net 30 days" },
@@ -110,6 +111,9 @@ describe("BR-CO-15 deterministic rounding & reconciliation on /api/v1/map", () =
         { id: "4", name: "Book A", quantity: 1, unitCode: "C62", unitPrice: 14.33, taxCategory: "S", taxPercent: 7 },
         { id: "5", name: "Book B", quantity: 1, unitCode: "C62", unitPrice: 14.33, taxCategory: "S", taxPercent: 7 },
         { id: "6", name: "Reverse Charge Consulting", quantity: 1, unitCode: "HUR", unitPrice: 100.0, taxCategory: "AE", taxPercent: 0 },
+      ],
+      taxBreakdown: [
+        { taxCategory: "AE", taxPercent: 0, taxableAmount: 100, taxAmount: 0, exemptionReason: "Reverse charge — Article 196 Council Directive 2006/112/EC" },
       ],
       allowancesCharges: [
         { isCharge: false, amount: 5.0, reason: "Volume discount", taxCategory: "s", taxPercent: 19 },
@@ -688,7 +692,7 @@ describe("map seller VAT and payment account", () => {
     invoiceNumber: "INV-103", issueDate: "2026-12-01", currencyCode: "EUR",
     seller: { name: "Seller GmbH", country: "DE", vat: { number: " de-136\u00a0695 976 " } },
     buyer: { name: "Buyer SARL", country: "FR" },
-    payment: { meansCode: "58", bank_account: { iban: " de89-3704\u00a00044 0532 0130 00 " } },
+    payment: { meansCode: "58", paymentTerms: "Net 30 days", bank_account: { iban: " de89-3704\u00a00044 0532 0130 00 " } },
     lines: [{ name: "Work", quantity: 1, unitPrice: 100, taxPercent: 19 }],
   };
   async function map(raw: unknown) {
